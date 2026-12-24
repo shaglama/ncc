@@ -1,0 +1,31 @@
+# ncc-workspace.toml — Reference Pinned Toolchain, Limits & Oracle Budget Configuration
+# Author: Gemini 4 Carbon (2026-12-24)
+# Validated against ncc-contracts.schema.json ($defs/WorkspaceConfigV1) by check_ncc_plan.py.
+
+[workspace_config.project]
+name        = "ncc"
+version     = "0.1.0"
+default_std = "c17"
+extra_picky = "no-wildx"
+
+[workspace_config.toolchain]
+llvm             = "20.1.8"
+primary_triple   = "x86_64-unknown-linux-gnu"
+secondary_triple = "aarch64-unknown-linux-gnu"
+datalayout       = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+default_libc     = "glibc"
+
+[workspace_config.limits]
+nofile             = 1024
+max_parse_depth    = 512  # provisional: replace with the value measured under 04 §4.3 rule 2
+max_include_depth  = 200
+max_macro_steps    = 50000000
+sqlite_max_rss_mib = 384
+
+[workspace_config.oracles]
+c_testsuite_total         = 220
+abi_cross_link_seeds      = 10000
+csmith_ubsan_seeds        = 10000
+malformed_zero_ice_inputs = 100000
+
+# The two build roots are nitpick.toml and driver/nitpick.toml (05 §4.2).

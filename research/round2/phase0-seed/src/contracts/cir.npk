@@ -1,0 +1,107 @@
+// cir.npk — Frozen Phase-0 Mid-Level C IR (CIR) Contracts (PORT-07 -> PORT-10).
+// Author: Gemini 4 Carbon (2026-12-24)
+
+mod:cir;
+
+use "./handles.npk".*;
+use "./c_tokens.npk".*;
+use "./c_types.npk".*;
+
+pub enum:CirLinkage = {
+    ExternalLinkage;
+    InternalStatic;
+    WeakLinkage;
+    CommonTentative;
+};
+
+pub enum:CirAtomicOrder = {
+    NotAtomic;
+    Monotonic;
+    Acquire;
+    Release;
+    AcqRel;
+    SeqCst;
+};
+
+pub enum:CirOp = {
+    Nop;
+    ConstInt;
+    ConstFloatBits;
+    GlobalAddr;
+    LocalSlotAddr;
+    LoadScalar;
+    StoreScalar;
+    LoadBitField;
+    StoreBitField;
+    MemZero;
+    MemCopy;
+    GepField;
+    GepElem;
+    IntCast;
+    FloatCast;
+    PtrToInt;
+    IntToPtr;
+    Add; Sub; Mul; SDiv; UDiv; SRem; URem;
+    FAdd; FSub; FMul; FDiv;
+    BitAnd; BitOr; BitXor; Shl; LShr; AShr;
+    ICmpEq; ICmpNe; ICmpSlt; ICmpSle; ICmpSgt; ICmpSge;
+    ICmpUlt; ICmpUle; ICmpUgt; ICmpUge;
+    FCmpOeq; FCmpUne; FCmpOlt; FCmpOle; FCmpOgt; FCmpOge;
+    CkdAdd; CkdSub; CkdMul;
+    AtomicRmwAdd; AtomicRmwSub; AtomicRmwXchg; AtomicCmpXchg;
+    VaStart; VaEnd; VaCopy; VaArg;
+    CallDirect;
+    CallIndirect;
+};
+
+pub enum:CirTermKind = {
+    TermUnset;
+    TermRetVoid;
+    TermRetVal;
+    TermBr;
+    TermCondBr;
+    TermSwitch;
+    TermUnreachable;
+};
+
+pub struct:CirLocalSlot = {
+    SymId:debug_name;
+    QualType:slot_ty;
+    int64:size_bytes;
+    limit<r_align_field> int32:align_bytes;
+    CSpan:decl_span;
+};
+
+pub struct:CirInst = {
+    CirOp:op;
+    CirValId:dst;
+    QualType:result_ty;
+    CirValId:lhs;
+    CirValId:rhs;
+    int64:imm_i64;
+    int32:aux_index;
+    int32:aux_count;
+    limit<r_align_field> int32:align_bytes;
+    bool:is_volatile;
+    CirAtomicOrder:atomic_order;
+    BitFieldSpec:bitfield;
+    CSpan:span;
+};
+
+pub struct:CirTerminator = {
+    CirTermKind:kind;
+    CirValId:cond_or_ret;
+    CirBlockId:then_target;
+    CirBlockId:else_or_default;
+    int32:switch_cases_start;
+    int32:switch_cases_count;
+    CSpan:span;
+};
+
+pub struct:CirBlock = {
+    CirBlockId:id;
+    SymId:label_name;
+    int32:inst_start;
+    int32:inst_count;
+    CirTerminator:term;
+};

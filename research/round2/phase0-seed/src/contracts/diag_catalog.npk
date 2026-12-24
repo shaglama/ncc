@@ -1,0 +1,44 @@
+// diag_catalog.npk — Frozen Phase-0 Diagnostic Subsystem & Exit-Code Contracts.
+// Author: Gemini 4 Carbon (2026-12-24)
+//
+// Follows npkc's D-076 stdout/stderr contract:
+//   Exit 0: Clean compilation (LLVM 20 .ll or preprocessed C delivered)
+//   Exit 1: C translation unit diagnostic error (structured NCC-<SUBSYS>-<NNN> on stderr)
+//   Exit 2: I/O, CLI flag, or toolchain invocation error
+//   Exit 3: Internal compiler trap in failsafe (a defect in ncc, never in user C code!)
+
+mod:diag_catalog;
+
+use "./c_tokens.npk".*;
+
+pub enum:DiagSeverity = {
+    Note;
+    Warning;
+    Error;
+    FatalIo;
+};
+
+pub enum:DiagSubsystem = {
+    Driver;     // NCC-DRV-001..099
+    Source;     // NCC-SRC-001..099
+    Preproc;    // NCC-PP-001..199
+    Lex;        // NCC-LEX-001..099
+    Parse;      // NCC-SYN-001..199
+    Sema;       // NCC-TYP-001..299
+    ConstEval;  // NCC-CEV-001..099
+    Abi;        // NCC-ABI-001..099
+    Emit;       // NCC-IR-001..099
+};
+
+pub struct:NccDiagnostic = {
+    DiagSeverity:severity;
+    DiagSubsystem:subsys;
+    int32:code_num;
+    CSpan:primary_span;
+    string:message;
+};
+
+pub func:EXIT_OK          = int32() never fails { pass 0i32; };
+pub func:EXIT_DIAG_ERROR  = int32() never fails { pass 1i32; };
+pub func:EXIT_USAGE_OR_IO = int32() never fails { pass 2i32; };
+pub func:EXIT_ICE_TRAP    = int32() never fails { pass 3i32; };

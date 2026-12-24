@@ -1,0 +1,132 @@
+// c_tokens.npk — Frozen Phase-0 SourceLoc, Span & Preprocessor/C Token Contracts.
+// Author: Gemini 4 Carbon (2026-12-24)
+//
+// Encodes physical file offsets and virtual macro-expansion / token-paste chains
+// in a single 64-bit SourceLoc without binary-searching a global SLocEntry table:
+//   - raw_bits >= 0i64 (sign bit 0): Physical file location
+//       bits 62..32 = FileId (1..2^31-1)
+//       bits 31..0  = byte_offset (0..2^31-1)
+//   - raw_bits <  0i64 (sign bit 1): Virtual macro expansion / token-paste location
+//       encoded as -(1 + (ExpId << 32) + tok_offset)
+
+mod:c_tokens;
+
+use "./handles.npk".*;
+
+pub struct:SourceLoc = {
+    int64:raw_bits;
+};
+
+pub struct:CSpan = {
+    SourceLoc:start_loc;
+    SourceLoc:end_loc;
+};
+
+pub enum:ExpansionKind = {
+    ObjectMacro;
+    FuncMacroBody;
+    MacroArg;
+    TokenPaste;
+};
+
+pub struct:ExpansionInfo = {
+    ExpansionKind:kind;
+    SourceLoc:spelling_loc;
+    SourceLoc:call_site_start;
+    SourceLoc:call_site_end;
+    MacroId:macro_id;
+};
+
+pub func:PP_FLAG_AT_BOL      = int32() never fails { pass 1i32; };
+pub func:PP_FLAG_LEADING_WS  = int32() never fails { pass 2i32; };
+pub func:PP_FLAG_NO_EXPAND   = int32() never fails { pass 4i32; };
+pub func:PP_FLAG_PASTE_SYNTH = int32() never fails { pass 8i32; };
+
+pub enum:PpTokKind = {
+    Eof;
+    Newline;
+    Placemarker;
+    EmbedBlob;
+    HeaderNameAng;
+    HeaderNameQuote;
+    Ident;
+    PpNumber;
+    CharConst;
+    StringLit;
+    Punct;
+};
+
+pub enum:CPunctKind = {
+    LParen; RParen; LBracket; RBracket; LBrace; RBrace;
+    Dot; Arrow; Inc; Dec; Amp; Star; Plus; Minus; Tilde; Bang;
+    Slash; Percent; Shl; Shr; Lt; Gt; Le; Ge; EqEq; BangEq;
+    Caret; Pipe; AmpAmp; PipePipe; Question; Colon; ColonColon;
+    Semi; Ellipsis; Eq; StarEq; SlashEq; PercentEq; PlusEq; MinusEq;
+    ShlEq; ShrEq; AmpEq; CaretEq; PipeEq; Comma; Hash; HashHash;
+};
+
+pub enum:CKeywordKind = {
+    NotKeyword;
+    KwAuto; KwBreak; KwCase; KwChar; KwConst; KwContinue; KwDefault; KwDo;
+    KwDouble; KwElse; KwEnum; KwExtern; KwFloat; KwFor; KwGoto; KwIf;
+    KwInline; KwInt; KwLong; KwRegister; KwRestrict; KwReturn; KwShort;
+    KwSigned; KwSizeof; KwStatic; KwStruct; KwSwitch; KwTypedef; KwUnion;
+    KwUnsigned; KwVoid; KwVolatile; KwWhile;
+    KwAlignas; KwAlignof; KwAtomic; KwBool; KwComplex; KwGeneric;
+    KwImaginary; KwNoreturn; KwStaticAssert; KwThreadLocal;
+    KwConstexpr; KwFalse; KwNullptr; KwTrue; KwTypeof; KwTypeofUnqual; KwBitInt;
+    KwExtAttribute; KwExtAsm; KwExtExtension; KwExtBuiltinVaArg; KwExtBuiltinOffsetof;
+};
+
+pub struct:PpToken = {
+    PpTokKind:kind;
+    CPunctKind:punct;
+    SymId:sym;
+    CSpan:span;
+    HideSetId:hideset;
+    int32:flags;
+};
+
+pub func:sourceloc_physical = SourceLoc(FileId:fid, limit<r_arena_idx> int32:byte_off)
+    ensures result.raw_bits >= 0i64
+    never fails {
+    int64:hi = (fid.index => int64) * 4294967296i64;
+    int64:lo = byte_off => int64;
+    pass SourceLoc{ raw_bits: hi + lo };
+};
+
+pub func:sourceloc_expansion = SourceLoc(ExpId:eid, limit<r_arena_idx> int32:tok_off)
+    ensures result.raw_bits < 0i64
+    never fails {
+    int64:hi = (eid.index => int64) * 4294967296i64;
+    int64:lo = tok_off => int64;
+    int64:packed = hi + lo;
+    pass SourceLoc{ raw_bits: (0i64 - 1i64) - packed };
+};
+
+pub func:sourceloc_is_expansion = bool(SourceLoc:loc) never fails {
+    pass (loc.raw_bits < 0i64);
+};
+
+pub func:sourceloc_file_id = FileId(SourceLoc:loc)
+    requires loc.raw_bits >= 0i64
+    never fails {
+    int64:fid64 = loc.raw_bits / 4294967296i64;
+    int32:fid32 = fid64 =>! int32;
+    if (fid32 < 0i32) {
+        pass (raw file_none());
+    }
+    pass FileId{ index: fid32 };
+};
+
+pub func:sourceloc_byte_offset = int32(SourceLoc:loc)
+    requires loc.raw_bits >= 0i64
+    ensures result >= 0i32
+    never fails {
+    int64:rem = loc.raw_bits % 4294967296i64;
+    int32:off = rem =>! int32;
+    if (off < 0i32) {
+        pass 0i32;
+    }
+    pass off;
+};

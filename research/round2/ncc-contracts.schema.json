@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-lp.org/schemas/ncc/v1/ncc-contracts.schema.json",
+  "title": "NccPhase0ProtocolAndOracleContracts",
+  "description": "Frozen Phase-0 Draft 2020-12 JSON Schema bundle for ncc structured diagnostics (--diag-format=json), Bidirectional Cross-ABI Link Oracle manifests, NIKOS --nikos-verify verification summaries, and ncc-workspace.toml configuration (Author: Gemini 4 Carbon, 2026-12-24).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "envelope_kind",
+    "payload"
+  ],
+  "properties": {
+    "envelope_kind": {
+      "type": "string",
+      "enum": [
+        "ncc.diagnostic_report_v1",
+        "ncc.abi_oracle_case_v1",
+        "ncc.nikos_verify_summary_v1",
+        "ncc.workspace_config_v1"
+      ]
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "Sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "DiagCode": {
+      "type": "string",
+      "pattern": "^NCC-(DRV|SRC|PP|LEX|SYN|TYP|CEV|ABI|IR)-[0-9]{3}$"
+    },
+    "SysvClass": {
+      "type": "string",
+      "enum": [
+        "NoClass",
+        "Integer",
+        "Sse",
+        "SseUp",
+        "X87",
+        "X87Up",
+        "ComplexX87",
+        "Memory"
+      ]
+    },
+    "AbiPassMode": {
+      "type": "string",
+      "enum": [
+        "PassIgnore",
+        "PassDirectScalar",
+        "PassCoercePair",
+        "PassByValStack",
+        "PassHiddenSret"
+      ]
+    },
+    "ExpansionTraceStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "file", "line", "column"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["ObjectMacro", "FuncMacroBody", "MacroArg", "TokenPaste"]
+        },
+        "macroName": { "type": "string", "minLength": 1 },
+        "file": { "type": "string", "minLength": 1 },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "DiagnosticReportV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["compilerVersion", "translationUnit", "exitCode", "diagnostics"],
+      "properties": {
+        "compilerVersion": { "type": "string", "minLength": 1 },
+        "translationUnit": { "type": "string", "minLength": 1 },
+        "exitCode": { "type": "integer", "enum": [0, 1, 2, 3] },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "severity", "file", "line", "column", "message", "expansionTrace"],
+            "properties": {
+              "code": { "$ref": "#/$defs/DiagCode" },
+              "severity": {
+                "type": "string",
+                "enum": ["Note", "Warning", "Error", "FatalIo"]
+              },
+              "file": { "type": "string", "minLength": 1 },
+              "line": { "type": "integer", "minimum": 1 },
+              "column": { "type": "integer", "minimum": 1 },
+              "message": { "type": "string", "minLength": 1 },
+              "expansionTrace": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/ExpansionTraceStep" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "AbiOracleCaseV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seed", "targetTriple", "returnSpec", "params", "callerClangCalleeNccPass", "callerNccCalleeClangPass"],
+      "properties": {
+        "seed": { "type": "integer", "minimum": 0 },
+        "targetTriple": {
+          "type": "string",
+          "enum": ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+        },
+        "returnSpec": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "loClass", "hiClass", "sizeBytes", "alignBytes"],
+          "properties": {
+            "mode": { "$ref": "#/$defs/AbiPassMode" },
+            "loClass": { "$ref": "#/$defs/SysvClass" },
+            "hiClass": { "$ref": "#/$defs/SysvClass" },
+            "sizeBytes": { "type": "integer", "minimum": 0 },
+            "alignBytes": { "type": "integer", "minimum": 0, "maximum": 4096 }
+          }
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "mode", "loClass", "hiClass", "sizeBytes", "alignBytes", "gpCost", "xmmCost"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "mode": { "$ref": "#/$defs/AbiPassMode" },
+              "loClass": { "$ref": "#/$defs/SysvClass" },
+              "hiClass": { "$ref": "#/$defs/SysvClass" },
+              "sizeBytes": { "type": "integer", "minimum": 1 },
+              "alignBytes": { "type": "integer", "minimum": 1, "maximum": 4096 },
+              "gpCost": { "type": "integer", "minimum": 0, "maximum": 2 },
+              "xmmCost": { "type": "integer", "minimum": 0, "maximum": 2 }
+            }
+          }
+        },
+        "callerClangCalleeNccPass": { "type": "boolean" },
+        "callerNccCalleeClangPass": { "type": "boolean" }
+      }
+    },
+    "NikosVerifySummaryV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["translationUnit", "irSha256", "domain", "verdict", "totalChecks", "warnings", "errors"],
+      "properties": {
+        "translationUnit": { "type": "string", "minLength": 1 },
+        "irSha256": { "$ref": "#/$defs/Sha256Hex" },
+        "domain": {
+          "type": "string",
+          "enum": ["interval", "dbm", "var-pack-dbm", "apron-octagon", "apron-polka-polyhedra"]
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["SAFE", "POTENTIALLY_UNSAFE", "DEFINITELY_UNSAFE"]
+        },
+        "totalChecks": { "type": "integer", "minimum": 0 },
+        "warnings": { "type": "integer", "minimum": 0 },
+        "errors": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WorkspaceConfigV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project", "toolchain", "limits", "oracles"],
+      "properties": {
+        "project": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version", "default_std", "extra_picky"],
+          "properties": {
+            "name": { "type": "string", "const": "ncc" },
+            "version": { "type": "string", "minLength": 5 },
+            "default_std": { "type": "string", "enum": ["c17", "c23", "gnu17", "gnu23"] },
+            "extra_picky": { "type": "string", "const": "no-wildx" }
+          }
+        },
+        "toolchain": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["llvm", "primary_triple", "secondary_triple", "datalayout", "default_libc"],
+          "properties": {
+            "llvm": { "type": "string", "const": "20.1.8" },
+            "primary_triple": { "type": "string", "const": "x86_64-unknown-linux-gnu" },
+            "secondary_triple": { "type": "string", "const": "aarch64-unknown-linux-gnu" },
+            "datalayout": { "type": "string", "minLength": 32 },
+            "default_libc": { "type": "string", "enum": ["musl", "glibc"] }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["nofile", "max_parse_depth", "max_include_depth", "max_macro_steps", "sqlite_max_rss_mib"],
+          "properties": {
+            "nofile": { "type": "integer", "const": 1024 },
+            "max_parse_depth": { "type": "integer", "minimum": 128, "maximum": 4096 },
+            "max_include_depth": { "type": "integer", "minimum": 64, "maximum": 1024 },
+            "max_macro_steps": { "type": "integer", "minimum": 10000, "maximum": 1000000000 },
+            "sqlite_max_rss_mib": { "type": "integer", "minimum": 128, "maximum": 384 }
+          }
+        },
+        "oracles": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["c_testsuite_total", "abi_cross_link_seeds", "csmith_ubsan_seeds", "malformed_zero_ice_inputs"],
+          "properties": {
+            "c_testsuite_total": { "type": "integer", "const": 220 },
+            "abi_cross_link_seeds": { "type": "integer", "minimum": 10000 },
+            "csmith_ubsan_seeds": { "type": "integer", "minimum": 10000 },
+            "malformed_zero_ice_inputs": { "type": "integer", "minimum": 100000 }
+          }
+        }
+      }
+    }
+  }
+}

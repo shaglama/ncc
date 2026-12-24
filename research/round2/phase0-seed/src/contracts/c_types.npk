@@ -1,0 +1,125 @@
+// c_types.npk — Frozen Phase-0 C17/C23 Canonical TypePool & Record Layout Contracts.
+// Author: Gemini 4 Carbon (2026-12-24)
+
+mod:c_types;
+
+use "./handles.npk".*;
+
+pub func:QUAL_NONE     = int32() never fails { pass 0i32; };
+pub func:QUAL_CONST    = int32() never fails { pass 1i32; };
+pub func:QUAL_VOLATILE = int32() never fails { pass 2i32; };
+pub func:QUAL_RESTRICT = int32() never fails { pass 4i32; };
+pub func:QUAL_ATOMIC   = int32() never fails { pass 8i32; };
+
+pub struct:QualType = {
+    TypeId:ty;
+    int32:quals;
+};
+
+pub enum:CTypeKind = {
+    Void;
+    Bool;
+    Char;
+    SChar;
+    UChar;
+    Short;
+    UShort;
+    Int;
+    UInt;
+    Long;
+    ULong;
+    LongLong;
+    ULongLong;
+    Int128;
+    UInt128;
+    BitInt;
+    Float;
+    Double;
+    LongDouble;
+    NullptrT;
+    Pointer;
+    ArrayFixed;
+    ArrayIncomplete;
+    ArrayVla;
+    Function;
+    Struct;
+    Union;
+    Enum;
+};
+
+pub enum:FuncProtoKind = {
+    Prototyped;
+    Variadic;
+    UnprototypedC17;
+};
+
+pub struct:TypeDesc = {
+    CTypeKind:kind;
+    QualType:elem_ty;
+    RecordId:record_id;
+    EnumId:enum_id;
+    int64:array_len;
+    int64:size_bytes;
+    limit<r_align_field> int32:align_bytes;
+    limit<r_bit_width> int32:bit_width;
+    bool:is_unsigned;
+    bool:is_complete;
+    FuncProtoKind:proto_kind;
+    int32:param_start;
+    int32:param_count;
+};
+
+pub struct:BitFieldSpec = {
+    bool:is_bitfield;
+    bool:is_signed;
+    limit<r_bit_width> int32:bit_offset_in_unit;
+    limit<r_bit_width> int32:bit_width;
+    int32:storage_unit_bytes;
+};
+
+pub struct:MemberLayout = {
+    SymId:name;
+    QualType:field_ty;
+    int64:byte_offset;
+    BitFieldSpec:bitfield;
+};
+
+pub struct:RecordLayout = {
+    SymId:tag_name;
+    bool:is_union;
+    bool:is_complete;
+    bool:is_packed;
+    bool:has_unaligned_field;
+    bool:has_flexible_array;
+    int64:size_bytes;
+    limit<r_align_field> int32:align_bytes;
+    int32:member_start;
+    int32:member_count;
+};
+
+pub func:qual_strip_top = QualType(QualType:qt)
+    ensures result.quals == 0i32
+    never fails {
+    pass QualType{ ty: qt.ty, quals: 0i32 };
+};
+
+pub func:integer_rank = int32(CTypeKind:k) never fails {
+    pick (k) {
+        (CTypeKind.Bool)      { pass 10i32; },
+        (CTypeKind.Char)      { pass 20i32; },
+        (CTypeKind.SChar)     { pass 20i32; },
+        (CTypeKind.UChar)     { pass 20i32; },
+        (CTypeKind.Short)     { pass 30i32; },
+        (CTypeKind.UShort)    { pass 30i32; },
+        (CTypeKind.Int)       { pass 40i32; },
+        (CTypeKind.UInt)      { pass 40i32; },
+        (CTypeKind.Long)      { pass 50i32; },
+        (CTypeKind.ULong)     { pass 50i32; },
+        (CTypeKind.LongLong)  { pass 60i32; },
+        (CTypeKind.ULongLong) { pass 60i32; },
+        (CTypeKind.Int128)    { pass 70i32; },
+        (CTypeKind.UInt128)   { pass 70i32; },
+        (*)                   { pass 0i32; }
+    }
+    pass 0i32;
+};
