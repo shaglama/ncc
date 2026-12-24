@@ -1,0 +1,222 @@
+// ncc_seed.npk — Phase-0 Runnable Contract Verifier & M0.0 LLVM 20.1.8 Smoke Emitter.
+// Author: Gemini 4 Carbon (2026-12-24)
+//
+// Compiles cleanly under `npkc --extra-picky=no-wildx` with zero C runtime (`npkrt.o`):
+//   1. Exercises all frozen Phase-0 contracts (`handles`, `c_tokens`, `c_types`,
+//      `cir`, `abi_sysv`, `diag_catalog`).
+//   2. Self-tests 64-bit physical/virtual `SourceLoc` round-tripping, integer ranks,
+//      the System V AMD64 eightbyte merger lattice (`sysv_merge_classes`), and
+//      atomic register-budget rollback (`sysv_allocate_param`).
+//   3. When invoked with `--emit-smoke-ret42`, emits a deterministic, DWARF-v5-annotated
+//      LLVM 20.1.8 opaque-pointer (`ptr`) module for `int main(void) { return 42; }`
+//      on stdout, ready for `opt -O2` -> `llc` -> `ld.lld` + `Scrt1.o`/`libc` & `ikos`!
+
+mod:ncc_seed;
+
+use "./contracts/handles.npk".*;
+use "./contracts/c_tokens.npk".*;
+use "./contracts/c_types.npk".*;
+use "./contracts/cir.npk".*;
+use "./contracts/abi_sysv.npk".*;
+use "./contracts/diag_catalog.npk".*;
+
+error:EIoWrite;
+error:ESelfTest;
+
+func:str_eq = bool(string:a, string:b) never fails {
+    if (a.len != b.len) {
+        pass false;
+    }
+    int64:i = 0i64;
+    while (i < a.len) decreases a.len - i {
+        if (a.ptr[i] != b.ptr[i]) {
+            pass false;
+        }
+        i = i + 1i64;
+    }
+    pass true;
+};
+
+func:write_stdout = NIL(string:s) {
+    discard(write(1i32 =>! fd, s.ptr =>! wild int8->, s.len) ?! EIoWrite);
+    pass NIL;
+};
+
+func:run_contract_self_tests = bool() never fails {
+    // 1. Verify handle sentinels & qualifier stripping
+    TypeId:t0 = raw ctype_none();
+    if (!(raw ctype_is_none(t0))) { pass false; }
+
+    QualType:qt = QualType{ ty: TypeId{ index: 4i32 }, quals: (raw QUAL_CONST()) + (raw QUAL_VOLATILE()) };
+    QualType:stripped = raw qual_strip_top(qt);
+    if (stripped.quals != 0i32) { pass false; }
+
+    // 2. Verify 64-bit physical vs virtual macro-expansion SourceLoc encoding
+    FileId:f3 = FileId{ index: 3i32 };
+    SourceLoc:phys = raw sourceloc_physical(f3, 1048575i32);
+    if (raw sourceloc_is_expansion(phys)) { pass false; }
+    FileId:f_back = raw sourceloc_file_id(phys);
+    if (f_back.index != 3i32) { pass false; }
+    if ((raw sourceloc_byte_offset(phys)) != 1048575i32) { pass false; }
+
+    ExpId:e7 = ExpId{ index: 7i32 };
+    SourceLoc:virt = raw sourceloc_expansion(e7, 42i32);
+    if (!(raw sourceloc_is_expansion(virt))) { pass false; }
+
+    // 3. Verify System V AMD64 eightbyte merger lattice (§3.2.3p4)
+    //    INTEGER + SSE -> INTEGER; SSE + NO_CLASS -> SSE; X87 + SSE -> MEMORY
+    SysvClass:m1 = raw sysv_merge_classes(SysvClass.Sse, SysvClass.Integer);
+    if (!(raw sysv_class_eq(m1, SysvClass.Integer))) { pass false; }
+
+    SysvClass:m2 = raw sysv_merge_classes(SysvClass.NoClass, SysvClass.Sse);
+    if (!(raw sysv_class_eq(m2, SysvClass.Sse))) { pass false; }
+
+    SysvClass:m3 = raw sysv_merge_classes(SysvClass.X87, SysvClass.Sse);
+    if (!(raw sysv_class_eq(m3, SysvClass.Memory))) { pass false; }
+
+    // 4. Verify atomic register-budget rollback when sret consumes %rdi (5 GP left)
+    SysvRegBudget:b = raw sysv_budget_init(true);
+    if (b.avail_gp != 5i32) { pass false; }
+
+    // Consume 4 GP registers across two 16B {long, long} pairs -> 1 GP left
+    ClassifiedArg:pair_int = ClassifiedArg{
+        mode: AbiPassMode.PassCoercePair,
+        lo_class: SysvClass.Integer,
+        hi_class: SysvClass.Integer,
+        size_bytes: 16i64,
+        align_bytes: 8i32,
+        gp_cost: 2i32,
+        xmm_cost: 0i32
+    };
+    ClassifiedArg:a1 = raw sysv_allocate_param(@b, pair_int);
+    ClassifiedArg:a2 = raw sysv_allocate_param(@b, pair_int);
+    discard(a1);
+    discard(a2);
+    if (b.avail_gp != 1i32) { pass false; }
+
+    // Next arg is `{ long, double }` needing 1 GP + 1 XMM -> fits cleanly! (0 GP, 7 XMM left)
+    ClassifiedArg:mixed = ClassifiedArg{
+        mode: AbiPassMode.PassCoercePair,
+        lo_class: SysvClass.Integer,
+        hi_class: SysvClass.Sse,
+        size_bytes: 16i64,
+        align_bytes: 8i32,
+        gp_cost: 1i32,
+        xmm_cost: 1i32
+    };
+    ClassifiedArg:a3 = raw sysv_allocate_param(@b, mixed);
+    pick (a3.mode) {
+        (AbiPassMode.PassCoercePair) { },
+        (*)              { pass false; }
+    }
+    if ((b.avail_gp != 0i32) || (b.avail_xmm != 7i32)) { pass false; }
+
+    // Another `{ long, double }` needs 1 GP + 1 XMM, but avail_gp == 0:
+    // MUST spill entire struct to PassByValStack AND leave avail_xmm == 7 untouched!
+    ClassifiedArg:a4 = raw sysv_allocate_param(@b, mixed);
+    pick (a4.mode) {
+        (AbiPassMode.PassByValStack) { },
+        (*)              { pass false; }
+    }
+    if (b.avail_xmm != 7i32) { pass false; }
+
+    // Touch CIR & Diagnostic contracts so all 6 Phase-0 modules link into the binary
+    CirInst:nop_inst = CirInst{
+        op: CirOp.Nop,
+        dst: raw cir_val_none(),
+        result_ty: stripped,
+        lhs: raw cir_val_none(),
+        rhs: raw cir_val_none(),
+        imm_i64: 0i64,
+        aux_index: 0i32,
+        aux_count: 0i32,
+        align_bytes: 4i32,
+        is_volatile: false,
+        atomic_order: CirAtomicOrder.NotAtomic,
+        bitfield: BitFieldSpec{
+            is_bitfield: false,
+            is_signed: false,
+            bit_offset_in_unit: 0i32,
+            bit_width: 0i32,
+            storage_unit_bytes: 4i32
+        },
+        span: CSpan{ start_loc: phys, end_loc: phys }
+    };
+    discard(nop_inst);
+
+    if ((raw integer_rank(CTypeKind.LongLong)) <= (raw integer_rank(CTypeKind.Int))) {
+        pass false;
+    }
+    pass true;
+};
+
+func:emit_m0_smoke_ir = NIL() {
+    discard(write_stdout("; ModuleID = 'm0_smoke_ret42.c'\n") ?! EIoWrite);
+    discard(write_stdout("source_filename = \"m0_smoke_ret42.c\"\n") ?! EIoWrite);
+    discard(write_stdout("target datalayout = \"") ?! EIoWrite);
+    discard(write_stdout(raw x86_64_linux_datalayout()) ?! EIoWrite);
+    discard(write_stdout("\"\n") ?! EIoWrite);
+    discard(write_stdout("target triple = \"") ?! EIoWrite);
+    discard(write_stdout(raw x86_64_linux_triple()) ?! EIoWrite);
+    discard(write_stdout("\"\n\n") ?! EIoWrite);
+    discard(write_stdout("define dso_local i32 @main() #0 !dbg !5 {\n") ?! EIoWrite);
+    discard(write_stdout("entry:\n") ?! EIoWrite);
+    discard(write_stdout("  %retval = alloca i32, align 4\n") ?! EIoWrite);
+    discard(write_stdout("  store i32 42, ptr %retval, align 4, !dbg !10\n") ?! EIoWrite);
+    discard(write_stdout("  %t0 = load i32, ptr %retval, align 4, !dbg !10\n") ?! EIoWrite);
+    discard(write_stdout("  ret i32 %t0, !dbg !10\n") ?! EIoWrite);
+    discard(write_stdout("}\n\n") ?! EIoWrite);
+    discard(write_stdout("attributes #0 = { nounwind \"frame-pointer\"=\"all\" }\n\n") ?! EIoWrite);
+    discard(write_stdout("!llvm.dbg.cu = !{!0}\n") ?! EIoWrite);
+    discard(write_stdout("!llvm.module.flags = !{!2, !3, !4}\n") ?! EIoWrite);
+    discard(write_stdout("!0 = distinct !DICompileUnit(language: DW_LANG_C11, file: !1, producer: \"ncc 0.1.0-phase0 (Nitpick)\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)\n") ?! EIoWrite);
+    discard(write_stdout("!1 = !DIFile(filename: \"m0_smoke_ret42.c\", directory: \".\")\n") ?! EIoWrite);
+    discard(write_stdout("!2 = !{i32 7, !\"Dwarf Version\", i32 5}\n") ?! EIoWrite);
+    discard(write_stdout("!3 = !{i32 2, !\"Debug Info Version\", i32 3}\n") ?! EIoWrite);
+    discard(write_stdout("!4 = !{i32 1, !\"wchar_size\", i32 4}\n") ?! EIoWrite);
+    discard(write_stdout("!5 = distinct !DISubprogram(name: \"main\", scope: !1, file: !1, line: 1, type: !6, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !0)\n") ?! EIoWrite);
+    discard(write_stdout("!6 = !DISubroutineType(types: !7)\n") ?! EIoWrite);
+    discard(write_stdout("!7 = !{!8}\n") ?! EIoWrite);
+    discard(write_stdout("!8 = !DIBasicType(name: \"int\", size: 32, encoding: DW_ATE_signed)\n") ?! EIoWrite);
+    discard(write_stdout("!10 = !DILocation(line: 1, column: 18, scope: !5)\n") ?! EIoWrite);
+    pass NIL;
+};
+
+func:main = int32(cstring[]:argv) {
+    if (!(raw run_contract_self_tests())) {
+        !!! ESelfTest;
+    }
+    if (argv.len >= 2i64) {
+        string:arg1 = string_from_bytes(argv[1i64].ptr, argv[1i64].len);
+        if (raw str_eq(arg1, "--emit-smoke-ret42")) {
+            discard(emit_m0_smoke_ir() ?! EIoWrite);
+            exit (raw EXIT_OK());
+        }
+    }
+    discard(write_stdout("ncc phase0-seed: all 6 frozen contract modules & SysV ABI self-tests PASSED\n") ?! EIoWrite);
+    exit (raw EXIT_OK());
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (EIoWrite)          { exit 2i32; },
+        (ESelfTest)         { exit 3i32; },
+        (LimitViolated)     { exit 3i32; },
+        (RequiresViolated)  { exit 3i32; },
+        (EnsuresViolated)   { exit 3i32; },
+        (DecreasesViolated) { exit 3i32; },
+        (IntOverflow)       { exit 3i32; },
+        (DivByZero)         { exit 3i32; },
+        (DivOverflow)       { exit 3i32; },
+        (OutOfBounds)       { exit 3i32; },
+        (CastRange)         { exit 3i32; },
+        (Unreachable)       { exit 3i32; },
+        (HeapOom)           { exit 3i32; },
+        (HeapBadRequest)    { exit 3i32; },
+        (WildLeak)          { exit 3i32; },
+        (StackExhausted)    { exit 3i32; },
+        (MachineFault)      { exit 3i32; },
+        (*)                 { exit 3i32; }
+    }
+    exit 3i32;
+};

@@ -1,0 +1,25 @@
+[project]
+name        = "ncc-core"
+version     = "0.1.0"
+description = "ncc — Clean-room ISO C17/C23 compiler written in high-assurance Nitpick"
+authors     = ["Randy Hoggard", "AILP Multi-Agent Team"]
+target      = "executable"
+
+[build]
+entry     = "src/ncc_seed.npk"
+output    = "build/ncc_seed"
+opt-level = 0
+
+[toolchain]
+llvm          = "20.1.8"
+triple        = "x86_64-unknown-linux-gnu"
+datalayout    = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+llc-flags     = ["-O0", "-filetype=obj", "-relocation-model=static"]
+llc-opt-flags = ["-O2", "-filetype=obj", "-relocation-model=static"]
+opt-flags     = ["-O2", "-S"]
+lld-flags     = ["-static"]
+
+[dependencies]
+
+[limits]
+nofile = 1024

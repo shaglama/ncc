@@ -1,0 +1,138 @@
+// abi_sysv.npk — Frozen Phase-0 System V AMD64 (+ AAPCS64) ABI Classification Contracts.
+// Author: Gemini 4 Carbon (2026-12-24)
+
+mod:abi_sysv;
+
+use "./handles.npk".*;
+use "./c_types.npk".*;
+
+pub enum:TargetAbiKind = {
+    X86_64SysV;
+    AArch64Pcs;
+};
+
+pub enum:SysvClass = {
+    NoClass;
+    Integer;
+    Sse;
+    SseUp;
+    X87;
+    X87Up;
+    ComplexX87;
+    Memory;
+};
+
+pub enum:AbiPassMode = {
+    PassIgnore;
+    PassDirectScalar;
+    PassCoercePair;
+    PassByValStack;
+    PassHiddenSret;
+};
+
+pub struct:ClassifiedArg = {
+    AbiPassMode:mode;
+    SysvClass:lo_class;
+    SysvClass:hi_class;
+    int64:size_bytes;
+    limit<r_align_field> int32:align_bytes;
+    int32:gp_cost;
+    int32:xmm_cost;
+};
+
+pub struct:SysvRegBudget = {
+    limit<r_sysv_gp_avail> int32:avail_gp;
+    limit<r_sysv_xmm_avail> int32:avail_xmm;
+};
+
+pub func:sysv_budget_init = SysvRegBudget(bool:has_sret_return) never fails {
+    if (has_sret_return) {
+        pass SysvRegBudget{ avail_gp: 5i32, avail_xmm: 8i32 };
+    }
+    pass SysvRegBudget{ avail_gp: 6i32, avail_xmm: 8i32 };
+};
+
+pub func:sysv_class_eq = bool(SysvClass:a, SysvClass:b) never fails {
+    pick (a) {
+        (SysvClass.NoClass)    { pick (b) { (SysvClass.NoClass)    { pass true; }, (*) { pass false; } } },
+        (SysvClass.Integer)    { pick (b) { (SysvClass.Integer)    { pass true; }, (*) { pass false; } } },
+        (SysvClass.Sse)        { pick (b) { (SysvClass.Sse)        { pass true; }, (*) { pass false; } } },
+        (SysvClass.SseUp)      { pick (b) { (SysvClass.SseUp)      { pass true; }, (*) { pass false; } } },
+        (SysvClass.X87)        { pick (b) { (SysvClass.X87)        { pass true; }, (*) { pass false; } } },
+        (SysvClass.X87Up)      { pick (b) { (SysvClass.X87Up)      { pass true; }, (*) { pass false; } } },
+        (SysvClass.ComplexX87) { pick (b) { (SysvClass.ComplexX87) { pass true; }, (*) { pass false; } } },
+        (SysvClass.Memory)     { pick (b) { (SysvClass.Memory)     { pass true; }, (*) { pass false; } } }
+    }
+    pass false;
+};
+
+pub func:sysv_merge_classes = SysvClass(SysvClass:a, SysvClass:b) never fails {
+    if (raw sysv_class_eq(a, b)) {
+        pass a;
+    }
+    pick (a) {
+        (SysvClass.NoClass) { pass b; },
+        (SysvClass.Memory)  { pass SysvClass.Memory; },
+        (*)                 { }
+    }
+    pick (b) {
+        (SysvClass.NoClass) { pass a; },
+        (SysvClass.Memory)  { pass SysvClass.Memory; },
+        (*)                 { }
+    }
+    pick (a) {
+        (SysvClass.Integer) { pass SysvClass.Integer; },
+        (*)                 { }
+    }
+    pick (b) {
+        (SysvClass.Integer) { pass SysvClass.Integer; },
+        (*)                 { }
+    }
+    pick (a) {
+        (SysvClass.X87, SysvClass.X87Up, SysvClass.ComplexX87) { pass SysvClass.Memory; },
+        (*)                                                    { }
+    }
+    pick (b) {
+        (SysvClass.X87, SysvClass.X87Up, SysvClass.ComplexX87) { pass SysvClass.Memory; },
+        (*)                                                    { }
+    }
+    pass SysvClass.Sse;
+};
+
+pub func:sysv_allocate_param = ClassifiedArg(
+    SysvRegBudget->:budget,
+    ClassifiedArg:candidate
+) never fails {
+    pick (candidate.mode) {
+        (AbiPassMode.PassIgnore, AbiPassMode.PassByValStack, AbiPassMode.PassHiddenSret) {
+            pass candidate;
+        },
+        (*) { }
+    }
+    if ((candidate.gp_cost <= budget.avail_gp) && (candidate.xmm_cost <= budget.avail_xmm)) {
+        int32:next_gp = budget.avail_gp - candidate.gp_cost;
+        int32:next_xmm = budget.avail_xmm - candidate.xmm_cost;
+        if ((next_gp >= 0i32) && (next_gp <= 6i32) && (next_xmm >= 0i32) && (next_xmm <= 8i32)) {
+            budget.avail_gp = next_gp;
+            budget.avail_xmm = next_xmm;
+        }
+        pass candidate;
+    }
+    pass ClassifiedArg{
+        mode: AbiPassMode.PassByValStack,
+        lo_class: SysvClass.Memory,
+        hi_class: SysvClass.Memory,
+        size_bytes: candidate.size_bytes,
+        align_bytes: candidate.align_bytes,
+        gp_cost: 0i32,
+        xmm_cost: 0i32
+    };
+};
+
+pub func:x86_64_linux_datalayout = string() never fails {
+    pass "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
+};
+
+pub func:x86_64_linux_triple = string() never fails {
+    pass "x86_64-unknown-linux-gnu";
+};

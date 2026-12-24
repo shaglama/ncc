@@ -1,0 +1,72 @@
+// handles.npk — Frozen Phase-0 Arena Handle Types & Safety Rules for ncc.
+// Author: Gemini 4 Carbon (2026-12-24)
+//
+// Every AST, preprocessor, symbol, scope, type, and CIR reference in ncc uses a
+// distinct single-word handle struct wrapping an int32 arena index (0 == NONE),
+// mirroring npkc's own D-042 / ast.npk zero-pointer arena architecture.
+
+mod:handles;
+
+// Non-negative arena index rule (0 = sentinel NONE; 1..2_147_483_647 = live slot).
+// Vacant default 0i32 satisfies $ >= 0i32 so struct fields may carry limit<r_arena_idx>.
+pub Rules<int32>:r_arena_idx = { $ >= 0i32 };
+
+// Power-of-two byte alignment bound (1 .. 4096 bytes) for C _Alignas / ABI layout.
+// D-308 / NITPICK-TYPE-077: struct fields must admit vacant 0i32 (0 = unset/incomplete);
+// parameter entry points narrow via r_align_nonzero (discharged by Z3 limit-subsume).
+pub Rules<int32>:r_align_field   = { $ >= 0i32, $ <= 4096i32 };
+pub Rules<int32>:r_align_nonzero = { $ >= 1i32, $ <= 4096i32 };
+
+// C scalar / bit-field width bound (0 .. 128 bits in Stage 1; >128 reserved for C23 _BitInt).
+pub Rules<int32>:r_bit_width = { $ >= 0i32, $ <= 128i32 };
+
+// System V AMD64 register budget bounds (0..6 GP registers, 0..8 XMM registers).
+pub Rules<int32>:r_sysv_gp_avail  = { $ >= 0i32, $ <= 6i32 };
+pub Rules<int32>:r_sysv_xmm_avail = { $ >= 0i32, $ <= 8i32 };
+
+// --- Distinct Zero-Cost Handle Structs (PORT-01..PORT-09) ---
+
+pub struct:FileId     = { limit<r_arena_idx> int32:index; };
+pub struct:ExpId      = { limit<r_arena_idx> int32:index; };
+pub struct:SymId      = { limit<r_arena_idx> int32:index; };
+pub struct:MacroId    = { limit<r_arena_idx> int32:index; };
+pub struct:HideSetId  = { limit<r_arena_idx> int32:index; };
+pub struct:ScopeId    = { limit<r_arena_idx> int32:index; };
+pub struct:TypeId     = { limit<r_arena_idx> int32:index; };
+pub struct:RecordId   = { limit<r_arena_idx> int32:index; };
+pub struct:EnumId     = { limit<r_arena_idx> int32:index; };
+pub struct:MemberId   = { limit<r_arena_idx> int32:index; };
+pub struct:DeclId     = { limit<r_arena_idx> int32:index; };
+pub struct:StmtId     = { limit<r_arena_idx> int32:index; };
+pub struct:ExprId     = { limit<r_arena_idx> int32:index; };
+pub struct:CirFuncId  = { limit<r_arena_idx> int32:index; };
+pub struct:CirBlockId = { limit<r_arena_idx> int32:index; };
+pub struct:CirInstId  = { limit<r_arena_idx> int32:index; };
+pub struct:CirValId   = { limit<r_arena_idx> int32:index; };
+
+// Reserved index-0 NONE constructors
+pub func:file_none      = FileId()     never fails { pass FileId{ index: 0i32 }; };
+pub func:exp_none       = ExpId()      never fails { pass ExpId{ index: 0i32 }; };
+pub func:sym_none       = SymId()      never fails { pass SymId{ index: 0i32 }; };
+pub func:macro_none     = MacroId()    never fails { pass MacroId{ index: 0i32 }; };
+pub func:hideset_empty  = HideSetId()  never fails { pass HideSetId{ index: 0i32 }; };
+pub func:scope_none     = ScopeId()    never fails { pass ScopeId{ index: 0i32 }; };
+pub func:ctype_none     = TypeId()     never fails { pass TypeId{ index: 0i32 }; };
+pub func:record_none    = RecordId()   never fails { pass RecordId{ index: 0i32 }; };
+pub func:enum_none      = EnumId()     never fails { pass EnumId{ index: 0i32 }; };
+pub func:member_none    = MemberId()   never fails { pass MemberId{ index: 0i32 }; };
+pub func:cdecl_none     = DeclId()     never fails { pass DeclId{ index: 0i32 }; };
+pub func:cstmt_none     = StmtId()     never fails { pass StmtId{ index: 0i32 }; };
+pub func:cexpr_none     = ExprId()     never fails { pass ExprId{ index: 0i32 }; };
+pub func:cir_func_none  = CirFuncId()  never fails { pass CirFuncId{ index: 0i32 }; };
+pub func:cir_block_none = CirBlockId() never fails { pass CirBlockId{ index: 0i32 }; };
+pub func:cir_inst_none  = CirInstId()  never fails { pass CirInstId{ index: 0i32 }; };
+pub func:cir_val_none   = CirValId()   never fails { pass CirValId{ index: 0i32 }; };
+
+pub func:ctype_is_none = bool(TypeId:t) never fails {
+    pass (t.index == 0i32);
+};
+
+pub func:sym_eq = bool(SymId:a, SymId:b) never fails {
+    pass (a.index == b.index);
+};
