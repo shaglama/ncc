@@ -264,6 +264,7 @@ func:include_words = NIL(Work->:w, List<string>->:words) never fails {
 async func:front = NIL(Work->:w, string:path, string:to) {
     List<string>:words = raw list_init::<string>(32i64);
     for (int64:i in 0i64...w.core.count) { drop list_push(@words, w.core[i] + ""); }
+    drop list_push(@words, "-fdebug-compilation-dir=" + raw setting(w, "PWD"));
     drop include_words(w, @words);
     if (w.shared && !w.pic) { drop list_push(@words, "-fPIC"); }
     if (!w.pie && !w.pic && !w.shared) { drop list_push(@words, "-fno-pic"); }

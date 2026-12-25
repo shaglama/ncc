@@ -4,6 +4,7 @@
 mod:function_text;
 
 use "../abi/sysv.npk".*;
+use "./debug.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
@@ -337,7 +338,24 @@ func:place_words = string(Session->:s, Decl:d) never fails {
 };
 
 // Everything after `define` and its linkage.
-pub func:write_function = NIL(Session->:s, DeclId:f) never fails {
+// ", !dbg !N" after each instruction of the text from `from` on.
+func:mark_lines = NIL(Session->:s, int64:from, string:words) never fails {
+    List<uint8>:t = raw list_init::<uint8>(256i64);
+    for (int64:i in from...s.code.count) { drop list_push(@t, s.code[i]); }
+    drop list_truncate(@s.code, from);
+    int64:start = 0i64;
+    for (int64:i in 0i64...t.count) {
+        if (t[i] != 10u8) { drop list_push(@s.code, t[i]); continue; }
+        // A switch is one instruction on many lines.
+        bool:inside = i - start > 2i64 && (t[start + 2i64] == 32u8 || t[i - 1i64] == 91u8);
+        if (!inside) { drop put(s, words); }
+        drop list_push(@s.code, 10u8);
+        start = i + 1i64;
+    }
+    pass NIL;
+};
+
+pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     Decl:d = s.decls[f.i];
     int64:at = s.code.count;
     int64:first = s.refs.count;
@@ -349,7 +367,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f) never fails {
     if (d.inline_never) { drop put(s, " noinline"); }
     if (d.is_inline && !d.inline_always && !d.inline_never) { drop put(s, " inlinehint"); }
     if (d.noreturn) { drop put(s, " noreturn"); }
-    drop put(s, " #0" + raw place_words(s, d) + " {\n");
+    drop put(s, " #0" + raw place_words(s, d) + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
     for (int64:k in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[k];
         if (!s.cir.blocks[b].reached) { continue; }
@@ -359,8 +377,23 @@ pub func:write_function = NIL(Session->:s, DeclId:f) never fails {
                 Slot:o = s.cir.slots[i];
                 drop put(s, `  %s&{i} = alloca &{is (o.ty != M_NONE) : raw machine_name(o.ty) : `[&{o.size} x i8]`}, align &{o.align}` + "\n");
             }
+            for (int64:i in 1i64...s.cir.slots.count) {
+                int64:v = s.cir.slots[i].decl;
+                if (!s.opt.debug || v == 0i64) { continue; }
+                int64:number = 0i64;
+                for (int64:p in 0i64...s.param_count) { if (s.pdecls[s.first_param + p].i == v) { number = p + 1i64; } }
+                drop put(s, raw variable_line(s, v, i, number, s.cir.function));
+            }
+            for (int64:i in 1i64...s.cir.slots.count) {
+                if (s.opt.debug && s.cir.slots[i].decl != 0i64) { drop put(s, raw length_line(s, s.cir.slots[i].decl, i, s.cir.function)); }
+            }
         }
-        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) { drop write_step(s, i); }
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            int64:from = s.code.count;
+            drop write_step(s, i);
+            bool:placed = s.cir.ins[i].loc.v != 0i64 || s.cir.ins[i].op == IOp.Call;
+            if (s.opt.debug && placed && s.code.count > from) { drop mark_lines(s, from, `, !dbg !&{raw here(s, s.cir.ins[i].loc, s.cir.ins[i].scope)}`); }
+        }
     }
     drop put(s, "}\n");
     // The labels in what the function keeps between calls are known by their blocks now.
@@ -374,7 +407,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f) never fails {
         }
         r -= 1i64;
     }
-    drop list_push(@s.bodies, Body{ at: at, len: s.code.count - at, first: first, count: s.refs.count - first, decl: f.i });
+    drop list_push(@s.bodies, Body{ at: at, len: s.code.count - at, notes: notes, notes_len: s.dbg.own.count - notes, first: first, count: s.refs.count - first, decl: f.i });
     s.decls[f.i].body = s.bodies.count - 1i64;
     pass NIL;
 };

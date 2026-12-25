@@ -136,7 +136,9 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-fsyntax-only")) { job.only_check = true; }
         else if (raw a.eq("-w")) { s.opt.quiet = true; }
         else if (raw a.eq("-Werror")) { s.opt.strict = true; }
-        else if (raw a.eq("-g")) { s.opt.debug = true; }
+        else if (raw a.eq("-g0")) { s.opt.debug = false; }
+        else if (raw starts(a, "-g")) { s.opt.debug = true; }
+        else if (raw starts(a, "-fdebug-compilation-dir=")) { s.opt.folder = raw part(a, 24i64, a.len); }
         else if (raw a.eq("-ansi")) { drop set_standard(s, "ansi"); }
         else if (raw starts(a, "-std=")) { drop set_standard(s, raw part(a, 5i64, a.len)); }
         else if (raw starts(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); }

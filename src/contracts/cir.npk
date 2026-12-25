@@ -127,6 +127,7 @@ pub struct:Ins = {
     bool:wraps;         // signed arithmetic that may go round
     Sig:sig;            // of a call
     Loc:loc;
+    int64:scope;
 };
 
 // What LLVM has to be told of the function that a call calls.
@@ -143,7 +144,7 @@ pub fixed Sig:NO_SIG = Sig{ variadic: false, fixed_count: 0i64, ext: 0i64, noret
 
 pub fixed Ins:BLANK_INS = Ins{
     op: IOp.None, ty: 0i64, ty2: 0i64, a: 0i64, b: 0i64, c: 0i64, n: 0i64, m: 0i64, count: 0i64, v: 0u128, test: Test.None,
-    which: Intrin.None, order: Order.None, is_volatile: false, wraps: false, sig: NO_SIG, loc: NO_LOC
+    which: Intrin.None, order: Order.None, is_volatile: false, wraps: false, sig: NO_SIG, loc: NO_LOC, scope: 0i64
 };
 
 // An argument of a call, or a parameter.
@@ -201,6 +202,9 @@ pub struct:Cir = {
     List<Undo>:undo;
     int64:undo_now;     // the innermost thing to undo here, or 0
     int64:held;         // the value of the `a` of an `a ?: c`
+    Loc:here;           // what the steps are for now, and the scope that's in: for a debugger
+    int64:scope;
+    int64:function;     // the outermost of them
     int64:back;         // where a returned record goes: the slot with its address
 };
 
@@ -213,12 +217,14 @@ pub struct:Ref = { bool:is_str; int64:n; };
 pub struct:Body = {
     int64:at;           // in the session's `code`
     int64:len;
+    int64:notes;        // and for a debugger, in `dbg.own`
+    int64:notes_len;
     int64:first;        // what it refers to: in `refs`
     int64:count;
     int64:decl;
 };
 
-pub fixed Body:BLANK_BODY = Body{ at: 0i64, len: 0i64, first: 0i64, count: 0i64, decl: 0i64 };
+pub fixed Body:BLANK_BODY = Body{ at: 0i64, len: 0i64, notes: 0i64, notes_len: 0i64, first: 0i64, count: 0i64, decl: 0i64 };
 
 pub func:new_cir = Cir() never fails {
     pass Cir{
@@ -226,6 +232,6 @@ pub func:new_cir = Cir() never fails {
         args: raw list_init::<Pass>(64i64), params: raw list_init::<Pass>(16i64), arms: raw list_init::<Arm>(16i64),
         texts: raw list_init::<string>(4i64), order: raw list_init::<int64>(128i64), now: 0i64,
         ret: 0i64, ret2: 0i64, ret_ext: 0i64, leaves: raw list_init::<int64>(16i64), undo: raw list_init::<Undo>(4i64), undo_now: 0i64,
-        held: 0i64, back: 0i64
+        held: 0i64, here: NO_LOC, scope: 0i64, function: 0i64, back: 0i64
     };
 };

@@ -244,6 +244,17 @@ func:steps_of = NIL(Session->:s, Declared->:d, bool:named, Attrs->:a) {
     pass NIL;
 };
 
+func:kept = NIL(Session->:s, DeclId:in_what, ExprId:e, Loc:loc) never fails {
+    Stmt:st = BLANK_STMT;
+    st.op = SOp.VlaSize;
+    st.n = in_what.i;
+    st.a = e;
+    st.loc = loc;
+    drop list_push(@s.stmts, st);
+    drop list_push(@s.sizes, StmtId{ i: s.stmts.count - 1i64 });
+    pass NIL;
+};
+
 // The size of an array whose length isn't constant is kept in a variable that nothing names.
 func:variable_array = QT(Session->:s, QT:elem, ExprId:length, Loc:loc) never fails {
     if (s.scope == 0i64) {
@@ -252,13 +263,14 @@ func:variable_array = QT(Session->:s, QT:elem, ExprId:length, Loc:loc) never fai
     }
     DeclId:keeper = raw hidden_variable(s, raw plain(T_ULONG), loc);
     ExprId:n = raw cast_to(s, length, raw plain(T_ULONG));
-    Stmt:st = BLANK_STMT;
-    st.op = SOp.VlaSize;
-    st.n = keeper.i;
-    st.a = raw binary(s, EOp.Mul, n, raw size_expr(s, elem, loc), loc);
-    st.loc = loc;
-    drop list_push(@s.stmts, st);
-    drop list_push(@s.sizes, StmtId{ i: s.stmts.count - 1i64 });
+    if (s.opt.debug) {
+        // A debugger wants the length itself.
+        DeclId:count = raw hidden_variable(s, raw plain(T_ULONG), loc);
+        s.decls[keeper.i].same = count.i;
+        drop kept(s, count, n, loc);
+        n = raw value_of(s, raw variable(s, count, loc));
+    }
+    drop kept(s, keeper, raw binary(s, EOp.Mul, n, raw size_expr(s, elem, loc), loc), loc);
     pass raw make_array(s, elem, VLA_LEN, keeper);
 };
 

@@ -1,0 +1,37 @@
+// What ncc keeps while it writes down what a debugger wants to know.
+
+mod:debug_state;
+
+use "./c_types.npk".*;
+use "./handles.npk".*;
+
+#[derive(Copy)]
+pub struct:NamedNode = { SymId:name; int64:node; };
+
+#[derive(Copy)]
+pub struct:TypeNode = { QT:ty; int64:node; };
+
+#[derive(Copy)]
+pub struct:DeclNode = { int64:decl; int64:node; };
+
+pub struct:DebugState = {
+    int64:next;             // the next node's number
+    List<uint8>:shared;     // the text of the nodes that are for the whole module
+    List<uint8>:own;        // and of those that belong to functions
+    List<NamedNode>:files;
+    List<TypeNode>:quals;   // types with `const` and its like
+    List<int64>:types;      // a type's node, by its number, or 0
+    List<int64>:variables;  // the nodes of those outside of functions
+    List<DeclNode>:lengths; // what a variable array type's length is kept in, for this function
+    int64:line;             // the last place that was asked for, and its node
+    int64:column;
+    int64:line_scope;
+    int64:line_node;
+};
+
+pub func:blank_debug = DebugState() never fails {
+    pass DebugState{
+        next: 20i64, shared: raw list_init::<uint8>(0i64), own: raw list_init::<uint8>(0i64), files: raw list_init::<NamedNode>(0i64),
+        quals: raw list_init::<TypeNode>(0i64), types: raw list_init::<int64>(0i64), variables: raw list_init::<int64>(0i64), lengths: raw list_init::<DeclNode>(0i64),
+        line: 0i64, column: 0i64, line_scope: 0i64, line_node: 0i64 };
+};

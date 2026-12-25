@@ -174,7 +174,7 @@ pub func:new_record = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_en
     drop list_push(@s.types, d);
     drop list_push(@s.records, Record{
         tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false,
-        flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc });
+        flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM });
     pass RecordId{ i: r };
 };
 

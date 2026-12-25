@@ -12,6 +12,7 @@ use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/types.npk".*;
+use "../emit/debug.npk".*;
 use "./asm.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
@@ -101,7 +102,13 @@ pub func:prepare_labels = NIL(Session->:s, StmtId:body) never fails {
 
 func:local = NIL(Session->:s, Stmt:st) never fails {
     Decl:d = s.decls[st.n];
-    if (d.lasting) { pass NIL; }
+    s.decls[st.n].scope = s.cir.scope;
+    if (d.lasting) {
+        // LLVM stops with a mistake of its own when such a one is in a block. The function has to do.
+        s.decls[st.n].scope = s.cir.function;
+        s.decls[st.n].owner = s.fun.i;
+        pass NIL;
+    }
     int64:slot = raw slot_for(s, st.n);
     if (raw is_variable(s, d.ty)) {
         int64:keep = raw new_slot(s, 8i64, 8i64, M_PTR, 0i64);
@@ -197,19 +204,29 @@ func:loop_of = NIL(Session->:s, Stmt:st) never fails {
     if (st.op == SOp.DoWhile) { drop go_to(s, body); }
     else {
         drop start_block(s, top);
-        if (cond.i != 0i64) { drop branch(s, cond, body, done); }
+        if (cond.i != 0i64) { s.cir.here = s.exprs[cond.i].loc; drop branch(s, cond, body, done); }
     }
     drop start_block(s, body);
     drop push_leave(s, done, step_block);
     drop statements(s, inside);
     drop pop_leave(s);
     drop start_block(s, step_block);
+    s.cir.here = is (st.op == SOp.For && st.b.i != 0i64) : s.exprs[st.b.i].loc : (is (cond.i != 0i64) : s.exprs[cond.i].loc : st.loc);
     if (st.op == SOp.DoWhile) { drop branch(s, cond, body, done); }
     else {
         if (st.b.i != 0i64) { discard(raw value(s, st.b)); }
         drop go_to(s, top);
     }
     pass raw start_block(s, done);
+};
+
+// A block, or a `for`, whose names are its own.
+func:in_scope = NIL(Session->:s, Stmt:st, bool:again) never fails {
+    int64:outer = s.cir.scope;
+    if (s.opt.debug) { s.cir.scope = raw open_block(s, st.loc, outer); }
+    if (again) { drop loop_of(s, st); } else { drop statements(s, st.s1); }
+    s.cir.scope = outer;
+    pass NIL;
 };
 
 func:choice_of = NIL(Session->:s, Stmt:st) never fails {
@@ -228,15 +245,16 @@ func:choice_of = NIL(Session->:s, Stmt:st) never fails {
 };
 
 func:one = NIL(Session->:s, Stmt:st) never fails {
+    if (st.loc.v != 0i64) { s.cir.here = st.loc; }
     pick (st.op) {
         (SOp.Empty) { },
         (SOp.Expr) { discard(raw value(s, st.a)); },
-        (SOp.Block) { drop statements(s, st.s1); },
+        (SOp.Block) { drop in_scope(s, st, false); },
         (SOp.Local) { drop local(s, st); },
         (SOp.If) { drop choice_of(s, st); },
         (SOp.While, SOp.DoWhile, SOp.For) {
             int64:outer = s.cir.undo_now;
-            drop loop_of(s, st);
+            if (st.op == SOp.For) { drop in_scope(s, st, true); } else { drop loop_of(s, st); }
             drop undo_to(s, outer);
             s.cir.undo_now = outer;
         },

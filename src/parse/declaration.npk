@@ -158,6 +158,10 @@ func:declare_typedef = NIL(Session->:s, Decl:v) never fails {
     if (v.align > 0i64) { d.ty = raw aligned_as(s, v.ty, v.align); }
     if (raw is_modified(s, v.ty) && s.scope == 0i64) { d.ty = raw plain(T_INT); }
     discard(raw declare_here(s, d));
+    if (raw is_record(s, v.ty) || (raw desc(s, v.ty)).kind == TKind.Enum) {
+        RecordId:r = (raw desc(s, v.ty)).rec;
+        if (s.records[r.i].known_as.i == 0i64) { s.records[r.i].known_as = v.name; }
+    }
     pass NIL;
 };
 
@@ -183,6 +187,13 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
         if (raw is_variable(s, v.ty)) { drop err(s, v.loc, TYP + 144i64, "what lasts can't have a length that isn't constant"); v.ty = raw plain(T_BAD); }
         DeclId:d = raw declare_here(s, v);
         drop list_push(@s.globals, d);
+        if (s.opt.debug) {
+            Stmt:st = BLANK_STMT;
+            st.op = SOp.Local;
+            st.n = d.i;
+            st.loc = v.loc;
+            drop link(s, c, raw add_stmt(s, st));
+        }
         if (raw accept(s, Tok.Eq)) { relay static_initializer(s, d, p.is_constexpr); }
     }
     else {

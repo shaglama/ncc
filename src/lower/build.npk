@@ -10,6 +10,11 @@ use "../contracts/session.npk".*;
 pub func:add = int64(Session->:s, Ins:i) never fails {
     if (s.cir.now == 0i64) { drop start_block(s, raw new_block(s)); }
     drop list_push(@s.cir.ins, i);
+    if (s.opt.debug) {
+        int64:n = s.cir.ins.count - 1i64;
+        if (i.loc.v == 0i64) { s.cir.ins[n].loc = s.cir.here; }
+        s.cir.ins[n].scope = s.cir.scope;
+    }
     pass s.cir.ins.count - 1i64;
 };
 

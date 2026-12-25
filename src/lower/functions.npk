@@ -9,6 +9,7 @@ use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../emit/debug.npk".*;
 use "../emit/function_text.npk".*;
 use "../sema/types.npk".*;
 use "../source/intern.npk".*;
@@ -25,6 +26,7 @@ func:fresh_code = NIL(Session->:s) never fails {
     drop list_clear(@s.cir.args); drop list_clear(@s.cir.params); drop list_clear(@s.cir.arms); drop list_clear(@s.cir.texts);
     drop list_clear(@s.cir.order); drop list_clear(@s.cir.leaves);
     drop list_clear(@s.cir.undo); drop list_push(@s.cir.undo, Undo{ outer: 0i64, decl: 0i64 });
+    s.cir.here = NO_LOC; s.cir.scope = 0i64; s.cir.function = 0i64;
     s.cir.now = 0i64; s.cir.undo_now = 0i64; s.cir.held = 0i64; s.cir.back = 0i64;
     pass NIL;
 };
@@ -71,6 +73,12 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
 
 pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     drop fresh_code(s);
+    int64:notes = s.dbg.own.count;
+    if (s.opt.debug) {
+        s.cir.function = raw open_function(s, f);
+        s.cir.scope = s.cir.function;
+        // The parameters are put away with no line, and a debugger stops after that.
+    }
     drop start_block(s, raw new_block(s));
     QT:ret = raw unqual(raw elem_of(s, s.decls[f.i].ty));
     How:back = raw how(s, ret, true);
@@ -89,9 +97,10 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     drop prepare_labels(s, body);
     drop statements(s, body);
     // Off the end: main returns 0, and for others there's no telling, so it's 0 too.
+    s.cir.here = s.tok.loc;                 // the last }
     if (s.cir.now != 0i64) { drop return_value(s, NO_EXPR); }
     if (s.stopped) { pass NIL; }
     drop find_reached(s);
     drop verify(s, f);
-    pass raw write_function(s, f);
+    pass raw write_function(s, f, notes);
 };

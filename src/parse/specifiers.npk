@@ -249,6 +249,7 @@ func:enum_specifier = QT(Session->:s) {
         t = s.records[r.i].ty.i;
     }
     drop advance(s);
+    s.records[r.i].first = s.decls.count;
     uint128:next = 0u128;
     bool:negative_one = false;          // some constant is below 0
     uint128:largest = 0u128;
@@ -291,11 +292,13 @@ func:enum_specifier = QT(Session->:s) {
         d.ty = ty;
         d.loc = at_name;
         d.v = next;
+        d.same = r.i;
         discard(raw declare_here(s, d));
         next = next +% 1u128;
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
     relay expect(s, Tok.RBrace, `"," or "}"`);
+    s.records[r.i].count = s.decls.count - s.records[r.i].first;
     relay attributes(s, @a);
     if (stated.t.i == 0i64) {
         QT:ty = raw plain(is (negative_one) : T_INT : T_UINT);

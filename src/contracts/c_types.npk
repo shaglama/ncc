@@ -110,6 +110,7 @@ pub struct:Record = {
     int64:count;
     int64:depth;        // of the scope it's in
     Loc:loc;
+    SymId:known_as;     // the first typedef of one without a tag
 };
 
 pub func:is_integer_kind = bool(TKind:k) pure never fails {

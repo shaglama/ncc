@@ -17,6 +17,7 @@ use "./builtin_list.npk".*;
 use "./c_types.npk".*;
 use "./c_ast.npk".*;
 use "./cir.npk".*;
+use "./debug_state.npk".*;
 
 pub struct:Options = {
     int64:std;                  // 17 or 23
@@ -37,6 +38,7 @@ pub struct:Options = {
     bool:gnu_inline;            // `inline` as GNU had it before C99
     bool:common;                // a variable without a value can be in several files
     bool:debug;
+    string:folder;              // where ncc was started, for a debugger to find the files
     bool:no_builtin;            // a function called memcpy can be anyone's
     string:date;                // what __DATE__ and __TIME__ say
     string:time;
@@ -50,6 +52,7 @@ pub struct:Session = {
     bool:said;                  // the last warning was shown
     bool:stopped;               // there were too many errors, or one that nothing can follow
     bool:broken_output;         // a message couldn't be written
+    DebugState:dbg;
     bool:defect;                // the mistake is in ncc
     Loc:first_bad;              // the first expression that has no meaning
 
@@ -154,7 +157,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, c89: false, gnu_inline: false, common: false, debug: false, no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
+        wrapv: false, c89: false, gnu_inline: false, common: false, debug: false, folder: "/", no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
     };
 };
 
@@ -174,7 +177,7 @@ pub func:fresh_tree = NIL(Session->:s) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, broken_output: false, defect: false, first_bad: NO_LOC,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, broken_output: false, defect: false, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64),
         lines: raw list_init::<int64>(16384i64), notes: raw list_init::<LineNote>(16i64),
@@ -218,7 +221,7 @@ pub func:new_session = Session(move Options:opt) never fails {
     drop list_push(@s.params, NO_QT);
     drop list_push(@s.records, Record{
         tag: NO_SYM, ty: NO_TYPE, is_union: false, is_enum: false, complete: false, packed: false, flexible: false, transparent: false,
-        first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC });
+        first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM });
     drop list_push(@s.members, Member{
         name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64 });
     drop list_push(@s.decls, BLANK_DECL);

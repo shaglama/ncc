@@ -30,6 +30,7 @@ step "c-testsuite" tests/programs.py build/suites/c-testsuite/tests/single-exec/
 step "floating constants, against Clang" tests/softfloat.py $(pick 20000 1000000)
 step "structs and calls, against Clang" tests/abi.py $(pick 200 10000)
 step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other gcc
+step "what gdb sees, against Clang" tests/debug.py
 step "random programs" tests/random_c.py $(pick 100 3000)
 step "a compiler that builds itself" tests/bootstrap.sh
 if [ $long = yes ]; then
