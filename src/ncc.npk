@@ -1,0 +1,502 @@
+// ncc: the command. It runs ncc_core on each C file, LLVM's opt and llc on what comes
+// out, and LLVM's linker on it all.
+//
+// Everything in between goes in a folder of its own, which nobody else can write to and
+// which is gone afterwards.
+
+mod:ncc;
+
+use "../.nitpick/lib/nfs.npk".*;
+use "../.nitpick/lib/nio.npk".*;
+use "../.nitpick/lib/nproc.npk".*;
+
+error:Failed;                       // it has been said why
+
+fixed string:VERSION = "ncc 0.1 (experimental), a C compiler written in Nitpick\nTarget: x86_64-linux-gnu";
+fixed string:USAGE = "usage: ncc [options] file...\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  -v               show the commands\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
+
+// --- text ------------------------------------------------------------------------------------------
+
+func:starts = bool(string:t, string:with_what) never fails {
+    if (t.len < with_what.len) { pass false; }
+    for (int64:i in 0i64...with_what.len) { if (t.ptr[i] != with_what.ptr[i]) { pass false; } }
+    pass true;
+};
+
+func:stops = bool(string:t, string:with_what) never fails {
+    if (t.len < with_what.len) { pass false; }
+    int64:from = t.len - with_what.len;
+    for (int64:i in 0i64...with_what.len) { if (t.ptr[from + i] != with_what.ptr[i]) { pass false; } }
+    pass true;
+};
+
+func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
+
+// Where the last `c` is, or -1.
+func:last_of = int64(string:t, uint8:c) never fails {
+    int64:at = -1i64;
+    for (int64:i in 0i64...t.len) { if (t.ptr[i] == c) { at = i; } }
+    pass at;
+};
+
+func:folder_of = string(string:path) never fails {
+    int64:at = raw last_of(path, 47u8);
+    if (at < 0i64) { pass "."; }
+    if (at == 0i64) { pass "/"; }
+    pass raw part(path, 0i64, at);
+};
+
+// `a/b.c` with another ending, and without its folder.
+func:named_after = string(string:path, string:ending) never fails {
+    string:base = raw part(path, (raw last_of(path, 47u8)) + 1i64, path.len);
+    int64:dot = raw last_of(base, 46u8);
+    if (dot > 0i64) { base = raw part(base, 0i64, dot); }
+    pass base + ending;
+};
+
+// --- what was asked for ------------------------------------------------------------------------------
+
+enum:Stage = { Preprocess; Check; Assembly; Object; Program; };
+
+struct:Work = {
+    Stage:stage;
+    bool:llvm_text;                 // -emit-llvm
+    bool:show;                      // -v
+    bool:shared;
+    bool:is_static;
+    bool:pie;
+    bool:pic;
+    bool:no_libraries;
+    bool:no_start;
+    string:output;
+    string:level;                   // 0, 1, 2, 3, s or z
+    string:keep;
+    string:language;                // -x
+    List<string>:core;              // options for ncc_core
+    List<string>:files;
+    List<string>:link;              // files, -l and -L, in the order they were given
+    // the machine
+    List<string>:env;
+    string:home;                    // where ncc is
+    string:room;                    // the folder for what's in between
+    int64:made;                     // how many files are in it
+};
+
+func:say = NIL(string:t) never fails {
+    NioW:w = raw nio_stderr();
+    Result<NIL>:r = nio_line(@w, t);
+    if (r.is_error) { }
+    Result<NIL>:e = nio_end(@w);
+    if (e.is_error) { }
+    pass NIL;
+};
+
+func:whole_file = string(string:path) never fails {
+    Result<cstring>:c = to_cstring(path);
+    if (c.is_error) { pass ""; }
+    pass read_file(c.value) ?| "";
+};
+
+func:exists = bool(string:path) never fails {
+    Result<cstring>:c = to_cstring(path);
+    if (c.is_error) { pass false; }
+    Result<fd>:f = open(c.value, 0i64, 0i64);
+    if (f.is_error) { pass false; }
+    Result<NIL>:r = close(f.value);
+    pass !r.is_error;
+};
+
+func:setting = string(Work->:w, string:name) never fails {
+    for (int64:i in 0i64...w.env.count) {
+        if (raw starts(w.env[i], name) && w.env[i].len > name.len && w.env[i].ptr[name.len] == 61u8) { pass raw part(w.env[i], name.len + 1i64, w.env[i].len); }
+    }
+    pass "";
+};
+
+// Looks for a program where a shell would.
+func:find_program = string(Work->:w, string:name) never fails {
+    string:folders = raw setting(w, "PATH") + ":/usr/lib/llvm-20/bin";
+    int64:from = 0i64;
+    for (int64:i in 0i64..folders.len) {
+        if (i < folders.len && folders.ptr[i] != 58u8) { continue; }
+        string:path = raw part(folders, from, i) + "/" + name;
+        from = i + 1i64;
+        if (path.ptr[0i64] == 47u8 && raw exists(path)) { pass path; }
+    }
+    pass "";
+};
+
+func:llvm_program = string(Work->:w, string:name) {
+    string:given = raw setting(w, "NCC_LLVM");
+    if (given.len > 0i64) { pass given + "/" + name; }
+    string:a = raw find_program(w, name + "-20");
+    if (a.len > 0i64) { pass a; }
+    string:b = raw find_program(w, name);
+    if (b.len > 0i64) { pass b; }
+    drop say(`ncc: LLVM 20's "&{name}" isn't on this machine's PATH`);
+    fail Failed;
+};
+
+func:next_word = string(cstring[]:argv, int64->:i, string:option) {
+    if ((<-i) >= argv.len) { drop say(`ncc: "&{option}" needs something after it`); fail Failed; }
+    string:t = string_from_bytes(argv[<-i].ptr, argv[<-i].len) + "";
+    <-i = (<-i) + 1i64;
+    pass t;
+};
+
+func:language_of = string(Work->:w, string:path) never fails {
+    if (raw stops(path, ".c") || raw stops(path, ".i") || raw stops(path, ".S") || raw stops(path, ".s") || raw stops(path, ".ll") || raw stops(path, ".bc")) {
+        pass raw part(path, (raw last_of(path, 46u8)) + 1i64, path.len);
+    }
+    pass is (w.language.len > 0i64) : w.language + "" : "link";
+};
+
+func:read_words = NIL(Work->:w, cstring[]:argv) {
+    int64:i = 1i64;
+    while (i < argv.len) unbounded {                        // each turn reads a word
+        string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
+        i += 1i64;
+        if (!(raw starts(a, "-")) || raw a.eq("-")) { drop list_push(@w.files, a + ""); drop list_push(@w.link, move(a)); continue; }
+        if (raw a.eq("-c")) { w.stage = Stage.Object; }
+        else if (raw a.eq("-S")) { w.stage = Stage.Assembly; }
+        else if (raw a.eq("-E")) { w.stage = Stage.Preprocess; drop list_push(@w.core, move(a)); }
+        else if (raw a.eq("-fsyntax-only")) { w.stage = Stage.Check; drop list_push(@w.core, move(a)); }
+        else if (raw a.eq("-emit-llvm")) { w.llvm_text = true; }
+        else if (raw a.eq("-v")) { w.show = true; }
+        else if (raw a.eq("-o")) { w.output = relay next_word(argv, @i, a); }
+        else if (raw starts(a, "-o")) { w.output = raw part(a, 2i64, a.len); }
+        else if (raw a.eq("-x")) { w.language = relay next_word(argv, @i, a); }
+        else if (raw a.eq("--keep")) { w.keep = relay next_word(argv, @i, a); }
+        else if (raw a.eq("-shared")) { w.shared = true; }
+        else if (raw a.eq("-static")) { w.is_static = true; w.pie = false; }
+        else if (raw a.eq("-pie")) { w.pie = true; }
+        else if (raw a.eq("-no-pie") || raw a.eq("-nopie")) { w.pie = false; }
+        else if (raw a.eq("-nostdlib")) { w.no_libraries = true; w.no_start = true; }
+        else if (raw a.eq("-nodefaultlibs")) { w.no_libraries = true; }
+        else if (raw a.eq("-nostartfiles")) { w.no_start = true; }
+        else if (raw a.eq("-pthread")) { drop list_push(@w.core, "-D_REENTRANT"); drop list_push(@w.link, "-lpthread"); }
+        else if (raw a.eq("-rdynamic")) { drop list_push(@w.link, "--export-dynamic"); }
+        else if (raw a.eq("-s")) { drop list_push(@w.link, "--strip-all"); }
+        else if (raw a.eq("-L") || raw a.eq("-l")) { drop list_push(@w.link, a + relay next_word(argv, @i, a)); }
+        else if (raw starts(a, "-L") || raw starts(a, "-l")) { drop list_push(@w.link, move(a)); }
+        else if (raw starts(a, "-Wl,")) {
+            int64:from = 4i64;
+            for (int64:k in 4i64..a.len) { if (k == a.len || a.ptr[k] == 44u8) { drop list_push(@w.link, raw part(a, from, k)); from = k + 1i64; } }
+        }
+        else if (raw a.eq("-Xlinker")) { drop list_push(@w.link, relay next_word(argv, @i, a)); }
+        else if (raw starts(a, "-O")) {
+            w.level = is (a.len == 2i64) : "1" : raw part(a, 2i64, a.len);
+            if (raw w.level.eq("g")) { w.level = "1"; }
+            if (raw w.level.eq("fast")) { w.level = "3"; }
+            drop list_push(@w.core, move(a));
+        }
+        else if (raw a.eq("-I") || raw a.eq("-D") || raw a.eq("-U") || raw a.eq("-include") || raw a.eq("-isystem") || raw a.eq("-iquote") || raw a.eq("-idirafter")) {
+            string:value = relay next_word(argv, @i, a);
+            drop list_push(@w.core, move(a));
+            drop list_push(@w.core, move(value));
+        }
+        else {
+            if (raw starts(a, "-fno-pi") || raw starts(a, "-fno-PI")) { w.pic = false; w.pie = false; }
+            drop list_push(@w.core, move(a));
+        }
+    }
+    pass NIL;
+};
+
+// --- running things ------------------------------------------------------------------------------------
+
+async func:run = NIL(Work->:w, string:exe, List<string>->:words) {
+    ProcArgs:a = raw args_init();
+    defer { drop args_free(@a); }
+    ProcArgs:env = raw args_init();
+    defer { drop args_free(@env); }
+    args_push(@a, exe) ?! Failed;
+    string:shown = exe + "";
+    for (int64:i in 0i64...words.count) { args_push(@a, (<-words)[i]) ?! Failed; shown = shown + " " + (<-words)[i]; }
+    for (int64:i in 0i64...w.env.count) { args_push(@env, w.env[i]) ?! Failed; }
+    if (w.show) { drop say(shown); }
+    Result<Path>:p = path_parse(exe);
+    if (p.is_error) { drop say(`ncc: "&{exe}" isn't a path that can be run`); fail Failed; }
+    Result<Proc>:child = proc_spawn(p.value, @a, @env);
+    if (child.is_error) { drop say(`ncc: "&{exe}" can't be run`); fail Failed; }
+    Result<ProcExit>:r = await proc_wait(move(child.value), raw duration_secs(86400i64));
+    if (r.is_error) { drop say(`ncc: "&{exe}" didn't come to an end`); fail Failed; }
+    ProcExit:x = move(r.value);
+    if (x.err.len > 0i64) {
+        NioW:e = raw nio_stderr();
+        relay nio_put(@e, x.err);
+        relay nio_end(@e);
+    }
+    if (x.out.len > 0i64) {
+        NioW:o = raw nio_stdout();
+        relay nio_put(@o, x.out);
+        relay nio_end(@o);
+    }
+    if (!x.exited) { drop say(`ncc: "&{exe}" was stopped by signal &{x.signal}`); fail Failed; }
+    if (x.status != 0i64) { fail Failed; }
+    pass NIL;
+};
+
+func:between = string(Work->:w, string:path, string:ending) never fails {
+    w.made += 1i64;
+    pass `&{w.room}/&{w.made}-&{raw named_after(path, ending)}`;
+};
+
+func:include_words = NIL(Work->:w, List<string>->:words) never fails {
+    string[5]:folders = [ w.home + "/../include/ncc", w.home + "/include/ncc", "/usr/local/include", "/usr/include/x86_64-linux-gnu", "/usr/include" ];
+    for (int64:i in 0i64...5i64) {
+        if (i < 2i64 && !(raw exists(folders[i] + "/stddef.h"))) { continue; }
+        drop list_push(words, "-isystem");
+        drop list_push(words, folders[i] + "");
+    }
+    pass NIL;
+};
+
+// ncc_core on one file.
+async func:front = NIL(Work->:w, string:path, string:to) {
+    List<string>:words = raw list_init::<string>(32i64);
+    for (int64:i in 0i64...w.core.count) { drop list_push(@words, w.core[i] + ""); }
+    drop include_words(w, @words);
+    if (w.shared && !w.pic) { drop list_push(@words, "-fPIC"); }
+    if (!w.pie && !w.pic && !w.shared) { drop list_push(@words, "-fno-pic"); }
+    if (to.len > 0i64) { drop list_push(@words, "-o"); drop list_push(@words, to + ""); }
+    drop list_push(@words, path + "");
+    pass relay await run(w, w.home + "/ncc_core", @words);
+};
+
+async func:back = NIL(Work->:w, string:from, string:to, bool:assembly) {
+    List<string>:words = raw list_init::<string>(8i64);
+    string:better = raw between(w, from, ".bc");
+    string:opt = relay llvm_program(w, "opt");
+    drop list_push(@words, "-O" + w.level);
+    drop list_push(@words, from + "");
+    drop list_push(@words, "-o");
+    if (w.llvm_text) {
+        drop list_push(@words, to + "");
+        if (assembly) { drop list_push(@words, "-S"); }
+        pass relay await run(w, opt, @words);
+    }
+    drop list_push(@words, better + "");
+    relay await run(w, opt, @words);
+    List<string>:more = raw list_init::<string>(8i64);
+    string:llc = relay llvm_program(w, "llc");
+    drop list_push(@more, "-O" + (is (raw w.level.eq("s") || raw w.level.eq("z")) : "2" : w.level + ""));
+    drop list_push(@more, is (w.pic || w.pie || w.shared) : "-relocation-model=pic" : "-relocation-model=static");
+    drop list_push(@more, is (assembly) : "-filetype=asm" : "-filetype=obj");
+    drop list_push(@more, "--function-sections=false");
+    drop list_push(@more, move(better));
+    drop list_push(@more, "-o");
+    drop list_push(@more, to + "");
+    pass relay await run(w, llc, @more);
+};
+
+async func:assemble = NIL(Work->:w, string:from, string:to) {
+    List<string>:words = raw list_init::<string>(8i64);
+    string:mc = relay llvm_program(w, "llvm-mc");
+    drop list_push(@words, "-filetype=obj");
+    drop list_push(@words, "-triple=x86_64-linux-gnu");
+    drop list_push(@words, from + "");
+    drop list_push(@words, "-o");
+    drop list_push(@words, to + "");
+    pass relay await run(w, mc, @words);
+};
+
+func:result_name = string(Work->:w, string:path, string:ending) never fails {
+    if (w.output.len > 0i64) { pass w.output + ""; }
+    pass raw named_after(path, ending);
+};
+
+// One file as far as it has to go. The answer is what to link.
+async func:compile = string(Work->:w, string:path) {
+    string:kind = raw language_of(w, path);
+    if (raw kind.eq("link")) { pass path + ""; }
+    if (w.stage == Stage.Preprocess || w.stage == Stage.Check) {
+        if (!(raw kind.eq("c") || raw kind.eq("i") || raw kind.eq("S"))) { pass ""; }
+        relay await front(w, path, w.output);
+        pass "";
+    }
+    string:object = is (w.stage == Stage.Object) : raw result_name(w, path, is (w.llvm_text) : ".bc" : ".o") : raw between(w, path, ".o");
+    if (raw kind.eq("s") || raw kind.eq("S")) {
+        if (w.stage == Stage.Assembly) { pass ""; }
+        string:from = path + "";
+        if (raw kind.eq("S")) {
+            from = raw between(w, path, ".s");
+            drop list_push(@w.core, "-E");
+            drop list_push(@w.core, "-P");
+            drop list_push(@w.core, "-D__ASSEMBLER__");
+            relay await front(w, path, from);
+            for (int64:i in 0i64...3i64) { drop list_truncate(@w.core, w.core.count - 1i64); }
+        }
+        relay await assemble(w, from, object);
+        pass object;
+    }
+    string:code = path + "";
+    if (raw kind.eq("c") || raw kind.eq("i")) {
+        code = raw between(w, path, ".ll");
+        relay await front(w, path, code);
+    }
+    if (w.stage == Stage.Assembly) {
+        relay await back(w, code, raw result_name(w, path, is (w.llvm_text) : ".ll" : ".s"), true);
+        pass "";
+    }
+    relay await back(w, code, object, false);
+    pass object;
+};
+
+// The newest of the GCCs whose start-up files are here.
+func:gcc_folder = string() never fails {
+    for (int64:i in 0i64...40i64) {
+        string:folder = `/usr/lib/gcc/x86_64-linux-gnu/&{40i64 - i}`;
+        if (raw exists(folder + "/crtbeginS.o")) { pass folder; }
+    }
+    pass "";
+};
+
+async func:link = NIL(Work->:w, List<string>->:made) {
+    string:lld = relay llvm_program(w, "ld.lld");
+    string:gcc = raw gcc_folder();
+    if (gcc.len == 0i64 && !(w.no_libraries && w.no_start)) { drop say("ncc: the C library's start-up files aren't here (they come with gcc or libgcc-dev, and libc6-dev)"); fail Failed; }
+    string:lib = "/usr/lib/x86_64-linux-gnu/";
+    List<string>:words = raw list_init::<string>(32i64);
+    string[4]:always = [ "--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64" ];
+    for (int64:i in 0i64...4i64) { drop list_push(@words, always[i] + ""); }
+    if (w.shared) { drop list_push(@words, "-shared"); }
+    else if (w.is_static) { drop list_push(@words, "-static"); }
+    else {
+        if (w.pie) { drop list_push(@words, "-pie"); }
+        drop list_push(@words, "-dynamic-linker");
+        drop list_push(@words, "/lib64/ld-linux-x86-64.so.2");
+    }
+    drop list_push(@words, "-o");
+    drop list_push(@words, is (w.output.len > 0i64) : w.output + "" : "a.out");
+    if (!w.no_start) {
+        if (!w.shared) { drop list_push(@words, lib + (is (w.pie) : "Scrt1.o" : "crt1.o")); }
+        drop list_push(@words, lib + "crti.o");
+        drop list_push(@words, gcc + (is (w.is_static) : "/crtbeginT.o" : (is (w.pie || w.shared) : "/crtbeginS.o" : "/crtbegin.o")));
+    }
+    drop list_push(@words, "-L" + gcc);
+    drop list_push(@words, "-L/usr/lib/x86_64-linux-gnu");
+    drop list_push(@words, "-L/lib/x86_64-linux-gnu");
+    // Everything in the order it was given in: a library is looked in for what came before it.
+    int64:next = 0i64;
+    for (int64:i in 0i64...w.link.count) {
+        if (next < w.files.count && raw w.link[i].eq(w.files[next])) { drop list_push(@words, (<-made)[next] + ""); next += 1i64; }
+        else { drop list_push(@words, w.link[i] + ""); }
+    }
+    if (!w.no_libraries) {
+        string[7]:group = [ "--start-group", "-lgcc", "-lgcc_eh", "-lc", "--end-group", "", "" ];
+        string[7]:plain = [ "-lgcc", "--as-needed", "-lgcc_s", "--no-as-needed", "-lc", "-lgcc", "" ];
+        for (int64:i in 0i64...7i64) {
+            string:one = is (w.is_static) : group[i] + "" : plain[i] + "";
+            if (one.len > 0i64) { drop list_push(@words, move(one)); }
+        }
+    }
+    if (!w.no_start) {
+        drop list_push(@words, gcc + (is (w.pie || w.shared) : "/crtendS.o" : "/crtend.o"));
+        drop list_push(@words, lib + "crtn.o");
+    }
+    pass relay await run(w, lld, @words);
+};
+
+// --- the folder in between --------------------------------------------------------------------------------
+
+func:make_room = NIL(Work->:w) {
+    if (w.keep.len > 0i64) { w.room = w.keep + ""; pass NIL; }
+    string:temp = raw setting(w, "TMPDIR");
+    if (temp.len == 0i64) { temp = "/tmp"; }
+    string:tag = raw whole_file("/proc/sys/kernel/random/uuid");
+    if (tag.len < 36i64) { drop say("ncc: there's no telling what to call the temporary folder"); fail Failed; }
+    string:name = "ncc-" + raw part(tag, 0i64, 36i64);
+    Path:p = path_parse(temp) ?! Failed;
+    fd:d = dir_open(p) ?! Failed;
+    // Only its owner can look in it, and it's an error if it's there already.
+    Result<NIL>:r = mkdir_at_mode(d, name, S_IRUSR | S_IWUSR | S_IXUSR);
+    close(d) ?! Failed;
+    if (r.is_error) { drop say(`ncc: a folder can't be made in "&{temp}"`); fail Failed; }
+    w.room = temp + "/" + name;
+    pass NIL;
+};
+
+func:clear_room = NIL(Work->:w) {
+    if (w.keep.len > 0i64 || w.room.len == 0i64) { pass NIL; }
+    Path:p = relay path_parse(w.room);
+    Dir:list = relay dir_list(p);
+    defer { drop dir_free(@list); }
+    fd:d = relay dir_open(p);
+    for (int64:i in 0i64...raw dir_count(@list)) {
+        string:name = relay dir_name(@list, i);
+        if (raw name.eq(".") || raw name.eq("..")) { continue; }
+        relay unlink_at(d, name);
+    }
+    relay close(d);
+    Path:above = relay path_parse(raw folder_of(w.room));
+    fd:u = relay dir_open(above);
+    relay rmdir_at(u, raw part(w.room, (raw last_of(w.room, 47u8)) + 1i64, w.room.len));
+    pass relay close(u);
+};
+
+func:read_settings = NIL(Work->:w, cstring[]:argv) never fails {
+    string:all = raw whole_file("/proc/self/environ");
+    int64:from = 0i64;
+    for (int64:i in 0i64...all.len) {
+        if (all.ptr[i] == 0u8) { drop list_push(@w.env, raw part(all, from, i)); from = i + 1i64; }
+    }
+    string:me = string_from_bytes(argv[0i64].ptr, argv[0i64].len) + "";
+    if (raw last_of(me, 47u8) < 0i64) { me = raw find_program(w, me); }
+    w.home = raw setting(w, "NCC_HOME");
+    if (w.home.len == 0i64) {
+        w.home = raw folder_of(me);
+        if (!(raw starts(w.home, "/"))) { w.home = raw setting(w, "PWD") + "/" + w.home; }
+    }
+    pass NIL;
+};
+
+async func:all_of_it = NIL(Work->:w) {
+    if (w.files.count == 0i64) { drop say("ncc: which file?"); fail Failed; }
+    if (w.output.len > 0i64 && w.files.count > 1i64 && w.stage != Stage.Program) { drop say("ncc: there's one name for what comes of several files"); fail Failed; }
+    List<string>:made = raw list_init::<string>(8i64);
+    bool:fine = true;
+    for (int64:i in 0i64...w.files.count) {
+        // The mistakes in every file, and not only in the first that has one.
+        Result<string>:r = await compile(w, w.files[i]);
+        if (r.is_error) { fine = false; drop list_push(@made, ""); } else { drop list_push(@made, move(r.value)); }
+    }
+    if (!fine) { fail Failed; }
+    if (w.stage != Stage.Program) { pass NIL; }
+    pass relay await link(w, @made);
+};
+
+async func:main = int32(cstring[]:argv) {
+    Work:w = Work{
+        stage: Stage.Program, llvm_text: false, show: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
+        output: "", level: "0", keep: "", language: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
+        env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
+    };
+    if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }
+    string:first = string_from_bytes(argv[1i64].ptr, argv[1i64].len) + "";
+    if (raw first.eq("--version") || raw first.eq("--help") || raw first.eq("-dumpversion") || raw first.eq("-dumpmachine")) {
+        NioW:o = raw nio_stdout();
+        nio_line(@o, is (raw first.eq("--version")) : VERSION + "" : (is (raw first.eq("--help")) : USAGE + "" : (is (raw first.eq("-dumpversion")) : "4.2.1" : "x86_64-linux-gnu"))) ?! Failed;
+        nio_end(@o) ?! Failed;
+        exit 0i32;
+    }
+    drop read_settings(@w, argv);
+    Result<NIL>:read = read_words(@w, argv);
+    if (read.is_error) { exit 2i32; }
+    Result<NIL>:room = make_room(@w);
+    if (room.is_error) { exit 2i32; }
+    Result<NIL>:r = await all_of_it(@w);
+    Result<NIL>:c = clear_room(@w);
+    if (c.is_error) { drop say(`ncc: "&{w.room}" couldn't be cleared away`); }
+    exit is (r.is_error) : 1i32 : 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (Failed) { exit 2i32; },
+        (nfs.EFsPath, nfs.EFsIndex, nfs.EFsRecord, nproc.EProcArgs, nproc.EProcSpawn, nproc.EProcDeadline, nproc.EProcWait, prelude.BadPath, DeadlineExceeded) { exit 2i32; },
+        (OutOfBounds, Unreachable, HeapOom, HeapBadRequest, WildLeak, StackExhausted, MachineFault, IntOverflow, LimitViolated, DecreasesViolated) { exit 3i32; },
+        (*)      { exit 3i32; }
+    }
+    exit 3i32;
+};

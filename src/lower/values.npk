@@ -475,7 +475,7 @@ pub func:fill_place = NIL(Session->:s, Place:p, int64:first) never fails {
             at: 0i64, ty: raw unqual(it.ty), align: raw lowest_bit(p.align | it.offset | 1073741824i64), width: it.width, bit: it.bit };
         if (e.op == EOp.Str) {
             int64:n = s.strs[e.n].len;
-            if (raw size_of(s, it.ty) < n) { n = raw size_of(s, it.ty); }
+            if (raw is_complete(s, it.ty) && raw size_of(s, it.ty) < n) { n = raw size_of(s, it.ty); }
             int64:from = (raw place_of(s, it.e)).at;
             drop copy_bytes(s, raw offset_m(s, p.at, it.offset), from, n, 1i64, false);
             continue;

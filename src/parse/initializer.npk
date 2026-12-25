@@ -91,7 +91,7 @@ func:clear_bits = NIL(Session->:s, Fill->:f, int64:from, int64:stop) never fails
         int64:high = low + (is (it.width > 0i64) : it.width : raw size_of(s, it.ty) * 8i64);
         if (low < stop && high > from) {
             it.ty = raw plain(T_VOID);
-            if (raw is_constant(s, it.e)) { it.offset = -1i64; }        // nothing is left of it
+            if (raw is_quiet(s, it.e)) { it.offset = -1i64; }        // nothing is left of it
             f.items[i] = it;
         }
     }

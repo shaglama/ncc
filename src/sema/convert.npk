@@ -75,6 +75,17 @@ pub func:int_of = ExprId(Session->:s, int64:v, TypeId:ty, Loc:loc) never fails {
 pub func:is_int = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Int; };
 pub func:is_constant = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Int || s.exprs[e.i].op == EOp.Flt; };
 
+// Would nobody notice if `e` were never worked out?
+pub func:is_quiet = bool(Session->:s, ExprId:e) never fails {
+    if (e.i == 0i64) { pass true; }
+    Expr:x = s.exprs[e.i];
+    if (raw has_q(x.ty, Q_VOLATILE)) { pass false; }
+    pick (x.op) {
+        (EOp.Assign, EOp.AssignOp, EOp.PostOp, EOp.Call, EOp.StmtExpr, EOp.BuiltinCall, EOp.VaArg, EOp.Compound, EOp.Bad) { pass false; },
+        (*) { pass raw is_quiet(s, x.a) && raw is_quiet(s, x.b) && raw is_quiet(s, x.c); }
+    }
+};
+
 // An integer constant's value, for a count or an index. Past what an int64 holds, it's the nearest that it does.
 pub func:small_value = int64(Session->:s, ExprId:e) never fails {
     uint128:v = s.exprs[e.i].v;
