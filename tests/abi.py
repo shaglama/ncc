@@ -21,8 +21,16 @@ SCALARS = ["char", "signed char", "unsigned char", "short", "unsigned short", "i
 WEIGHTS = [3, 1, 2, 2, 2, 6, 2, 4, 2, 1, 5, 6, 2, 1, 2, 1, 1, 1]
 
 
+# Bit-fields beside what goes in the other kind of register: where each half of these goes
+# is decided by where exactly the bits are. Three of them are in every program.
+TELLING = [["double", ("int", 8), ("int", 8)], [("long", 33), "float"], ["float", ("int", 20), ("int", 20)], [("int", 31), ("int", 2), "double"],
+           ["double", ("long", 40)], [("unsigned", 1), "float", "float", "float"], ["float", "float", ("short", 9), ("short", 9)], [("long", 60), ("long", 60)],
+           ["float", ("char", 3), "float", "float"], [("int", 32), ("int", 32), "double"], ["double", "float", ("int", 1)]]
+
+
 class Maker:
     def __init__(self, seed):
+        self.seed = seed
         self.r = random.Random(seed)
         self.records = []           # (name, C text, size guess, members)
         self.lines = []
@@ -166,6 +174,14 @@ class Maker:
                        "static unsigned long long state;",
                        "static unsigned long long next(void) { state = state * 6364136223846793005ULL + 1442695040888963407ULL; return state >> 11 ^ state << 40; }",
                        "#define NEXT next()"]
+        for k in range(3):
+            members, text = [], []
+            for i, t in enumerate(TELLING[(self.seed * 3 + k) % len(TELLING)]):
+                members.append(("one", t, "m%d" % i, 0) if isinstance(t, str) else ("bits", t[0], "m%d" % i, t[1]))
+                text.append("%s m%d;" % (t, i) if isinstance(t, str) else "%s m%d : %d;" % (t[0], i, t[1]))
+            name = "struct r%d" % len(self.records)
+            self.lines.append("%s { %s };" % (name, " ".join(text)))
+            self.records.append((name, "struct", members))
         for _ in range(r.randint(8, 16)):
             self.record()
         self.helpers()

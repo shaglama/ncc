@@ -12,6 +12,13 @@ one Cyan4973/xxHash e626a72bc2321cd320e953a0ccf1584cad60f363 xxhash
 one phoboslab/qoi ffb2d2cb74a1de60819b21b939f7209aa53e91c1 qoi
 one sqlite/sqlite 8ed5e7365e6f12f427910188bbf6b254daad2ef6 sqlite
 one rui314/chibicc 90d1f7f199cc55b13c7fdb5839d1409806633fdb chibicc
+one ozkl/doomgeneric e257a09527062bfb986b6e5e0780839b6cbd5b71 doomgeneric
+# The game's data that anybody may copy: Freedoom, taken out of Ubuntu's package and not installed.
+if [ ! -f $S/freedoom/freedoom1.wad ]; then
+    say freedoom
+    mkdir -p $S/freedoom/package
+    (cd $S/freedoom/package && apt-get download freedoom 2> /dev/null && dpkg-deb -x freedoom_*.deb . && mv usr/share/games/doom/freedoom1.wad usr/share/doc/freedoom/copyright ..) || say "freedoom can't be had here, so tests/doom.py won't run"
+fi
 # GCC's, of which only the torture tests are wanted. (GPL: run here, and not copied.)
 say gcc-tests
 if [ ! -d $S/gcc-tests/.git ]; then

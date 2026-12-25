@@ -100,6 +100,9 @@ with open(folder + "/s.S", "w") as f:
 code, out, err = run(folder, NCC, "-E", "-P", "s.S")
 theirs = run(folder, "clang-20", "-E", "-P", "s.S")[1]
 check("-E of assembly", out.split() == theirs.split(), f"{out!r}, and Clang {theirs!r}")
+for limit, fine in (("999999999", True), ("1000000000", False), ("", False), ("1x", False), ("0", True)):
+    code, out, err = run(folder, NCC, "-c", "o.c", "-ferror-limit=" + limit)
+    check("-ferror-limit=" + limit, (code == 0) == fine and (fine or "needs a number" in err), err[:200])
 check("--version", run(folder, NCC, "--version")[1].startswith("ncc"))
 check("-dumpmachine", run(folder, NCC, "-dumpmachine")[1] == "x86_64-linux-gnu\n")
 shutil.rmtree(folder)

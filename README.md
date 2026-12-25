@@ -28,12 +28,14 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | Lua 5.4.7, LZ4, xxHash, QOI | pass their own tests |
 | SQLite 3.50.4 | gives the same answers as when Clang builds it, and passes its `fuzzcheck` |
 | [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |
+| [DOOM](https://github.com/ozkl/doomgeneric), with [Freedoom](https://freedoom.github.io)'s data | five games of 3,000 pictures each, and [every picture](tests/doom.py) is the same as when Clang builds it |
 | Structs, calls and `...` | 10,000 random functions, called between ncc's code and Clang's in both directions: no difference |
-| Random programs | 3,000, each run as ncc, Clang and GCC build it. They found one mistake in ncc, now corrected |
+| Random programs | 3,000 of ncc's own and 1,400 by Csmith, each run as ncc and Clang build it. They found one mistake in ncc, now corrected |
 | What variables hold | 72,000 with random types and values: the same bytes in the object file as Clang's, after three mistakes were corrected |
+| Proofs | [Z3 proves](tests/proofs.py) that every operator on every pair of C's integer types gives what the standard says, for all values, and that 6,720 writes to bit-fields and packed members leave the same memory as Clang's code. Of ncc's own arithmetic for `float` and `double` constants, comparing and converting are proved, and adding, multiplying and dividing aren't yet |
 | Debugging | gdb says the same of ncc's programs as of Clang's, word for word, in [two long talks](tests/debug) about lines, scopes, variables and types |
 | [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads ncc's code. Its own 436 tests in C have the right answers, but for two where [ncc's code says more or less than Clang's](tests/nikos.py) |
-| Broken C | 295 mistakes get the right message on the right line, and of 55,000 files damaged at random, 4 made ncc itself fail. Both causes are corrected |
+| Broken C | 296 mistakes get the right message on the right line, and of 55,000 files damaged at random, 4 made ncc itself fail. Both causes are corrected |
 
 Programs built by ncc run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. ncc itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
 
@@ -57,7 +59,7 @@ That compiles the program and has NIKOS look for reads past the end, null pointe
 
 ## The tests
 
-`scripts/suites.sh` fetches the programs and test suites that aren't ncc's own (once, about 330 MB), and `scripts/test.sh` runs everything that a commit has to pass, in about a minute. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
+`scripts/suites.sh` fetches the programs and test suites that aren't ncc's own (once, about 420 MB), and `scripts/test.sh` runs everything that a commit has to pass, in about two minutes. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
 
 ## More
 

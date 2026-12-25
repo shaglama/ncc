@@ -31,6 +31,7 @@ step "c-testsuite" tests/programs.py build/suites/c-testsuite/tests/single-exec/
 step "floating constants, against Clang" tests/softfloat.py $(pick 20000 1000000)
 step "structs and calls, against Clang" tests/abi.py $(pick 200 10000)
 step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other gcc
+step "how far things are promised to be aligned, against Clang" tests/aligned.py $(pick 2000 20000)
 step "what gdb sees, against Clang" tests/debug.py
 step "what variables hold, against Clang" tests/data.py $(pick 200 5000)
 if python3 -c "import z3" 2> /dev/null; then step "proofs, for all values" tests/proofs.py $(pick operators "operators bits floats"); else echo "== no proofs without z3's Python package"; fi
@@ -39,6 +40,7 @@ step "a compiler that builds itself" tests/bootstrap.sh
 if [ $long = yes ]; then
     step "real programs" tests/projects.sh
     [ -e build/nikos/bin/ikos-analyzer ] && step "NIKOS on ncc's code" tests/nikos.py
+    step "DOOM's pictures, against Clang" tests/doom.py
     step "programs by Csmith" tests/csmith.py 200
     step "GCC's torture tests" tests/torture.py
 fi

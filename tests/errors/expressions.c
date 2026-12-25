@@ -89,6 +89,7 @@ void tests(int n, register int r)
     n = __builtin_add_overflow(1, 2, 3); //~ error TYP-163
     n = __atomic_load_n(n, 0);  //~ error TYP-164
     __atomic_store_n(sp, s, 0); //~ error TYP-165
+    { long other; __atomic_compare_exchange_n(&n, &other, 1, 0, 0, 0); } //~ warning TYP-*
 }
 int file = ({ 3; });            //~ error SYN-031
 int fine;

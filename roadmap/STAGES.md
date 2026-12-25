@@ -8,16 +8,15 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 | 1 | a whole compiler for programs of numbers, pointers and calls | done |
 | 2 | structs, unions, bit-fields, initializers, the calling rules, `va_arg`, inline assembly, labels as values | done |
 | 3 | conformance: c-testsuite, the torture tests, debug information, NIKOS | c-testsuite 220 of 220, torture tests 1,573 of 1,695, debug information compared with Clang's in gdb, and NIKOS's own tests on ncc's code |
-| 4 | scale: random programs, Lua, SQLite, chibicc, DOOM | Lua, SQLite, chibicc and random programs done. Not yet: 10,000 random programs in one go, 100,000 damaged ones, DOOM |
+| 4 | scale: random programs, Lua, SQLite, chibicc, DOOM | Lua, SQLite, chibicc, DOOM and random programs done. Not yet: 10,000 random programs in one go, 100,000 damaged ones |
 | 5 | chibicc through ncc rebuilds itself, the `--elide` build, and the independent audit (WP-47), which is for another model family | the first is done. `--elide` needs `npkg` |
 
 ## Next
 
 1. Planted faults: mistakes put into ncc on purpose, to see that the tests notice.
-2. Proofs with Z3 for the parts that are arithmetic: the calling rules, layout, constants, softfloat.
+2. Proofs with Z3: the operators, bit-fields and conversions of constants are done. Not yet: adding, multiplying and dividing constants, and the calling rules.
 3. More random programs, more damaged ones.
-4. DOOM (doomgeneric), drawn into files and compared with Clang's.
-5. Vectors and complex numbers.
+4. Vectors and complex numbers.
 
 After that: a game inspired by DOOM, once in Nitpick and once in C, with the C built by ncc and by a standard compiler, and all of them compared.
 
