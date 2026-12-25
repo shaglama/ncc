@@ -100,7 +100,7 @@ func:has_name = Num(Session->:s, Reading->:r, Word:which) {
             (Word.Noreturn) { v = 202202i64; standard = true; },
             (Word.Packed, Word.Aligned, Word.Unused, Word.Used, Word.Section, Word.Alias, Word.Visibility, Word.Constructor, Word.Destructor,
              Word.ReturnsTwice, Word.Weak, Word.AlwaysInline, Word.NoInline, Word.GnuInline, Word.Common, Word.NoCommon,
-             Word.KnownAttribute, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias) { v = 1i64; },
+             Word.KnownAttribute, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias) { v = 1i64; },
             (*) { }                 // nothing else is an attribute that means something to npkcee
         }
         if (which == Word.HasAttribute) { v = is (v > 0i64) : 1i64 : 0i64; }

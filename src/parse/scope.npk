@@ -134,6 +134,7 @@ func:keep = NIL(Decl->:to, Decl:from) never fails {
     to.unused = to.unused || from.unused;
     to.weak = to.weak || from.weak;
     to.returns_twice = to.returns_twice || from.returns_twice;
+    to.unavailable = to.unavailable || from.unavailable;
     to.nocommon = to.nocommon || from.nocommon;
     to.common = to.common || from.common;
     if (from.ctor != 0i64) { to.ctor = from.ctor; }

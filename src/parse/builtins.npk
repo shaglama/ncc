@@ -664,13 +664,20 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             pass raw call_builtin(s, b, args, none, T_VOID, loc);
         },
         (Builtin.Expect, Builtin.ExpectWithProbability) {
-            relay count_args(s, args, 2i64, 3i64, loc);
+            bool:weighed = b == Builtin.ExpectWithProbability;
+            int64:wants = is (weighed) : 3i64 : 2i64;
+            relay count_args(s, args, wants, wants, loc);
             drop converted(s, args, 0i64, raw plain(T_LONG));
+            if (weighed) {
+                drop converted(s, args, 2i64, raw plain(T_DOUBLE));
+                if (!(raw is_constant(s, (<-args)[2i64])) && !(raw is_bad(raw type_of(s, (<-args)[2i64])))) { drop err(s, loc, TYP + 180i64, "how likely it is has to be a constant"); }
+                else { weighed = s.exprs[(<-args)[2i64].i].v <= 4607182418800017408u128; }            // from 0 to 1, as its bits say
+            }
             if (raw is_quiet(s, (<-args)[1i64])) {
                 drop converted(s, args, 1i64, raw plain(T_LONG));
                 // The optimizer puts what's expected first. Without it, or with nothing to expect, it's the value.
                 if (!s.opt.optimize || s.scope == 0i64 || raw is_known(s, (<-args)[0i64]) || !(raw is_known(s, (<-args)[1i64]))) { pass (<-args)[0i64]; }
-                pass raw call_builtin(s, Builtin.Expect, args, raw plain(T_LONG), T_VOID, loc);
+                pass raw call_builtin(s, is (weighed) : Builtin.ExpectWithProbability : Builtin.Expect, args, raw plain(T_LONG), T_VOID, loc);
             }
             pass raw add_expr(s, raw node(EOp.Comma, raw plain(T_LONG), (<-args)[1i64], (<-args)[0i64], loc));
         },

@@ -213,6 +213,14 @@ for option in ("-fexec-charset=UTF-8", "-mcmodel=small", "-march=native", "-fsta
     check(option + " is taken", typed("int x;\n", NPKCEE, option, "-x", "c", "-c", "-", "-o", "yes.o")[0] == 0)
 TOP = "int f(int x) { volatile int a[4]; a[x] = 1; return a[0]; }\n"
 check("-mno-red-zone", ["sub" in typed(TOP, NPKCEE, "-O2", *o, "-x", "c", "-S", "-", "-o", "-")[1] for o in ([], ["-mno-red-zone"])] == [False, True])
+LIKELY = """int g(int);
+int a(int x) { if (__builtin_expect_with_probability(x > 3, 1, 0.9)) return g(x); return g(-x) + 1; }
+int b(int x) { if (__builtin_expect_with_probability(x > 3, 0, 1)) return g(x); return g(-x) + 1; }
+int c(int x) { if (__builtin_expect(x > 3, 0)) return g(x); return g(-x) + 1; }
+int d(int x) { switch (__builtin_expect_with_probability(x, 7, 0.75f)) { case 1: return g(2); case 7: return g(3); case 100: return g(4); } return x; }
+"""
+told = [[line.split(" = ")[1] for line in typed(LIKELY, k, "-O1", "-S", "-emit-llvm", "-x", "c", "-", "-o", "-")[1].splitlines() if '!"branch_weights"' in line] for k in (NPKCEE, "clang-20")]
+check("how likely each way is", len(told[0]) == 4 and told[0] == told[1], str(told))
 check("--version", run(folder, NPKCEE, "--version")[1].startswith("npkcee"))
 check("-dumpmachine", run(folder, NPKCEE, "-dumpmachine")[1] == "x86_64-linux-gnu\n")
 shutil.rmtree(folder)

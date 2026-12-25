@@ -20,7 +20,7 @@ pub enum:Word = {
     // __attribute__
     Packed; Aligned; Noreturn; Unused; Used; Section; Alias; Weakref; Visibility; Constructor; Destructor;
     ReturnsTwice; Cleanup; VectorSize; Mode; Common; NoCommon; AlwaysInline; NoInline; GnuInline;
-    TransparentUnion; MayAlias; TlsModel; Const; Fallthrough; Deprecated; Nodiscard; MaybeUnused;
+    TransparentUnion; MayAlias; TlsModel; Const; Fallthrough; Unavailable; Deprecated; Nodiscard; MaybeUnused;
     Artificial; WeakImport;
     KnownAttribute;     // one that npkcee takes and does nothing with
     // clobbers of an asm

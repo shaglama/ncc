@@ -31,9 +31,9 @@ What's known to be missing, on 25 December 2026. npkcee gives an error for what 
 | Functions inside functions, members with a variable length, declarations of parameters ahead of the list | GNU's, and not begun |
 | SSE3 and later | not begun |
 | `-pedantic-errors` | *quiet*: most extensions are taken without a word |
-| Warnings | few of them, and `-Wall` and the like change nothing (*quiet*). Neither does `__attribute__((unavailable))` |
+| Warnings | few of them, and `-Wall` and the like change nothing (*quiet*). Neither does `__attribute__((unavailable))` on a type or a member: with functions and variables it's an error to use them |
 | `-frounding-math` | *quiet*: the optimizer counts on rounding to the nearest |
-| `__builtin_expect_with_probability` | *quiet*: taken as `__builtin_expect`, without the weight |
+| `__TIMESTAMP__` | not there |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 
 After that: a game inspired by DOOM, once in Nitpick and once in C, with the C built by npkcee and by a standard compiler, and all of them compared.

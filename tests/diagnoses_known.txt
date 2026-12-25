@@ -7,12 +7,8 @@ attr-alloc_align-2
 attr-assume_aligned-2
 attr-malloc
 attr-mode-1
-attr-unavailable-1
 attr-unavailable-2
-attr-unavailable-3
-attr-unavailable-4
 attr-unavailable-5
-attr-unavailable-6
 builtin-arith-overflow-4
 gnu2x-attrs-1
 noreturn-6
@@ -21,7 +17,6 @@ pr29736
 pr40989
 pr81854
 pr82112
-pr87811
 pr87811-2
 pragma-message
 qual-return-3
@@ -260,7 +255,6 @@ pr22231
 pr32370
 pr34088
 pr48524
-pr49899
 pr53037-4
 pr60915
 pr61096-2

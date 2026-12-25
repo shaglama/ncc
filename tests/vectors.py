@@ -8,6 +8,10 @@ element: operators, comparisons, shuffles, conversions, single elements, and num
 spread over a vector. Both build them at -O0 and at -O2. A NaN is a NaN, whatever its
 bits are. GCC's __builtin_shuffle is compared with what it's meant to do, one element at
 a time, since Clang doesn't have it.
+
+LLVM's code generator has a mistake of its own (findings/times_nothing.c). So where npkcee's program is wrong only at
+-O2, its optimized LLVM IR is made into a program with `llc -O0` as well, and if that one is right it's said, but not
+counted.
 """
 import argparse, concurrent.futures, os, random, subprocess, sys, tempfile
 
@@ -180,6 +184,13 @@ def one(job):
                 bad.append(f"__builtin_shuffle at {level}: {r.stderr[:500]}")
         lines = [x for x in text.split("\n") if x.startswith("    { v_")] + ["the end"] * 2
         bad += [f"{lines[i]}\n   {other}      {a}\n   npkcee       {b}\n   {other} -O2  {c}\n   npkcee   -O2 {d}" for i, (a, b, c, d) in enumerate(zip(*said)) if a != b or c != d]
+        if said[0] == said[1] and said[2] != said[3] and len(said[2]) == len(said[3]):
+            subprocess.run([npkcee, "-O2", "-w", "-S", "-emit-llvm", tmp + "/a.c", "-o", tmp + "/a.ll"], timeout=300)
+            subprocess.run(["llc-20", "-O0", "-relocation-model=pic", "-filetype=obj", tmp + "/a.ll", "-o", tmp + "/a.o"], timeout=300)
+            subprocess.run(["gcc", tmp + "/a.o", "-o", tmp + "/plain", "-lm"], timeout=300)
+            r = subprocess.run([tmp + "/plain"], capture_output=True, text=True, timeout=20)
+            if r.stdout.split("\n") + [f"exit {r.returncode}"] == said[2]:
+                bad = ["LLVM's own mistake: " + b if "-O2 " in b else b for b in bad]
         return seed, bad + ([] if len(set(map(len, said))) == 1 else ["not as many lines"])
 
 
@@ -199,7 +210,7 @@ def main():
         for s, wrong in pool.map(one, jobs):
             for w in wrong[:4]:
                 print(f"seed {s}: {w}")
-            bad += len(wrong)
+            bad += sum(not w.startswith("LLVM's own") for w in wrong)
     print(f"{len(jobs) * 200} statements with vectors, {bad} wrong")
     return bad > 0
 

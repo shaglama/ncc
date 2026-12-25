@@ -40,3 +40,15 @@ long uses(int i, int n)
     n = &guarded[1] - &numbers[0];      //~ error TYP-032
     return &a_float - &an_int;          //~ error TYP-032
 }
+
+// What nobody is to use any more.
+void gone(void) __attribute__((unavailable("since version 2")));
+int gone_too __attribute__((__unavailable__));
+__attribute__((unavailable)) void also_gone(void) { gone(); }
+void late(double d, long x)
+{
+    gone();                     //~ error TYP-179
+    gone_too++;                 //~ error TYP-179
+    __builtin_expect_with_probability(x, 1, d);     //~ error TYP-180
+    __builtin_expect_with_probability(x, 1, 0.5);
+}

@@ -153,6 +153,7 @@ func:named = ExprId(Session->:s, Token:t) {
         pass raw bad_expr(s, t.loc);
     }
     Decl:x = s.decls[d.i];
+    if (x.unavailable && !(s.fun.i != 0i64 && s.decls[s.fun.i].unavailable)) { drop err(s, t.loc, TYP + 179i64, `"&{raw name_of(s, t.sym)}" isn't available any more`); drop note(s, x.loc, "it says so here"); }
     pick (x.kind) {
         (DKind.EnumConst) { pass raw int_expr(s, x.v, x.ty, t.loc); },
         (DKind.Func) {

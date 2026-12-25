@@ -33,7 +33,7 @@ int f(int, ...) __attribute__((format(printf, 3, 4)));
 void f(void) __attribute__((alloc_align(5)));
 static int g(void) __attribute__((weakref("x")));
 int g(void) __attribute__((weakref("x")));
-int x __attribute__((unavailable)); int f(void) { return x; }  //! npkcee doesn't know the word, and warns
+int x __attribute__((unavailable)); int f(void) { return x; }
 int f(int a, int b) { const int r = 0; return __builtin_add_overflow(a, b, &r); }
 int f(int a, int b) { float r; return __builtin_add_overflow(a, b, &r); }
 char s[] = L"abc";

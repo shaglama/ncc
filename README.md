@@ -28,7 +28,7 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | [c-testsuite](https://github.com/c-testsuite/c-testsuite) | 220 of 220, at `-O0` and `-O2` |
 | GCC 13's torture tests (the ones that run) | 1,633 of 1,695. [The rest, with the reason for each](tests/torture_known.txt); Clang 20 refuses or fails more than half of those as well |
 | The programs that GCC's tests only compile | 1,863 of 1,927 at `-O0 -g` and `-O2`. [The rest](tests/compiles_known.txt) are functions inside functions, members of variable length, and mistakes that Clang refuses too |
-| GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,126 of 5,869 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want an error only for `-pedantic-errors`, or something that Clang doesn't have either |
+| GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,132 of 5,869 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want an error only for `-pedantic-errors`, or something that Clang doesn't have either |
 | Lua 5.4.7, LZ4, xxHash, QOI | pass their own tests |
 | SQLite 3.50.4 | gives the same answers as when Clang builds it, and passes its `fuzzcheck` |
 | [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |
@@ -53,8 +53,8 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | Atomic work, and what LLVM is told about memory | [765 kinds of atomic work](tests/atomics.py) keep the order that Clang's code keeps, and [86,000 random accesses](tests/accesses.py) are as wide as Clang's and promise no more about their address. Mistakes in these are seldom seen when a program runs: one was found in each, and both are corrected |
 | Assembly in C | [4,000 random `asm` statements](tests/asm_words.py) ask LLVM for the same registers, memory and constants as Clang's |
 | Names in the object file | [2,592 mixes](tests/linkage.py) of `static`, `extern`, `inline` and attributes: the same names, bound in the same way, as in Clang's or GCC's file |
-| Programs of one line | [556 of them](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for six that are marked with the reason |
-| Broken C | 453 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Programs of one line | [556 of them](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for five that are marked with the reason |
+| Broken C | 456 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
 
@@ -79,7 +79,7 @@ That compiles the program and has NIKOS look for reads past the end, null pointe
 
 ## The tests
 
-`scripts/suites.sh` fetches the programs and test suites that aren't npkcee's own (once, about 420 MB), and `scripts/test.sh` runs everything that a commit has to pass, in about two minutes. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
+`scripts/suites.sh` fetches the programs and test suites that aren't npkcee's own (once, about 420 MB), and `scripts/test.sh` runs everything that a commit has to pass, in about five minutes. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
 
 ## More
 

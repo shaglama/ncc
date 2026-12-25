@@ -400,6 +400,11 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
         },
         (Builtin.Bswap64) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Bswap, raw type_m(s, a), a, 0i64, 0i64); },
         (Builtin.Clz, Builtin.Ctz, Builtin.Popcount, Builtin.Parity, Builtin.Ffs, Builtin.Clrsb) { pass raw bits_question(s, x); },
+        (Builtin.ExpectWithProbability) {
+            int64:a = raw arg(s, x, 0i64);
+            int64:b = raw arg(s, x, 1i64);
+            pass raw intrinsic(s, Intrin.ExpectSo, M_I64, a, b, raw arg(s, x, 2i64));
+        },
         (Builtin.Expect) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Expect, M_I64, a, raw arg(s, x, 1i64), 0i64); },
         (Builtin.Fabs) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Fabs, raw type_m(s, a), a, 0i64, 0i64); },
         (Builtin.Copysign) {

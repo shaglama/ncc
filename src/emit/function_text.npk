@@ -212,6 +212,7 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
         (Intrin.Cttz) { pass `call &{t} @llvm.cttz.&{t}(&{a}, i1 true)`; },
         (Intrin.Fabs) { pass `call &{t} @llvm.fabs.&{f}(&{a})`; },
         (Intrin.Expect) { pass `call &{t} @llvm.expect.&{t}(&{a}, &{raw typed(s, x.b)})`; },
+        (Intrin.ExpectSo) { pass `call &{t} @llvm.expect.with.probability.&{t}(&{a}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)})`; },
         (Intrin.Copysign) { pass `call &{t} @llvm.copysign.&{f}(&{a}, &{raw typed(s, x.b)})`; },
         (Intrin.ReturnAddress) { pass `call ptr @llvm.returnaddress(&{a})`; },
         (Intrin.FrameAddress) { pass `call ptr @llvm.frameaddress.p0(&{a})`; },

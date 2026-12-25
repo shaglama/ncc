@@ -157,7 +157,7 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop known(s, "malloc"); drop known(s, "format"); drop known(s, "format_arg"); drop known(s, "nonnull");
     drop known(s, "warn_unused_result"); drop known(s, "sentinel"); drop known(s, "alloc_size"); drop known(s, "alloc_align");
     drop known(s, "assume_aligned"); drop known(s, "returns_nonnull"); drop known(s, "no_instrument_function");
-    drop known(s, "no_sanitize"); drop known(s, "no_sanitize_address"); drop known(s, "unavailable"); drop known(s, "flatten");
+    drop known(s, "no_sanitize"); drop known(s, "no_sanitize_address"); drop word_both(s, "unavailable", Word.Unavailable); drop known(s, "flatten");
     drop known(s, "bounded"); drop known(s, "nonstring"); drop known(s, "error"); drop known(s, "warning");
     drop known(s, "no_stack_protector"); drop known(s, "ms_abi"); drop known(s, "sysv_abi"); drop known(s, "externally_visible");
     drop known(s, "unsequenced"); drop known(s, "reproducible"); drop known(s, "no_reorder"); drop known(s, "target");
