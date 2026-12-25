@@ -79,7 +79,7 @@ func:variable_place = Place(Session->:s, int64:n, QT:ty) never fails {
 };
 
 func:height_of = int64(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].height; };
-func:least = int64(int64:a, int64:b) pure never fails { pass is (a < b) : a : b; };
+pub func:least = int64(int64:a, int64:b) pure never fails { pass is (a < b) : a : b; };
 
 // How far the thing at `e` is sure to be aligned, when that's less than its type asks for:
 // a packed record's members, and the elements of an array that's one of them.
@@ -230,7 +230,8 @@ pub func:write_place = int64(Session->:s, Place:p, int64:v) never fails {
             pass v;
         }
         if (is_volatile && raw is_complex(s, p.ty)) { drop write_parts(s, p.at, raw read_parts(s, v, p.ty), p.ty, p.align, true); pass v; }
-        drop copy_bytes(s, p.at, v, size, p.align, is_volatile);
+        // Where it goes can be promised to be aligned to more than what it comes from is.
+        drop copy_bytes(s, p.at, v, size, raw least(p.align, raw plain_align(s, p.ty)), is_volatile);
         pass p.at;
     }
     if (p.width > 0i64) {

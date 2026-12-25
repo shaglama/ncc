@@ -359,6 +359,7 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
         },
         (Builtin.Bswap64) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Bswap, raw type_m(s, a), a, 0i64, 0i64); },
         (Builtin.Clz, Builtin.Ctz, Builtin.Popcount, Builtin.Parity, Builtin.Ffs, Builtin.Clrsb) { pass raw bits_question(s, x); },
+        (Builtin.Expect) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Expect, M_I64, a, raw arg(s, x, 1i64), 0i64); },
         (Builtin.Fabs) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Fabs, raw type_m(s, a), a, 0i64, 0i64); },
         (Builtin.Copysign) {
             int64:a = raw arg(s, x, 0i64);
@@ -392,6 +393,11 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
         (Builtin.Alloca) {
             Ins:i = raw step(IOp.Alloca, M_PTR, raw arg(s, x, 0i64), 0i64);
             i.n = 16i64;
+            pass raw add(s, i);
+        },
+        (Builtin.AllocaAligned) {
+            Ins:i = raw step(IOp.Alloca, M_PTR, raw arg(s, x, 0i64), 0i64);
+            i.n = (s.exprs[s.elist[x.n + 1i64].i].v / 8u128) =>! int64;
             pass raw add(s, i);
         },
         (Builtin.FrameAddress, Builtin.ReturnAddress) {

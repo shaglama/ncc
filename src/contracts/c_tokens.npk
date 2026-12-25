@@ -77,6 +77,7 @@ pub fixed int64:NO_EXPAND  = 4i64;      // a macro's name that will never be exp
 pub fixed int64:PASTE_LEFT = 8i64;      // in a macro's body: `##` follows
 pub fixed int64:STRINGIFY  = 16i64;     // in a macro's body: `#` came before
 pub fixed int64:SPACING    = 3i64;      // the first two
+pub fixed int64:OWN_WS     = 32i64;     // white space before it where it was written, and not before what a macro made it stand for
 
 #[derive(Copy)]
 pub struct:Token = {

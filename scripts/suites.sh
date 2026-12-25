@@ -1,6 +1,9 @@
 #!/bin/sh
 # Fetch the test suites and programs that ncc is tried on, into build/suites. They're
 # other people's, under their own licences, and none of them is part of ncc.
+#
+#     scripts/suites.sh           what scripts/test.sh needs
+#     scripts/suites.sh --more    and the 15 other programs of `tests/projects.sh more`: 400 MB
 set -eu
 . "$(dirname "$0")/common.sh"
 S=build/suites
@@ -26,3 +29,20 @@ if [ ! -d $S/gcc-tests/.git ]; then
     git -C $S/gcc-tests sparse-checkout set gcc/testsuite/gcc.c-torture
 fi
 [ "$(git -C $S/gcc-tests rev-parse HEAD)" = b71f1de6e9cf7181a288c0f39f9b1ef6580cf5c8 ] || die "gcc-tests isn't at GCC 13.3"
+if [ "${1:-}" = --more ]; then
+    one madler/zlib 3a4e51569cbdf19726935cd308e69d395d051935 zlib
+    one facebook/zstd 9943ea1f2693dc150750b9b90ab728544431091d zstd
+    one google/brotli eb91887887564007363be8e098a1809bae3967b0 brotli
+    one DaveGamble/cJSON 6d9f2443ab071f86e5d9b43025a40929ec41c46c cjson
+    one akheron/jansson f45949628af4dedf148f3d806407f44eb17d8872 jansson
+    one libexpat/libexpat 434fc83850714c5d9b94dafd0cdb9b81d8a98ab0 expat
+    one PCRE2Project/pcre2 4f51bb7a506f8e2c7b89cfe08a8c07c832f5ad50 pcre2
+    one pnggroup/libpng cd08bc1a156bbea2a981977936c7405d985a06f6 libpng
+    one libtom/libtommath 76f6321cda7a22f344aaa9d58977965f75f2de5f libtommath
+    one bellard/quickjs 05ea3cca30c3219fa6fa279ddddad37bb1b6c40f quickjs
+    one janet-lang/janet bbe5f8cb38ecb3959efe37f9026ac9b2e04b9f55 janet
+    one wren-lang/wren 99d2f0b8fc2686134b32b18166e037639f7e9f2c wren
+    one TinyCC/tinycc b7f9029d4683bb6081de7052bc5dbac2eb14c0bd tinycc
+    one tcltk/tcl 9b23fd9d778ebdcea0487d9b5b63c5f62cd52347 tcl
+    one redis/redis a69622cf98a9dc4a18629b7603360e4e1cab0ed8 redis
+fi

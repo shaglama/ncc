@@ -143,7 +143,18 @@ pub func:truth_of = Truth(Session->:s, ExprId:e) never fails {
         Truth:b = raw truth_of(s, x.b);
         if (a != Truth.Unknown && b != Truth.Unknown) { pass is (a == Truth.Yes) : a : b; }
     }
+    // Nothing is at 0, but for what's weak and may not be there at all.
+    if (x.op == EOp.PtrAdd && x.c.i == 0i64) { x = s.exprs[x.a.i]; }
+    if (x.op == EOp.AddrOf && raw stands_somewhere(s, x.a)) { pass Truth.Yes; }
     pass Truth.Unknown;
+};
+
+func:stands_somewhere = bool(Session->:s, ExprId:e) never fails {
+    ExprId:at = e;
+    while (s.exprs[at.i].op == EOp.Member || s.exprs[at.i].op == EOp.Part) unbounded { at = s.exprs[at.i].a; }      // the chain ends
+    Expr:x = s.exprs[at.i];
+    if (x.op == EOp.Var || x.op == EOp.Fun) { pass !s.decls[x.n].weak; }
+    pass x.op == EOp.Str || x.op == EOp.Compound;
 };
 
 // C17 6.3.2.3: 0, or that as a `void *`.

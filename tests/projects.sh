@@ -1,9 +1,11 @@
 #!/bin/bash
 # Build real programs with ncc and run their own tests.
 #
-#     tests/projects.sh [NAME...]        qoi xxhash lz4 lua chibicc sqlite, or all of them
+#     tests/projects.sh [NAME...]        qoi xxhash lz4 lua chibicc sqlite, or all of these
+#     tests/projects.sh more             zlib zstd brotli cjson jansson expat pcre2 libpng libtommath
+#                                        quickjs janet wren tinycc tcl redis: half an hour
 #
-# scripts/suites.sh fetches them. Everything goes in build/projects.
+# scripts/suites.sh fetches them, and with --more the others. Everything goes in build/projects.
 set -u
 cd "$(dirname "$0")/.."
 N=$PWD/build/ncc
@@ -25,10 +27,21 @@ passes() {      # NAME WHAT COMMAND...
     if "$@" > "$P/log" 2>&1 && grep -q "$what" "$P/log"; then echo "$name: passes"; else echo "$name: FAILS"; tail -5 "$P/log"; bad=1; fi
 }
 
+# with_cmake NAME WHAT OPTIONS... : builds what's in FOLDER as its CMakeLists.txt says, and runs its tests
+with_cmake() {
+    local folder=$1 what=$2; shift 2
+    (cd "$P" && cmake -DCMAKE_C_COMPILER="$P/cc" -DCMAKE_BUILD_TYPE=Release "$@" "$folder" && make -j4) > "$P/log" 2>&1 &&
+    passes "$name $O" "$what" sh -c 'cd "$1" && ctest -j2' - "$P"
+}
+
+copied() { rm -rf "$P/source" && cp -r $S/$name "$P/source"; }
+
 one() {         # NAME -O0 or -O2
     local name=$1 O=$2 bad=0
     P=$PWD/build/projects/$name$O
     mkdir -p "$P"
+    # A compiler for others' makefiles: the last -O is the one that counts.
+    printf '#!/bin/sh\nexec "%s" -w "$@" %s\n' "$N" $O > "$P/cc" && chmod +x "$P/cc"
     case $name in
     qoi)        # what's encoded comes back, and the bytes are Clang's
         "$N" -w $O -I$S/qoi tests/projects/qoi_there_and_back.c -o "$P/ncc" &&
@@ -59,10 +72,56 @@ one() {         # NAME -O0 or -O2
             $S/sqlite/test/{fuzzcheck,ossfuzz,fuzzinvariants,vt02}.c $S/sqlite/ext/recover/{sqlite3recover,dbdata}.c $S/sqlite/ext/misc/{percentile,randomjson}.c \
             "$Q/sqlite3.c" -lm -lpthread -o "$P/fuzzcheck" &&
         passes "sqlite's fuzzcheck $O" "0 errors" "$P/fuzzcheck" $S/sqlite/test/fuzzdata{1,2,3,5}.db ;;
+    zlib)
+        copied && (cd "$P/source" && CC="$P/cc" ./configure --static && make -j4) > "$P/log" 2>&1 &&
+        passes "zlib $O" "zlib test OK" make -C "$P/source" test ;;
+    zstd)
+        copied && make -C "$P/source/tests" -j4 CC="$P/cc" fuzzer zstreamtest > "$P/log" 2>&1 &&
+        passes "zstd $O" "300 fuzzer tests completed\|tests completed" sh -c 'cd "$1/source/tests" && ./fuzzer -i300 -s1 && ./zstreamtest -i200 -s1 --newapi' - "$P" ;;
+    brotli) with_cmake $S/brotli "100% tests passed" ;;
+    jansson) with_cmake $S/jansson "100% tests passed" -DJANSSON_BUILD_DOCS=OFF ;;
+    expat) with_cmake $S/expat/expat "100% tests passed" ;;
+    pcre2) with_cmake $S/pcre2 "100% tests passed" -DPCRE2_SUPPORT_JIT=OFF -DPCRE2_BUILD_PCRE2_16=ON ;;
+    libpng)     # on the zlib that ncc makes too
+        name=zlib copied && (cd "$P/source" && CC="$P/cc" ./configure --static && make -j4 libz.a && cd "$P" &&
+            cmake -DCMAKE_C_COMPILER="$P/cc" -DZLIB_INCLUDE_DIR="$P/source" -DZLIB_LIBRARY="$P/source/libz.a" -DPNG_SHARED=OFF $S/libpng && make -j4) > "$P/log" 2>&1 &&
+        "$P/cc" -I"$P" -I"$P/source" -I$S/libpng $S/libpng/contrib/libtests/pngvalid.c "$P/libpng.a" "$P/source/libz.a" -lm -o "$P/pngvalid" &&
+        passes "libpng $O" "PASS: pngvalid" "$P/pngvalid" --standard ;;
+    cjson)
+        T=$S/cjson/tests
+        for t in misc_tests parse_array parse_hex4 parse_number parse_object parse_string parse_value parse_with_opts print_array print_number print_object print_string print_value cjson_add; do
+            "$P/cc" -I$S/cjson -I$T/unity/src -I$T/unity/examples $T/$t.c $T/unity/src/unity.c -lm -o "$P/$t" && (cd $T && "$P/$t") > "$P/$t.txt" || bad=1
+        done
+        passes "cJSON $O" "^14\$" sh -c 'grep -lx OK "$1"/*.txt | wc -l' - "$P" ;;
+    libtommath)
+        copied && make -C "$P/source" -j4 CC="$P/cc" test > "$P/log" 2>&1 && passes "LibTomMath $O" "FAIL: [0-9]*/0/0" sh -c 'cd "$1/source" && ./test' - "$P" ;;
+    quickjs)
+        copied && passes "QuickJS $O" "tests/test_intl.js" make -C "$P/source" -j4 CC="$P/cc" HOST_CC="$P/cc" CONFIG_LTO= test ;;
+    janet)
+        copied && make -C "$P/source" -j4 CC="$P/cc" HOSTCC="$P/cc" > "$P/log" 2>&1 &&
+        passes "Janet $O" "Finished suite test/suite-vm.janet" make -C "$P/source" CC="$P/cc" HOSTCC="$P/cc" test ;;
+    wren)
+        copied && make -C "$P/source/projects/make" -j4 CC="$P/cc" config=release_64bit > "$P/log" 2>&1 &&
+        passes "Wren $O" "tests passed" sh -c 'cd "$1/source" && python3 util/test.py' - "$P" ;;
+    tinycc)     # another C compiler. (Its tcctest.c has an asm that LLVM's assembler can't do.)
+        copied && (cd "$P/source" && ./configure --cc="$P/cc" && make -j4) > "$P/log" 2>&1 &&
+        passes "TinyCC $O" "arg_align_test... success" sh -c 'cd "$1/source/tests" && make tests2-dir && make pp-dir && make vla_test-run && make abitest' - "$P" ;;
+    tcl)
+        copied && (cd "$P/source/unix" && CC="$P/cc" ./configure && make -j4 tclsh tcltest) > "$P/log" 2>&1 &&
+        passes "Tcl $O" "Failed.0\$" env LANG=C.UTF-8 LD_LIBRARY_PATH="$P/source/unix" TCL_LIBRARY="$P/source/library" \
+            sh -c 'cd "$1/source/unix" && ./tcltest ../tests/all.tcl -singleproc 0 -tmpdir "$1" -file "string*.test expr*.test list*.test dict.test format.test scan.test reg*.test proc*.test uplevel.test var.test"' - "$P" ;;
+    redis)      # Its tests are run by the Tcl that ncc made.
+        L=$PWD/build/projects/tcl$O/source
+        [ -x "$L/unix/tclsh" ] || { echo "redis $O: needs tcl $O, which goes first"; return 1; }
+        copied && (cd "$P/source" && make -C deps -j4 CC="$P/cc" CFLAGS="-DHDR_DISABLE_AVX2" hiredis linenoise lua hdr_histogram fpconv xxhash tre croaring &&
+            make -C src -j4 CC="$P/cc" MALLOC=libc redis-server redis-cli redis-benchmark) > "$P/log" 2>&1 &&
+        passes "Redis $O" "All tests passed without errors" env LD_LIBRARY_PATH="$L/unix" TCL_LIBRARY="$L/library" \
+            sh -c 'cd "$1/source" && "$2" tests/test_helper.tcl --clients 2 --single unit/type/string --single unit/type/hash --single unit/type/list --single unit/sort --single unit/scripting' - "$P" "$L/unix/tclsh" ;;
     esac || { echo "$name $O: FAILS to build"; bad=1; }
     return $bad
 }
 
+[ "$*" = more ] && set -- zlib zstd brotli cjson jansson expat pcre2 libpng libtommath quickjs janet wren tinycc tcl redis
 for name in ${@:-qoi xxhash lz4 lua chibicc sqlite}; do
     if [ $name = sqlite ]; then     # what both of its builds need
         Q=$PWD/build/projects/sqlite-source

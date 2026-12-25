@@ -227,6 +227,7 @@ func:statement_expr = ExprId(Session->:s, Loc:loc) {
     e.n = b.i;
     StmtId:last = s.stmts[b.i].s1;
     while (last.i != 0i64 && s.stmts[last.i].next.i != 0i64) unbounded { last = s.stmts[last.i].next; }     // the chain ends
+    while (s.stmts[last.i].op == SOp.Labeled) unbounded { last = s.stmts[last.i].s1; }                      // and that one too
     if (s.stmts[last.i].op == SOp.Expr) {
         e.a = s.stmts[last.i].a;
         e.ty = raw type_of(s, e.a);

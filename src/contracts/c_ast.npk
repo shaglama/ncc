@@ -191,6 +191,7 @@ pub struct:Decl = {
     bool:weak;
     bool:returns_twice;
     bool:nocommon;
+    bool:common;        // two files can each have it, and it's one
     bool:transparent;   // of a typedef: its union is passed as its first member is
     bool:needed;        // something that's written refers to it
     bool:known;         // a constexpr: `v` is its value, or its bits
@@ -215,7 +216,7 @@ pub struct:Decl = {
 pub fixed Decl:BLANK_DECL = Decl{
     kind: DKind.None, name: NO_SYM, ty: NO_QT, loc: NO_LOC, depth: 0i64, linkage: Linkage.None, lasting: false, defined: false,
     tentative: false, tls: false, param: false, is_register: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, scope: 0i64, owner: 0i64, same: 0i64, old_style: false,
-    noreturn: false, inline_always: false, inline_never: false, used: false, unused: false, weak: false, returns_twice: false, nocommon: false, transparent: false,
+    noreturn: false, inline_always: false, inline_never: false, used: false, unused: false, weak: false, returns_twice: false, nocommon: false, common: false, transparent: false,
     needed: false, known: false, given: false, ctor: 0i64, dtor: 0i64, visibility: Visibility.Default, align: 0i64, v: 0u128, link_name: NO_SYM, section: NO_SYM,
     alias: NO_SYM, cleanup: NO_DECL, slot: 0i64, slot_of: 0i64, init: 0i64, body: 0i64
 };

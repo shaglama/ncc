@@ -58,14 +58,14 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
             int64:room = is (h.size % 8i64 == 0i64) : at : raw slot_address(s, raw new_slot(s, 16i64, 16i64, 0i64, 0i64));
             drop store_m(s, raw offset_m(s, room, h.at1), raw new_param(s, h.t1), 8i64, false);
             if (h.t2 != M_NONE) { drop store_m(s, raw offset_m(s, room, h.at2), raw new_param(s, h.t2), 8i64, false); }
-            drop copy_bytes(s, at, room, h.size, align, false);
+            drop copy_bytes(s, at, room, h.size, raw least(align, h.align), false);
         },
         (Way.Memory) {
             int64:from = raw new_param(s, M_PTR);
             int64:n = s.cir.params.count - 1i64;
             s.cir.params[n].byval = h.size;
             s.cir.params[n].align = raw stack_align(h.align);
-            drop copy_bytes(s, at, from, h.size, align, false);
+            drop copy_bytes(s, at, from, h.size, raw least(align, h.align), false);
         }
     }
     pass NIL;

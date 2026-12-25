@@ -165,7 +165,7 @@ func:write_variable = NIL(Session->:s, NioW->:out, int64:n) {
     }
     string:weak = is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "");
     string:kind = is (raw is_fixed(s, d.ty)) : "constant " : "global ";
-    if (s.opt.common && d.tentative && d.init == 0i64 && d.linkage == Linkage.External && !d.weak && !d.tls && d.section.i == 0i64 && !(raw is_fixed(s, d.ty))) {
+    if ((s.opt.common && !d.nocommon || d.common) && d.tentative && d.init == 0i64 && d.linkage == Linkage.External && !d.weak && !d.tls && d.section.i == 0i64 && !(raw is_fixed(s, d.ty))) {
         weak = "common ";
     }
     relay nio_put(out, `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, true)}&{tls}&{kind}`);

@@ -91,7 +91,7 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "isnanf", Builtin.IsNan); drop name_it(s, "isnanl", Builtin.IsNan); drop name_it(s, "isinff", Builtin.IsInf); drop name_it(s, "isinfl", Builtin.IsInf);
     drop name_it(s, "finite", Builtin.IsFinite); drop name_it(s, "finitef", Builtin.IsFinite); drop name_it(s, "finitel", Builtin.IsFinite);
     drop name_it(s, "setjmp", Builtin.Setjmp); drop name_it(s, "longjmp", Builtin.Longjmp);
-    drop name_it(s, "alloca", Builtin.Alloca); drop name_it(s, "frame_address", Builtin.FrameAddress); drop name_it(s, "return_address", Builtin.ReturnAddress);
+    drop name_it(s, "alloca", Builtin.Alloca); drop name_it(s, "alloca_with_align", Builtin.AllocaAligned); drop name_it(s, "frame_address", Builtin.FrameAddress); drop name_it(s, "return_address", Builtin.ReturnAddress);
     drop name_it(s, "object_size", Builtin.ObjectSize); drop name_it(s, "dynamic_object_size", Builtin.ObjectSize);
     drop name_it(s, "prefetch", Builtin.Prefetch); drop name_it(s, "classify_type", Builtin.ClassifyType); drop name_it(s, "assume_aligned", Builtin.AssumeAligned);
     drop name_full(s, "__sync_synchronize", Builtin.SyncSynchronize);
@@ -592,7 +592,12 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
         (Builtin.Expect, Builtin.ExpectWithProbability) {
             relay count_args(s, args, 2i64, 3i64, loc);
             drop converted(s, args, 0i64, raw plain(T_LONG));
-            if (raw is_quiet(s, (<-args)[1i64])) { pass (<-args)[0i64]; }
+            if (raw is_quiet(s, (<-args)[1i64])) {
+                drop converted(s, args, 1i64, raw plain(T_LONG));
+                // The optimizer puts what's expected first. Without it, or with nothing to expect, it's the value.
+                if (!s.opt.optimize || s.scope == 0i64 || raw is_known(s, (<-args)[0i64]) || !(raw is_known(s, (<-args)[1i64]))) { pass (<-args)[0i64]; }
+                pass raw call_builtin(s, Builtin.Expect, args, raw plain(T_LONG), T_VOID, loc);
+            }
             pass raw add_expr(s, raw node(EOp.Comma, raw plain(T_LONG), (<-args)[1i64], (<-args)[0i64], loc));
         },
         (Builtin.ConstantP) {
@@ -656,6 +661,18 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
         (Builtin.Alloca) {
             relay count_args(s, args, 1i64, 1i64, loc);
             drop converted(s, args, 0i64, raw plain(T_ULONG));
+            pass raw call_builtin(s, b, args, p, T_VOID, loc);
+        },
+        (Builtin.AllocaAligned) {
+            relay count_args(s, args, 2i64, 2i64, loc);
+            drop converted(s, args, 0i64, raw plain(T_ULONG));
+            drop converted(s, args, 1i64, raw plain(T_ULONG));
+            ExprId:by = (<-args)[1i64];
+            uint128:n = s.exprs[by.i].v;
+            if (!(raw is_int(s, by)) || n < 8u128 || (n & (n - 1u128)) != 0u128 || n > 1073741824u128) {
+                drop err(s, loc, TYP + 176i64, "this alignment is in bits, and has to be a power of 2 that's known now, and 8 or more");
+                fail BadArguments;
+            }
             pass raw call_builtin(s, b, args, p, T_VOID, loc);
         },
         (Builtin.FrameAddress, Builtin.ReturnAddress) {

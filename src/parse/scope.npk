@@ -108,6 +108,7 @@ func:keep = NIL(Decl->:to, Decl:from) never fails {
     to.weak = to.weak || from.weak;
     to.returns_twice = to.returns_twice || from.returns_twice;
     to.nocommon = to.nocommon || from.nocommon;
+    to.common = to.common || from.common;
     if (from.ctor != 0i64) { to.ctor = from.ctor; }
     if (from.dtor != 0i64) { to.dtor = from.dtor; }
     if (from.visibility != Visibility.Default) { to.visibility = from.visibility; }

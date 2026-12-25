@@ -206,6 +206,7 @@ func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
         else if (c == 0u8 && p < s.now.stop) { p += 1i64; flags |= AFTER_WS; }
         else { break; }
     }
+    if ((flags & AFTER_WS) != 0i64) { flags |= OWN_WS; }
     pass Blank{ pos: p, flags: flags };
 };
 

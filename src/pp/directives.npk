@@ -163,7 +163,8 @@ pub func:header_name = HeaderName(Session->:s, Token:first) never fails {
             t = raw pp_next(s);
             if (t.kind == Tok.Gt) { pass HeaderName{ fine: true, quoted: false, name: move(name) }; }
             if (t.kind == Tok.Newline || t.kind == Tok.Eof) { break; }
-            if (name.len > 0i64 && (t.flags & AFTER_WS) != 0i64) { name = name + " "; }
+            // As GCC has it: the space before a macro's name doesn't count.
+            if (name.len > 0i64 && (t.flags & OWN_WS) != 0i64) { name = name + " "; }
             name = name + raw spelling(s, t);
         }
     }
@@ -275,7 +276,7 @@ func:read_body = bool(Session->:s, Macro->:m) never fails {
     while (true) unbounded {                    // to the end of the line at most
         Token:t = raw lex(s);
         if (t.kind == Tok.Newline) { break; }
-        if (m.count == 0i64) { t.flags = t.flags & ~SPACING; }
+        if (m.count == 0i64) { t.flags = t.flags & ~(SPACING | OWN_WS); }
         if (sharp != 0i64) { t.flags = sharp; }
         bool:stringify = sharp != 0i64;
         sharp = 0i64;

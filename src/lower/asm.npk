@@ -13,6 +13,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/static_data.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
@@ -89,6 +90,14 @@ func:register_name = string(uint8:c) never fails {
 
 struct:Wanted = { string:text; bool:memory; bool:both; bool:tied; };
 
+// A register's name, without the % that it can have.
+func:register_called = string(Session->:s, SymId:n) never fails {
+    int64:at = s.syms[n.i].at;
+    int64:len = s.syms[n.i].len;
+    if (len > 1i64 && s.text[at] == 37u8) { pass raw text_of(s, at + 1i64, len - 1i64); }
+    pass raw text_of(s, at, len);
+};
+
 // One operand's constraint. `loc` is for a message.
 func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never fails {
     Wanted:w = Wanted{ text: "", memory: false, both: false, tied: false };
@@ -116,6 +125,7 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
             (105u8, 110u8, 73u8, 74u8, 75u8, 76u8, 77u8, 78u8, 79u8, 101u8, 90u8) { immediate = true; },
             (120u8) { w.text = "x"; reg = true; },
             (88u8) { w.text = "X"; reg = true; },
+            (112u8) { w.text = "p"; reg = true; },                 // an address, for what works one out or goes there
             (115u8) { immediate = true; },
             (116u8) { w.text = "{st}"; reg = true; },
             (117u8) { w.text = "{st(1)}"; reg = true; },
@@ -126,7 +136,7 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
     if (reg || w.tied) { w.memory = false; }                    // a register does whenever it may
     if (!reg && !w.tied && !w.memory) {
         if (!immediate || is_out) { drop err(s, loc, SYN + 91i64, `ncc doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
-        else if (!(raw is_constant(s, o.e))) { drop err(s, loc, SYN + 93i64, "this has to be a constant, and it isn't one that's known now"); }
+        else if (!(raw is_constant(s, o.e)) && !(raw fixed_value(s, o.e)).fine) { drop err(s, loc, SYN + 93i64, "this has to be a constant, and it isn't one that's known now"); }
         w.text = "i";
     }
     if (immediate && reg && raw is_constant(s, o.e)) { w.text = "i"; }
@@ -134,7 +144,7 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
     // `register long x __asm__("r10")`
     Expr:e = s.exprs[o.e.i];
     if (e.op == EOp.Load) { e = s.exprs[e.a.i]; }
-    if (reg && e.op == EOp.Var && !s.decls[e.n].lasting && s.decls[e.n].link_name.i != 0i64) { w.text = `&{"{"}&{raw name_of(s, s.decls[e.n].link_name)}&{"}"}`; }
+    if (reg && e.op == EOp.Var && !s.decls[e.n].lasting && s.decls[e.n].link_name.i != 0i64) { w.text = `&{"{"}&{raw register_called(s, s.decls[e.n].link_name)}&{"}"}`; }
     if (early) { w.text = "&" + w.text; }
     pass w;
 };
@@ -204,7 +214,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     }
     list = list + late_list;
     for (int64:i in 0i64...x.clobber_count) {
-        string:c = raw name_of(s, s.asm_clobbers[x.clobbers + i]);
+        string:c = raw register_called(s, s.asm_clobbers[x.clobbers + i]);
         if (list.len > 0i64) { list = list + ","; }
         list = list + (is (raw c.eq("cc")) : "~{flags}" : `~&{"{"}&{c}&{"}"}`);
     }

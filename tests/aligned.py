@@ -6,8 +6,8 @@
 A load that's said to be aligned to 16 can be turned into an instruction that faults when it
 isn't, so a promise that's too big is a mistake that may not show for years. This makes COUNT
 random places (2,000 if not said) - members of packed and aligned structs, in arrays in
-structs, through pointers and through sums with pointers - and compares what ncc says of each
-with what Clang says. Where Clang promises less, ncc is wrong. Where ncc promises less that's
+structs, through pointers and through sums with pointers - copies structs to and from more
+of them, and compares what ncc says of each with what Clang says. Where Clang promises less, ncc is wrong. Where ncc promises less that's
 only counted: for `*(packed.array + i)` Clang believes the pointer's type, and ncc what it's of.
 LESS=1 in the environment shows some of those.
 """
@@ -31,22 +31,33 @@ def struct(r, made):
     made.append((f"struct s{n}", f"struct s{n} {{ {' '.join(text)} }}{after};", members))
 
 
-def place(r, made):
-    """A place of a scalar type: (its text, its type, the parameters and what else it needs)."""
+def place(r, made, whole=False):
+    """A place of a scalar type, or with `whole` of a struct: (its text, its type, the parameters and what else it needs)."""
     types = {m[0]: m[2] for m in made}
     at = r.choice(made)[0]
     text = r.choice(["p->", "(*p).", "p[i].", "p[2].", "(p + i)->", "g.", "l.", "(&g)->", "(&g + 1)[-1]."])
     now = at
-    while now in types:
+    while now in types and not (whole and text[-1] != "." and r.random() < 0.5):
+        if text[-1] not in ".>":
+            text += "."
         name, now, many = r.choice(types[now])
         text += name
         if many:
             text = r.choice([f"{text}[i & 1]", f"{text}[{r.randrange(many)}]", f"*({text} + i)", f"*({text} + {r.randrange(many)})", f"(&{text}[0])[i]"])
             if text[0] == "*":
                 text = f"({text})"
-        if now in types:
-            text += "."
+    if text[-1] in ".>":                                     # nothing was chosen: all of it
+        text = "(*p)"
     return text, now, at
+
+
+def copies(ir):
+    """Of each function that copies a struct: what's promised of where it goes, and of where it's from."""
+    found = {}
+    for name, body in re.findall(r"^define [^\n]*@([wr]\d+)\([^\n]*\{\n(.*?)^\}", ir, re.M | re.S):
+        marked = [re.findall(r"ptr align (\d+) ", line) for line in re.findall(r"call void @llvm\.memcpy[^\n]*", body)]
+        found[name] = (int(marked[-1][0]), int(marked[0][1])) if marked else None
+    return found
 
 
 def loads(ir):
@@ -66,6 +77,7 @@ def main():
             for _ in range(8):
                 struct(r, made)
             places = [place(r, made) for _ in range(100)]
+            wholes = [w for w in (place(r, made, True) for _ in range(60)) if w[1] not in SCALARS]
             with open(tmp + "/a.c", "w") as f:
                 f.write("\n".join(m[1] for m in made) + "\n")
                 for k, (text, t, at) in enumerate(places):
@@ -74,12 +86,26 @@ def main():
                     f.write(f"extern volatile {at} g{k}; void use{k}(volatile {at} *);\n")
                     outer = f"volatile {at} l; use{k}(&l);" if re.search(r"\bl\.", text) else ""
                     f.write(f"{t} f{k}(volatile {at} *p, long i) {{ {outer} return {text}; }}\n")
-            said = []
+                for k, (text, t, at) in enumerate(wholes):
+                    text = re.sub(r"\bg\b", f"h{k}", text)
+                    f.write(f"extern {at} h{k};\n")
+                    outer = f"{at} l; use0(&l);" if re.search(r"\bl\.", text) else ""
+                    f.write(f"void w{k}({at} *p, long i, {t} *q) {{ {outer} {text} = *q; }}\nvoid r{k}({at} *p, long i, {t} *q) {{ {outer} *q = {text}; }}\n")
+            said, whole = [], []
             for c in (ROOT + "/build/ncc", "clang-20"):
                 out = subprocess.run([c, "-w", "-O0", "-S", "-emit-llvm", tmp + "/a.c", "-o", "-"], capture_output=True, text=True, timeout=60)
                 if out.returncode:
                     sys.exit(f"{c}: {out.stderr[:2000]}")
                 said.append(loads(out.stdout))
+                whole.append(copies(out.stdout))
+            for k, (text, t, at) in enumerate(wholes):
+                for way in "wr":
+                    ours, theirs = whole[0].get(f"{way}{k}"), whole[1].get(f"{way}{k}")
+                    seen += 1
+                    if ours is None or theirs is None or ours[0] > theirs[0] or ours[1] > theirs[1]:
+                        bad += 1
+                        if bad < 8:
+                            print(f"{text} ({t}, p points to {at}), {'written' if way == 'w' else 'read'}: ncc says {ours}, Clang {theirs}\n   " + "\n   ".join(m[1] for m in made))
             for k, (text, t, at) in enumerate(places):
                 ours, theirs = said[0].get(f"f{k}"), said[1].get(f"f{k}")
                 seen += 1
