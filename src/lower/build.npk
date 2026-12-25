@@ -1,0 +1,174 @@
+// Putting steps together. After a step that ends a block, whatever comes next goes in a
+// block that nothing leads to, and is left out later.
+
+mod:build;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/session.npk".*;
+
+pub func:add = int64(Session->:s, Ins:i) never fails {
+    if (s.cir.now == 0i64) { drop start_block(s, raw new_block(s)); }
+    drop list_push(@s.cir.ins, i);
+    pass s.cir.ins.count - 1i64;
+};
+
+pub func:step = Ins(IOp:op, int64:ty, int64:a, int64:b) never fails {
+    Ins:i = BLANK_INS;
+    i.op = op;
+    i.ty = ty;
+    i.a = a;
+    i.b = b;
+    pass i;
+};
+
+pub func:op2 = int64(Session->:s, IOp:op, int64:ty, int64:a, int64:b) never fails { pass raw add(s, raw step(op, ty, a, b)); };
+
+pub func:type_m = int64(Session->:s, int64:v) never fails { pass s.cir.ins[v].ty; };
+
+pub func:const_m = int64(Session->:s, int64:ty, uint128:v) never fails {
+    Ins:i = raw step(is (ty == M_PTR && v == 0u128) : IOp.Null : IOp.Const, ty, 0i64, 0i64);
+    i.v = v;
+    pass raw add(s, i);
+};
+
+pub func:number_m = int64(Session->:s, int64:ty, int64:v) never fails { pass raw const_m(s, ty, (v => int128) =>! uint128); };
+
+// --- blocks --------------------------------------------------------------------------------------
+
+pub func:new_block = int64(Session->:s) never fails {
+    drop list_push(@s.cir.blocks, Block{ first: 0i64, stop: 0i64, placed: false, reached: false, taken: false });
+    pass s.cir.blocks.count - 1i64;
+};
+
+func:finish = NIL(Session->:s) never fails {
+    if (s.cir.now != 0i64) { s.cir.blocks[s.cir.now].stop = s.cir.ins.count; }
+    s.cir.now = 0i64;
+    pass NIL;
+};
+
+// What comes next goes in `b`. The one before goes on to it if it hasn't ended.
+pub func:start_block = NIL(Session->:s, int64:b) never fails {
+    if (s.cir.now != 0i64) { drop go_to(s, b); }
+    s.cir.blocks[b].first = s.cir.ins.count;
+    s.cir.blocks[b].placed = true;
+    drop list_push(@s.cir.order, b);
+    s.cir.now = b;
+    pass NIL;
+};
+
+func:last = NIL(Session->:s, Ins:i) never fails {
+    discard(raw add(s, i));
+    pass raw finish(s);
+};
+
+pub func:go_to = NIL(Session->:s, int64:b) never fails {
+    if (s.cir.now == 0i64) { pass NIL; }
+    Ins:i = raw step(IOp.Br, M_NONE, 0i64, 0i64);
+    i.n = b;
+    pass raw last(s, i);
+};
+
+pub func:go_if = NIL(Session->:s, int64:c, int64:yes, int64:no) never fails {
+    if (s.cir.now == 0i64) { pass NIL; }
+    // What's known leads one way.
+    if (s.cir.ins[c].op == IOp.Const) { pass raw go_to(s, is (s.cir.ins[c].v != 0u128) : yes : no); }
+    Ins:i = raw step(IOp.CondBr, M_NONE, c, 0i64);
+    i.n = yes;
+    i.m = no;
+    pass raw last(s, i);
+};
+
+pub func:end_with = NIL(Session->:s, Ins:i) never fails { pass raw last(s, i); };
+
+// --- memory -----------------------------------------------------------------------------------------
+
+pub func:new_slot = int64(Session->:s, int64:size, int64:align, int64:ty, int64:decl) never fails {
+    drop list_push(@s.cir.slots, Slot{ size: size, align: is (align < 1i64) : 1i64 : align, ty: ty, decl: decl });
+    pass s.cir.slots.count - 1i64;
+};
+
+pub func:slot_address = int64(Session->:s, int64:slot) never fails {
+    Ins:i = raw step(IOp.SlotAddr, M_PTR, 0i64, 0i64);
+    i.n = slot;
+    pass raw add(s, i);
+};
+
+// A slot for one value.
+pub func:scratch = int64(Session->:s, int64:ty) never fails {
+    int64:n = raw m_bytes(ty);
+    pass raw slot_address(s, raw new_slot(s, n, is (n > 16i64) : 16i64 : n, ty, 0i64));
+};
+
+pub func:load_m = int64(Session->:s, int64:ty, int64:from, int64:align, bool:is_volatile) never fails {
+    Ins:i = raw step(IOp.Load, ty, from, 0i64);
+    i.n = align;
+    i.is_volatile = is_volatile;
+    pass raw add(s, i);
+};
+
+pub func:store_m = NIL(Session->:s, int64:to, int64:v, int64:align, bool:is_volatile) never fails {
+    Ins:i = raw step(IOp.Store, M_NONE, to, v);
+    i.n = align;
+    i.is_volatile = is_volatile;
+    discard(raw add(s, i));
+    pass NIL;
+};
+
+pub func:copy_bytes = NIL(Session->:s, int64:to, int64:from, int64:size, int64:align, bool:is_volatile) never fails {
+    if (size <= 0i64 || to == from) { pass NIL; }
+    Ins:i = raw step(IOp.Copy, M_NONE, to, from);
+    i.n = size;
+    i.m = align;
+    i.is_volatile = is_volatile;
+    discard(raw add(s, i));
+    pass NIL;
+};
+
+pub func:clear_bytes = NIL(Session->:s, int64:at, int64:size, int64:align) never fails {
+    if (size <= 0i64) { pass NIL; }
+    Ins:i = raw step(IOp.Clear, M_NONE, at, 0i64);
+    i.n = size;
+    i.m = align;
+    discard(raw add(s, i));
+    pass NIL;
+};
+
+pub func:offset_m = int64(Session->:s, int64:from, int64:by) never fails {
+    if (by == 0i64) { pass from; }
+    Ins:i = raw step(IOp.Offset, M_PTR, from, 0i64);
+    i.n = by;
+    // One after another is one.
+    if (s.cir.ins[from].op == IOp.Offset) { i.a = s.cir.ins[from].a; i.n = by +% s.cir.ins[from].n; }
+    pass raw add(s, i);
+};
+
+pub func:index_m = int64(Session->:s, int64:from, int64:by, int64:size) never fails {
+    if (s.cir.ins[by].op == IOp.Const) { pass raw offset_m(s, from, (s.cir.ins[by].v =>! int64) *% size); }
+    Ins:i = raw step(IOp.Index, M_PTR, from, by);
+    i.n = size;
+    pass raw add(s, i);
+};
+
+// --- values --------------------------------------------------------------------------------------------
+
+pub func:compare_m = int64(Session->:s, Test:t, int64:a, int64:b) never fails {
+    int64:m = raw type_m(s, a);
+    Ins:i = raw step(is (raw is_float_m(m)) : IOp.FCmp : IOp.ICmp, M_I1, a, b);
+    i.test = t;
+    pass raw add(s, i);
+};
+
+// A whole number of other width. `uns` is how the old one is read.
+pub func:resized = int64(Session->:s, int64:v, int64:to, bool:uns) never fails {
+    int64:from = raw type_m(s, v);
+    if (from == to) { pass v; }
+    pass raw op2(s, is (to < from) : IOp.Trunc : (is (uns) : IOp.ZExt : IOp.SExt), to, v, 0i64);
+};
+
+pub func:intrinsic = int64(Session->:s, Intrin:which, int64:ty, int64:a, int64:b, int64:c) never fails {
+    Ins:i = raw step(IOp.Intrinsic, ty, a, b);
+    i.c = c;
+    i.which = which;
+    pass raw add(s, i);
+};

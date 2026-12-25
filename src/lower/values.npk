@@ -1,0 +1,490 @@
+// From expressions to steps: C17 6.5, as the tree has it.
+//
+// A number or a pointer becomes a value. A struct or union is never one: what stands for
+// it is the address of memory that has it.
+
+mod:values;
+
+use "../abi/sysv.npk".*;
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/operators.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "./build.npk".*;
+use "./calls.npk".*;
+use "./built_in.npk".*;
+use "./statements.npk".*;
+
+// Where a thing is.
+#[derive(Copy)]
+pub struct:Place = {
+    int64:at;           // its address; a bit-field's is that of the first byte with some of it
+    QT:ty;
+    int64:align;
+    int64:width;        // a bit-field's, or 0
+    int64:bit;
+};
+
+// --- places -----------------------------------------------------------------------------------------
+
+func:lowest_bit = int64(int64:v) pure never fails { pass v & (0i64 -% v); };
+
+pub func:global_address = int64(Session->:s, int64:d) never fails {
+    Ins:i = raw step(IOp.Global, M_PTR, 0i64, 0i64);
+    i.n = d;
+    pass raw add(s, i);
+};
+
+pub func:slot_for = int64(Session->:s, int64:d) never fails {
+    // A slot belongs to one function; the declaration remembers which.
+    if (s.decls[d].slot_of != s.fun_count) {
+        QT:ty = s.decls[d].ty;
+        int64:slot = 0i64;
+        if (raw is_variable(s, ty)) { slot = raw new_slot(s, 8i64, 8i64, M_PTR, d); }          // where the array is
+        else {
+            int64:align = raw align_of(s, ty);
+            if (s.decls[d].align > align) { align = s.decls[d].align; }
+            int64:size = raw size_of(s, ty);
+            // Large arrays are aligned to 16, as the ABI has it.
+            if (raw is_array(s, ty) && size >= 16i64 && align < 16i64) { align = 16i64; }
+            slot = raw new_slot(s, size, align, raw machine(s, ty), d);
+        }
+        s.decls[d].slot = slot;
+        s.decls[d].slot_of = s.fun_count;
+    }
+    pass s.decls[d].slot;
+};
+
+func:variable_place = Place(Session->:s, int64:n, QT:ty) never fails {
+    Decl:d = s.decls[n];
+    int64:align = raw align_of(s, ty);
+    if (d.align > align) { align = d.align; }
+    int64:at = 0i64;
+    if (d.lasting || d.kind == DKind.Func) { at = raw global_address(s, n); }
+    else {
+        at = raw slot_address(s, raw slot_for(s, n));
+        if (raw is_variable(s, d.ty)) { at = raw load_m(s, M_PTR, at, 8i64, false); }
+    }
+    pass Place{ at: at, ty: ty, align: align, width: 0i64, bit: 0i64 };
+};
+
+pub func:place_of = Place(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    Place:p = Place{ at: 0i64, ty: x.ty, align: raw align_of(s, x.ty), width: 0i64, bit: 0i64 };
+    pick (x.op) {
+        (EOp.Var, EOp.Fun) { pass raw variable_place(s, x.n, x.ty); },
+        (EOp.Str) {
+            Ins:i = raw step(IOp.StrAddr, M_PTR, 0i64, 0i64);
+            i.n = x.n;
+            p.at = raw add(s, i);
+        },
+        (EOp.Deref) { p.at = raw value(s, x.a); },
+        (EOp.Member) {
+            Member:m = s.members[x.n];
+            Place:of = raw thing(s, x.a);
+            p.at = raw offset_m(s, of.at, m.offset);
+            // What's known of the alignment is what the record's and the offset leave of it.
+            p.align = raw lowest_bit(of.align | m.offset | 1073741824i64);
+            if (m.is_bits) { p.width = m.width; p.bit = m.bit; }
+        },
+        (EOp.Compound) {
+            Place:v = raw variable_place(s, x.n, x.ty);
+            if (!s.decls[x.n].lasting) { drop fill_place(s, v, x.count); }
+            pass v;
+        },
+        (*) { p.at = raw value(s, e); }           // a struct that's a value
+    }
+    pass p;
+};
+
+// The place of a struct, which can be a value and then is somewhere all the same.
+func:thing = Place(Session->:s, ExprId:e) never fails {
+    if (s.exprs[e.i].lval) { pass raw place_of(s, e); }
+    int64:at = raw value(s, e);
+    QT:ty = s.exprs[e.i].ty;
+    pass Place{ at: at, ty: ty, align: raw align_of(s, ty), width: 0i64, bit: 0i64 };
+};
+
+// --- reading and writing ---------------------------------------------------------------------------------
+
+func:atomic_order = NIL(Session->:s) never fails {
+    s.cir.ins[s.cir.ins.count - 1i64].order = Order.SeqCst;
+    pass NIL;
+};
+
+// A _BitInt lives in the next larger whole number, extended to fill it.
+pub func:fit_bits = int64(Session->:s, int64:v, QT:ty) never fails {
+    if (raw kind_of(s, ty) != TKind.BitInt) { pass v; }
+    int64:bits = raw bits_of(s, ty);
+    int64:m = raw type_m(s, v);
+    if (bits >= m) { pass v; }
+    int64:by = raw number_m(s, m, m - bits);
+    int64:up = raw op2(s, IOp.Shl, m, v, by);
+    pass raw op2(s, is (raw is_unsigned(s, ty)) : IOp.LShr : IOp.AShr, m, up, by);
+};
+
+pub func:read_place = int64(Session->:s, Place:p) never fails {
+    int64:m = raw machine(s, p.ty);
+    bool:is_volatile = raw has_q(p.ty, Q_VOLATILE);
+    if (m == M_NONE) { pass p.at; }
+    if (p.width > 0i64) {
+        // All the bytes that have some of it, and no others.
+        int64:n = (p.bit + p.width + 7i64) / 8i64 * 8i64;
+        int64:v = raw load_m(s, n, p.at, 1i64, is_volatile);
+        if (raw is_unsigned(s, p.ty)) {
+            v = raw op2(s, IOp.LShr, n, v, raw number_m(s, n, p.bit));
+            if (p.bit + p.width < n) { v = raw op2(s, IOp.And, n, v, raw const_m(s, n, (1u128 << (p.width =>! uint128)) - 1u128)); }
+            pass raw resized(s, v, m, true);
+        }
+        v = raw op2(s, IOp.Shl, n, v, raw number_m(s, n, n - p.bit - p.width));
+        v = raw op2(s, IOp.AShr, n, v, raw number_m(s, n, n - p.width));
+        pass raw resized(s, v, m, false);
+    }
+    int64:v = raw load_m(s, m, p.at, p.align, is_volatile);
+    if (raw has_q(p.ty, Q_ATOMIC)) { drop atomic_order(s); }
+    pass v;
+};
+
+// Puts `v` there. The answer is what's there then, which for a bit-field can be less.
+pub func:write_place = int64(Session->:s, Place:p, int64:v) never fails {
+    int64:m = raw machine(s, p.ty);
+    bool:is_volatile = raw has_q(p.ty, Q_VOLATILE);
+    if (m == M_NONE) {
+        int64:size = raw size_of(s, p.ty);
+        drop copy_bytes(s, p.at, v, size, p.align, is_volatile);
+        pass p.at;
+    }
+    if (p.width > 0i64) {
+        int64:n = (p.bit + p.width + 7i64) / 8i64 * 8i64;
+        uint128:mask = is (p.width >= 128i64) : ~0u128 : (1u128 << (p.width =>! uint128)) - 1u128;
+        int64:bits = raw resized(s, v, n, true);
+        bits = raw op2(s, IOp.And, n, bits, raw const_m(s, n, mask));
+        bits = raw op2(s, IOp.Shl, n, bits, raw number_m(s, n, p.bit));
+        if (p.width < n) {
+            int64:was = raw load_m(s, n, p.at, 1i64, is_volatile);
+            int64:rest = raw op2(s, IOp.And, n, was, raw const_m(s, n, ~(mask << (p.bit =>! uint128))));
+            bits = raw op2(s, IOp.Or, n, rest, bits);
+        }
+        drop store_m(s, p.at, bits, 1i64, is_volatile);
+        if (p.width >= m || raw number_kind(s, p.ty) == TKind.Bool) { pass v; }
+        int64:by = raw number_m(s, m, m - p.width);
+        pass raw op2(s, is (raw is_unsigned(s, p.ty)) : IOp.LShr : IOp.AShr, m, raw op2(s, IOp.Shl, m, v, by), by);
+    }
+    drop store_m(s, p.at, v, p.align, is_volatile);
+    if (raw has_q(p.ty, Q_ATOMIC)) { drop atomic_order(s); }
+    pass v;
+};
+
+// --- from one type to another ---------------------------------------------------------------------------------
+
+// 0 or 1, as a value of a whole-number type.
+pub func:as_int = int64(Session->:s, int64:bit, int64:m) never fails { pass raw resized(s, bit, m, true); };
+
+// Is it anything but zero?
+pub func:truth = int64(Session->:s, int64:v) never fails {
+    int64:m = raw type_m(s, v);
+    if (m == M_I1) { pass v; }
+    if (s.cir.ins[v].op == IOp.ZExt && raw type_m(s, s.cir.ins[v].a) == M_I1) { pass s.cir.ins[v].a; }
+    if (s.cir.ins[v].op == IOp.Const && raw is_int_m(m)) { pass raw number_m(s, M_I1, is (s.cir.ins[v].v != 0u128) : 1i64 : 0i64); }
+    pass raw compare_m(s, is (raw is_float_m(m)) : Test.Une : Test.Ne, v, raw const_m(s, m, 0u128));
+};
+
+pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
+    TKind:t = raw number_kind(s, to);
+    int64:a = raw type_m(s, v);
+    int64:b = raw machine(s, to);
+    if (b == M_NONE) { pass v; }
+    if (t == TKind.Bool) {
+        if (raw number_kind(s, from) == TKind.Bool) { pass v; }
+        pass raw as_int(s, raw truth(s, v), M_I8);
+    }
+    bool:uns = raw is_unsigned(s, from);
+    if (raw is_int_m(a)) {
+        if (raw is_int_m(b)) { pass raw fit_bits(s, raw resized(s, v, b, uns), to); }
+        if (b == M_PTR) { pass raw op2(s, IOp.IToP, M_PTR, raw resized(s, v, M_I64, uns), 0i64); }
+        pass raw op2(s, is (uns) : IOp.UToF : IOp.SToF, b, v, 0i64);
+    }
+    if (a == M_PTR) {
+        if (b == M_PTR) { pass v; }
+        pass raw fit_bits(s, raw resized(s, raw op2(s, IOp.PToI, M_I64, v, 0i64), b, true), to);
+    }
+    if (raw is_float_m(b)) {
+        if (a == b) { pass v; }
+        pass raw op2(s, is (b < a) : IOp.FTrunc : IOp.FExt, b, v, 0i64);
+    }
+    // One that doesn't fit is undefined, but programs do it. The next larger type is what
+    // x86 has an instruction for, and what other compilers go through.
+    if (raw is_unsigned(s, to)) {
+        if (b < 32i64) { pass raw fit_bits(s, raw resized(s, raw op2(s, IOp.FToS, M_I32, v, 0i64), b, true), to); }
+        if (b == 32i64) { pass raw resized(s, raw op2(s, IOp.FToS, M_I64, v, 0i64), b, true); }
+        pass raw fit_bits(s, raw op2(s, IOp.FToU, b, v, 0i64), to);
+    }
+    if (b < 32i64) { pass raw fit_bits(s, raw resized(s, raw op2(s, IOp.FToS, M_I32, v, 0i64), b, false), to); }
+    pass raw fit_bits(s, raw op2(s, IOp.FToS, b, v, 0i64), to);
+};
+
+// --- operators ----------------------------------------------------------------------------------------------------
+
+func:test_for = Test(EOp:op, int64:m, bool:uns) pure never fails {
+    bool:f = raw is_float_m(m);
+    pick (op) {
+        (EOp.Eq) { pass is (f) : Test.Oeq : Test.Eq; },
+        (EOp.Ne) { pass is (f) : Test.Une : Test.Ne; },
+        (EOp.Lt) { pass is (f) : Test.Olt : (is (uns) : Test.Ult : Test.Slt); },
+        (EOp.Le) { pass is (f) : Test.Ole : (is (uns) : Test.Ule : Test.Sle); },
+        (EOp.Gt) { pass is (f) : Test.Ogt : (is (uns) : Test.Ugt : Test.Sgt); },
+        (*) { pass is (f) : Test.Oge : (is (uns) : Test.Uge : Test.Sge); }
+    }
+};
+
+// `a` op `b`, both already of the type `ty`.
+pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fails {
+    int64:m = raw type_m(s, a);
+    if (raw is_float_m(m)) {
+        pick (op) {
+            (EOp.Add) { pass raw op2(s, IOp.FAdd, m, a, b); },
+            (EOp.Sub) { pass raw op2(s, IOp.FSub, m, a, b); },
+            (EOp.Mul) { pass raw op2(s, IOp.FMul, m, a, b); },
+            (*) { pass raw op2(s, IOp.FDiv, m, a, b); }
+        }
+    }
+    bool:uns = raw is_unsigned(s, ty);
+    IOp:i = IOp.Add;
+    pick (op) {
+        (EOp.Add) { }, (EOp.Sub) { i = IOp.Sub; }, (EOp.Mul) { i = IOp.Mul; },
+        (EOp.Div) { i = is (uns) : IOp.UDiv : IOp.SDiv; }, (EOp.Rem) { i = is (uns) : IOp.URem : IOp.SRem; },
+        (EOp.BitAnd) { i = IOp.And; }, (EOp.BitOr) { i = IOp.Or; }, (EOp.BitXor) { i = IOp.Xor; },
+        (EOp.Shl) { i = IOp.Shl; }, (*) { i = is (uns) : IOp.LShr : IOp.AShr; }
+    }
+    int64:c = b;
+    if (op == EOp.Shl || op == EOp.Shr) { c = raw resized(s, b, m, true); }
+    Ins:x = raw step(i, m, a, c);
+    x.wraps = uns || s.opt.wrapv || raw kind_of(s, ty) == TKind.BitInt || op == EOp.Shl;
+    pass raw fit_bits(s, raw add(s, x), ty);
+};
+
+func:moved_m = int64(Session->:s, int64:p, int64:by, Expr:x) never fails {
+    if (x.c.i != 0i64) { pass raw index_m(s, p, raw op2(s, IOp.Mul, M_I64, by, raw value(s, x.c)), 1i64); }
+    pass raw index_m(s, p, by, x.n);
+};
+
+func:difference = int64(Session->:s, Expr:x) never fails {
+    int64:a = raw op2(s, IOp.PToI, M_I64, raw value(s, x.a), 0i64);
+    int64:b = raw op2(s, IOp.PToI, M_I64, raw value(s, x.b), 0i64);
+    int64:d = raw op2(s, IOp.Sub, M_I64, a, b);
+    s.cir.ins[d].wraps = true;
+    if (x.c.i != 0i64) { pass raw op2(s, IOp.SDiv, M_I64, d, raw value(s, x.c)); }
+    if (x.n == 1i64) { pass d; }
+    pass raw op2(s, IOp.SDiv, M_I64, d, raw number_m(s, M_I64, x.n));
+};
+
+// Goes to `yes` or `no` by what `e` is.
+pub func:branch = NIL(Session->:s, ExprId:e, int64:yes, int64:no) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.LogNot) { pass raw branch(s, x.a, no, yes); }
+    if (x.op == EOp.LogAnd || x.op == EOp.LogOr) {
+        int64:more = raw new_block(s);
+        if (x.op == EOp.LogAnd) { drop branch(s, x.a, more, no); } else { drop branch(s, x.a, yes, more); }
+        drop start_block(s, more);
+        pass raw branch(s, x.b, yes, no);
+    }
+    int64:v = raw truth(s, raw value(s, e));
+    pass raw go_if(s, v, yes, no);
+};
+
+func:logic = int64(Session->:s, ExprId:e) never fails {
+    int64:slot = raw scratch(s, M_I32);
+    int64:yes = raw new_block(s);
+    int64:no = raw new_block(s);
+    int64:done = raw new_block(s);
+    drop branch(s, e, yes, no);
+    drop start_block(s, yes);
+    drop store_m(s, slot, raw number_m(s, M_I32, 1i64), 4i64, false);
+    drop go_to(s, done);
+    drop start_block(s, no);
+    drop store_m(s, slot, raw number_m(s, M_I32, 0i64), 4i64, false);
+    drop start_block(s, done);
+    pass raw load_m(s, M_I32, slot, 4i64, false);
+};
+
+func:chosen = int64(Session->:s, Expr:x) never fails {
+    // For a struct it's the address that's chosen.
+    int64:m = raw machine(s, x.ty);
+    bool:none = raw is_void(s, x.ty);
+    if (m == M_NONE) { m = M_PTR; }
+    int64:slot = is (none) : 0i64 : raw scratch(s, m);
+    int64:align = is (none) : 1i64 : (is (raw m_bytes(m) > 16i64) : 16i64 : raw m_bytes(m));
+    int64:yes = raw new_block(s);
+    int64:no = raw new_block(s);
+    int64:done = raw new_block(s);
+    if (raw uses_held(s, x.b)) {
+        int64:c = raw value(s, x.a);
+        s.cir.held = c;
+        drop go_if(s, raw truth(s, c), yes, no);
+        drop start_block(s, yes);
+        s.cir.held = c;
+    }
+    else {
+        drop branch(s, x.a, yes, no);
+        drop start_block(s, yes);
+    }
+    int64:a = raw value(s, x.b);
+    if (!none) { drop store_m(s, slot, a, align, false); }
+    drop go_to(s, done);
+    drop start_block(s, no);
+    int64:b = raw value(s, x.c);
+    if (!none) { drop store_m(s, slot, b, align, false); }
+    drop start_block(s, done);
+    if (none) { pass 0i64; }
+    pass raw load_m(s, m, slot, align, false);
+};
+
+func:uses_held = bool(Session->:s, ExprId:e) never fails {
+    ExprId:at = e;
+    while (s.exprs[at.i].op == EOp.Cast) unbounded { at = s.exprs[at.i].a; }        // the tree has an end
+    pass s.exprs[at.i].op == EOp.Held;
+};
+
+// `a` op= `b`, and ++ and --. `post` is whether the old value is what counts.
+func:updated = int64(Session->:s, Expr:x, bool:post) never fails {
+    int64:b = raw value(s, x.b);
+    Place:p = raw place_of(s, x.a);
+    QT:ty = raw unqual(p.ty);
+    if (raw has_q(p.ty, Q_ATOMIC) && p.width == 0i64) { pass raw updated_atomically(s, x, p, b, post); }
+    int64:was = raw read_place(s, p);
+    int64:now = raw next_value(s, x, was, b, ty);
+    int64:kept = raw write_place(s, p, now);
+    pass is (post) : was : kept;
+};
+
+pub func:next_value = int64(Session->:s, Expr:x, int64:was, int64:b, QT:ty) never fails {
+    if (x.op2 == EOp.PtrAdd) { pass raw moved_m(s, was, b, x); }
+    QT:work = raw plain(x.ty2);
+    int64:a = raw converted_m(s, was, ty, work);
+    pass raw converted_m(s, raw worked_out(s, x.op2, a, b, work), work, ty);
+};
+
+// The value of `e`. For a struct, where it is; for nothing, 0.
+pub func:value = int64(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    int64:m = raw machine(s, x.ty);
+    pick (x.op) {
+        (EOp.Bad) { pass 0i64; },
+        (EOp.Int, EOp.Flt) {
+            if (m == M_PTR && x.v != 0u128) { pass raw op2(s, IOp.IToP, M_PTR, raw const_m(s, M_I64, x.v), 0i64); }
+            pass raw const_m(s, m, x.v);
+        },
+        (EOp.Str, EOp.Var, EOp.Fun, EOp.Deref, EOp.Compound) { pass (raw place_of(s, e)).at; },
+        (EOp.Member) {
+            Place:p = raw place_of(s, e);
+            // A member of a struct that's a value is one too.
+            pass is (x.lval || m == M_NONE) : p.at : raw read_place(s, p);
+        },
+        (EOp.AddrOf) { pass (raw thing(s, x.a)).at; },
+        (EOp.Load) { pass raw read_place(s, raw place_of(s, x.a)); },
+        (EOp.Cast) {
+            int64:v = raw value(s, x.a);
+            if (raw is_void(s, x.ty)) { pass 0i64; }
+            pass raw converted_m(s, v, s.exprs[x.a.i].ty, x.ty);
+        },
+        (EOp.Neg) {
+            int64:v = raw value(s, x.a);
+            if (raw is_float_m(m)) { pass raw op2(s, IOp.FNeg, m, v, 0i64); }
+            pass raw worked_out(s, EOp.Sub, raw number_m(s, m, 0i64), v, x.ty);
+        },
+        (EOp.BitNot) {
+            int64:v = raw value(s, x.a);
+            pass raw fit_bits(s, raw op2(s, IOp.Xor, m, v, raw const_m(s, m, ~0u128)), x.ty);
+        },
+        (EOp.LogNot) {
+            int64:v = raw truth(s, raw value(s, x.a));
+            pass raw as_int(s, raw op2(s, IOp.Xor, M_I1, v, raw number_m(s, M_I1, 1i64)), M_I32);
+        },
+        (EOp.Mul, EOp.Div, EOp.Rem, EOp.Add, EOp.Sub, EOp.Shl, EOp.Shr, EOp.BitAnd, EOp.BitXor, EOp.BitOr) {
+            int64:a = raw value(s, x.a);
+            int64:b = raw value(s, x.b);
+            pass raw worked_out(s, x.op, a, b, x.ty);
+        },
+        (EOp.Eq, EOp.Ne, EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge) {
+            int64:a = raw value(s, x.a);
+            int64:b = raw value(s, x.b);
+            QT:of = s.exprs[x.a.i].ty;
+            pass raw as_int(s, raw compare_m(s, raw test_for(x.op, raw type_m(s, a), raw is_unsigned(s, of)), a, b), M_I32);
+        },
+        (EOp.PtrAdd) {
+            int64:p = raw value(s, x.a);
+            int64:by = raw value(s, x.b);
+            pass raw moved_m(s, p, by, x);
+        },
+        (EOp.PtrDiff) { pass raw difference(s, x); },
+        (EOp.LogAnd, EOp.LogOr) { pass raw logic(s, e); },
+        (EOp.Cond) { pass raw chosen(s, x); },
+        (EOp.Held) { pass s.cir.held; },
+        (EOp.Comma) { discard(raw value(s, x.a)); pass raw value(s, x.b); },
+        (EOp.Assign) {
+            int64:v = raw value(s, x.b);
+            Place:p = raw place_of(s, x.a);
+            pass raw write_place(s, p, v);
+        },
+        (EOp.AssignOp) { pass raw updated(s, x, false); },
+        (EOp.PostOp) { pass raw updated(s, x, true); },
+        (EOp.Call) { pass raw call(s, x); },
+        (EOp.StmtExpr) {
+            int64:outer = s.cir.undo_now;
+            drop statements(s, s.stmts[x.n].s1);
+            int64:v = is (x.a.i != 0i64) : raw value(s, x.a) : 0i64;
+            drop undo_to(s, outer);
+            s.cir.undo_now = outer;
+            pass v;
+        },
+        (EOp.BuiltinCall) { pass raw built_in(s, x); },
+        (EOp.VaArg) { pass raw next_argument(s, x); },
+        (EOp.LabelAddr) {
+            Ins:i = raw step(IOp.LabelAddr, M_PTR, 0i64, 0i64);
+            i.n = raw block_of(s, x.n);
+            s.cir.blocks[i.n].taken = true;
+            pass raw add(s, i);
+        }
+    }
+    pass 0i64;
+};
+
+// Puts the items from `first` in a place, which is cleared before.
+pub func:fill_place = NIL(Session->:s, Place:p, int64:first) never fails {
+    if (first == 0i64 || first == -1i64) { pass raw clear_bytes(s, p.at, raw size_of(s, p.ty), p.align); }
+    // One value for all of it, or a string that fills it, needs no clearing.
+    Item:one = s.items[first];
+    bool:covers = one.next == 0i64 && one.offset == 0i64 && one.width == 0i64 && !(raw is_void(s, one.ty))
+        && raw size_of(s, one.ty) == raw size_of(s, p.ty) && s.exprs[one.e.i].op != EOp.Str;
+    if (!covers) { drop clear_bytes(s, p.at, raw size_of(s, p.ty), p.align); }
+    int64:i = first;
+    while (i > 0i64) unbounded {                // the chain ends
+        Item:it = s.items[i];
+        i = it.next;
+        Expr:e = s.exprs[it.e.i];
+        if (raw is_void(s, it.ty)) { discard(raw value(s, it.e)); continue; }
+        Place:to = Place{
+            at: 0i64, ty: raw unqual(it.ty), align: raw lowest_bit(p.align | it.offset | 1073741824i64), width: it.width, bit: it.bit };
+        if (e.op == EOp.Str) {
+            int64:n = s.strs[e.n].len;
+            if (raw size_of(s, it.ty) < n) { n = raw size_of(s, it.ty); }
+            int64:from = (raw place_of(s, it.e)).at;
+            drop copy_bytes(s, raw offset_m(s, p.at, it.offset), from, n, 1i64, false);
+            continue;
+        }
+        // Zeros are there already.
+        if (!covers && raw is_constant(s, it.e) && e.v == 0u128) { continue; }
+        int64:v = raw value(s, it.e);
+        to.at = raw offset_m(s, p.at, it.offset);
+        discard(raw write_place(s, to, v));
+    }
+    pass NIL;
+};

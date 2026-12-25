@@ -1,0 +1,234 @@
+// GNU's asm, in the words LLVM has for it: `%0` is `$0`, and a constraint for one
+// register is `{ax}`.
+
+mod:asm;
+
+use "../abi/sysv.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./build.npk".*;
+use "./calls.npk".*;
+use "./values.npk".*;
+
+// The template is among the bytes, and the constraints are in the text.
+func:one_byte = string(Session->:s, int64:at) never fails {
+    uint8[]:view = s.bytes[at...at + 1i64];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    pass lent + "";
+};
+
+func:operand_called = int64(Session->:s, AsmStmt:x, int64:at, int64:len) never fails {
+    for (int64:k in 0i64...x.outs + x.ins) {
+        SymId:name = s.asm_operands[x.first + k].name;
+        if (name.i == 0i64 || s.syms[name.i].len != len) { continue; }
+        bool:it = true;
+        for (int64:i in 0i64...len) { if (s.text[s.syms[name.i].at + i] != s.bytes[at + i]) { it = false; } }
+        if (it) { pass k; }
+    }
+    pass 0i64;
+};
+
+func:digits_at = bool(uint8:c) pure never fails { pass c >= 48u8 && c <= 57u8; };
+
+// The template, in LLVM's spelling.
+func:template_text = string(Session->:s, AsmStmt:x) never fails {
+    string:t = "";
+    int64:i = 0i64;
+    while (i < x.len) decreases x.len - i {
+        uint8:c = s.bytes[x.at + i];
+        i += 1i64;
+        if (c == 36u8) { t = t + "$$"; continue; }
+        if (c != 37u8 || x.basic) {
+            if (c == 123u8 && !x.basic) { t = t + "$("; }
+            else if (c == 125u8 && !x.basic) { t = t + "$)"; }
+            else if (c == 124u8 && !x.basic) { t = t + "$|"; }
+            else { t = t + raw one_byte(s, x.at + i - 1i64); }
+            continue;
+        }
+        if (i >= x.len) { break; }
+        c = s.bytes[x.at + i];
+        i += 1i64;
+        if (c == 37u8 || c == 123u8 || c == 125u8 || c == 124u8) { t = t + raw one_byte(s, x.at + i - 1i64); continue; }
+        // %0, %w0, %[name], %w[name]
+        string:how_shown = "";
+        if (!(raw digits_at(c)) && c != 91u8 && i < x.len) {
+            how_shown = raw one_byte(s, x.at + i - 1i64);
+            c = s.bytes[x.at + i];
+            i += 1i64;
+        }
+        int64:n = 0i64;
+        if (c == 91u8) {
+            int64:from = i;
+            while (i < x.len && s.bytes[x.at + i] != 93u8) decreases x.len - i { i += 1i64; }
+            n = raw operand_called(s, x, x.at + from, i - from);
+            i += 1i64;
+        }
+        else if (raw digits_at(c)) {
+            n = (c - 48u8) => int64;
+            while (i < x.len && raw digits_at(s.bytes[x.at + i])) decreases x.len - i { n = n * 10i64 + ((s.bytes[x.at + i] - 48u8) => int64); i += 1i64; }
+        }
+        else { continue; }
+        t = t + (is (how_shown.len > 0i64) : `$&{"{"}&{n}:&{how_shown}&{"}"}` : `$&{n}`);
+    }
+    pass t;
+};
+
+func:register_name = string(uint8:c) never fails {
+    pick (c) {
+        (97u8) { pass "{ax}"; }, (98u8) { pass "{bx}"; }, (99u8) { pass "{cx}"; }, (100u8) { pass "{dx}"; },
+        (83u8) { pass "{si}"; }, (68u8) { pass "{di}"; }, (*) { pass ""; }
+    }
+};
+
+struct:Wanted = { string:text; bool:memory; bool:both; bool:tied; };
+
+// One operand's constraint. `loc` is for a message.
+func:constraint = Wanted(Session->:s, AsmOperand:o, Loc:loc) never fails {
+    Wanted:w = Wanted{ text: "", memory: false, both: false, tied: false };
+    bool:reg = false;
+    bool:immediate = false;
+    bool:early = false;
+    int64:i = 0i64;
+    while (i < o.len) decreases o.len - i {
+        uint8:c = s.text[o.at + i];
+        i += 1i64;
+        if (c == 61u8 || c == 37u8 || c == 42u8 || c == 63u8 || c == 33u8) { continue; }      // = % * ? !
+        if (c == 43u8) { w.both = true; continue; }
+        if (c == 38u8) { early = true; continue; }
+        if (c == 44u8) { break; }                               // the first alternative is enough
+        if (raw digits_at(c)) {
+            w.tied = true;
+            w.text = raw text_of(s, o.at + i - 1i64, 1i64);
+            continue;
+        }
+        if ((raw register_name(c)).len > 0i64) { w.text = raw register_name(c); reg = true; continue; }
+        pick (c) {
+            (114u8, 113u8, 81u8, 82u8, 108u8) { w.text = is (c == 113u8 || c == 81u8) : "q" : "r"; reg = true; },
+            (103u8) { w.text = "r"; reg = true; immediate = true; },
+            (109u8, 111u8, 86u8) { w.memory = true; },
+            (105u8, 110u8, 73u8, 74u8, 75u8, 76u8, 77u8, 78u8, 79u8, 101u8, 90u8) { immediate = true; },
+            (120u8) { w.text = "x"; reg = true; },
+            (116u8) { w.text = "{st}"; reg = true; },
+            (117u8) { w.text = "{st(1)}"; reg = true; },
+            (102u8) { w.text = "f"; reg = true; },
+            (*) { drop err(s, loc, SYN + 91i64, `ncc doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
+        }
+    }
+    if (reg || w.tied) { w.memory = false; }                    // a register does whenever it may
+    if (!reg && !w.tied && !w.memory) { w.text = "i"; }
+    if (immediate && reg && raw is_constant(s, o.e)) { w.text = "i"; }
+    if (w.memory) { w.text = "*m"; }
+    // `register long x __asm__("r10")`
+    Expr:e = s.exprs[o.e.i];
+    if (e.op == EOp.Load) { e = s.exprs[e.a.i]; }
+    if (reg && e.op == EOp.Var && !s.decls[e.n].lasting && s.decls[e.n].link_name.i != 0i64) { w.text = `&{"{"}&{raw name_of(s, s.decls[e.n].link_name)}&{"}"}`; }
+    if (early) { w.text = "&" + w.text; }
+    pass w;
+};
+
+func:machine_text = string(int64:m) never fails {
+    if (m == M_PTR) { pass "ptr"; }
+    if (m == M_F32) { pass "float"; }
+    if (m == M_F64) { pass "double"; }
+    if (m == M_F80) { pass "x86_fp80"; }
+    pass `i&{m}`;
+};
+
+pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
+    AsmStmt:x = s.asms[n];
+    if (x.label_count > 0i64) { pass raw err(s, s.decls[s.fun.i].loc, SYN + 92i64, "ncc doesn't do asm goto yet"); }
+    string:list = "";
+    string:returns = "";
+    int64:result_count = 0i64;
+    int64:only = M_NONE;
+    List<Pass>:args = raw list_init::<Pass>(8i64);
+    List<Pass>:late = raw list_init::<Pass>(4i64);              // the inputs that `+` stands for
+    string:late_list = "";
+    List<Place>:to = raw list_init::<Place>(4i64);              // where each result goes
+    for (int64:i in 0i64...x.outs) {
+        AsmOperand:o = s.asm_operands[x.first + i];
+        Wanted:w = raw constraint(s, o, s.exprs[o.e.i].loc);
+        Place:p = raw place_of(s, o.e);
+        int64:m = raw machine(s, p.ty);
+        if (list.len > 0i64) { list = list + ","; }
+        list = list + "=" + w.text;
+        if (w.memory || m == M_NONE) {
+            Pass:a = raw pass_of(p.at, M_PTR);
+            a.byval = raw size_of(s, p.ty);                     // what's there: asm has no other use for this
+            drop list_push(@args, a);
+            continue;
+        }
+        if (w.both) {
+            late_list = late_list + `,&{i}`;
+            drop list_push(@late, raw pass_of(raw read_place(s, p), m));
+        }
+        if (result_count > 0i64) { returns = returns + ", "; }
+        returns = returns + raw machine_text(m);
+        only = m;
+        result_count += 1i64;
+        drop list_push(@to, p);
+    }
+    for (int64:i in 0i64...x.ins) {
+        AsmOperand:o = s.asm_operands[x.first + x.outs + i];
+        Wanted:w = raw constraint(s, o, s.exprs[o.e.i].loc);
+        if (list.len > 0i64) { list = list + ","; }
+        list = list + w.text;
+        if (w.memory) {
+            Pass:a = raw pass_of(0i64, M_PTR);
+            QT:ty = s.exprs[o.e.i].ty;
+            if (s.exprs[o.e.i].lval) { a.val = (raw place_of(s, o.e)).at; }
+            else {
+                int64:v = raw value(s, o.e);
+                a.val = raw scratch(s, raw type_m(s, v));
+                drop store_m(s, a.val, v, 1i64, false);
+            }
+            a.byval = raw size_of(s, ty);
+            drop list_push(@args, a);
+            continue;
+        }
+        int64:v = raw value(s, is (s.exprs[o.e.i].lval) : raw value_of(s, o.e) : o.e);
+        // One that's tied to a result has to be as wide.
+        if (w.tied) {
+            int64:which = (s.text[o.at] => int64) - 48i64;
+            if (which >= 0i64 && which < x.outs) {
+                int64:m = raw machine(s, s.exprs[s.asm_operands[x.first + which].e.i].ty);
+                if (raw is_int_m(m) && raw is_int_m(raw type_m(s, v))) { v = raw resized(s, v, m, true); }
+            }
+        }
+        drop list_push(@args, raw pass_of(v, raw type_m(s, v)));
+    }
+    list = list + late_list;
+    for (int64:i in 0i64...x.clobber_count) {
+        string:c = raw name_of(s, s.asm_clobbers[x.clobbers + i]);
+        if (list.len > 0i64) { list = list + ","; }
+        list = list + (is (raw c.eq("cc")) : "~{flags}" : `~&{"{"}&{c}&{"}"}`);
+    }
+    list = list + (is (list.len > 0i64) : "," : "") + "~{dirflag},~{fpsr},~{flags}";
+    Ins:a = raw step(IOp.Asm, is (result_count == 1i64) : only : M_NONE, 0i64, 0i64);
+    a.n = s.cir.texts.count;
+    a.is_volatile = x.is_volatile || x.outs == 0i64;
+    drop list_push(@s.cir.texts, raw template_text(s, x));
+    drop list_push(@s.cir.texts, move(list));
+    drop list_push(@s.cir.texts, is (result_count > 1i64) : `&{"{"} &{returns} &{"}"}` : (is (result_count == 1i64) : returns + "" : "void"));
+    a.m = s.cir.args.count;
+    a.count = args.count + late.count;
+    a.ty2 = result_count;
+    for (int64:i in 0i64...args.count) { drop list_push(@s.cir.args, args[i]); }
+    for (int64:i in 0i64...late.count) { drop list_push(@s.cir.args, late[i]); }
+    int64:r = raw add(s, a);
+    for (int64:i in 0i64...to.count) {
+        Place:p = to[i];
+        int64:v = is (result_count == 1i64) : r : raw extract(s, r, i, raw machine(s, p.ty));
+        discard(raw write_place(s, p, v));
+    }
+    pass NIL;
+};

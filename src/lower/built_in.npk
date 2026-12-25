@@ -1,0 +1,377 @@
+// What the built-in functions do.
+
+mod:built_in;
+
+use "../abi/sysv.npk".*;
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/softfloat.npk".*;
+use "../sema/types.npk".*;
+use "./build.npk".*;
+use "./calls.npk".*;
+use "./values.npk".*;
+
+func:arg = int64(Session->:s, Expr:x, int64:i) never fails { pass raw value(s, s.elist[x.n + i]); };
+
+// --- floating point -----------------------------------------------------------------------------------
+
+func:real_m = int64(Session->:s, Real:r, int64:m) never fails {
+    pass raw const_m(s, m, raw pack(r, is (m == M_F32) : FKind.Single : (is (m == M_F64) : FKind.Double : FKind.Extended)));
+};
+
+func:smallest_normal = Real(int64:m) never fails {
+    pass Real{ class: Class.Finite, neg: false, exp: is (m == M_F32) : -126i64 : (is (m == M_F64) : -1022i64 : -16382i64), sig: 1u128 << 127u128 };
+};
+
+func:select_m = int64(Session->:s, int64:c, int64:a, int64:b) never fails {
+    Ins:i = raw step(IOp.Choose, raw type_m(s, a), c, a);
+    i.b = a;
+    i.c = b;
+    pass raw add(s, i);
+};
+
+func:float_question = int64(Session->:s, Expr:x) never fails {
+    if (x.bi == Builtin.FpClassify) {
+        // nan, infinite, normal, subnormal, zero
+        int64[5]:names = [];
+        for (int64:i in 0i64...5i64) { names[i] = raw arg(s, x, i); }
+        int64:v = raw arg(s, x, 5i64);
+        int64:m = raw type_m(s, v);
+        int64:size = raw intrinsic(s, Intrin.Fabs, m, v, 0i64, 0i64);
+        int64:r = raw select_m(s, raw compare_m(s, Test.Oge, size, raw real_m(s, raw smallest_normal(m), m)), names[2i64], names[3i64]);
+        r = raw select_m(s, raw compare_m(s, Test.Oeq, v, raw const_m(s, m, 0u128)), names[4i64], r);
+        r = raw select_m(s, raw compare_m(s, Test.Oeq, size, raw real_m(s, raw real_infinity(false), m)), names[1i64], r);
+        pass raw select_m(s, raw compare_m(s, Test.Uno, v, v), names[0i64], r);
+    }
+    int64:a = raw arg(s, x, 0i64);
+    int64:m = raw type_m(s, a);
+    int64:bit = 0i64;
+    pick (x.bi) {
+        (Builtin.IsNan) { bit = raw compare_m(s, Test.Uno, a, a); },
+        (Builtin.IsInf, Builtin.IsFinite, Builtin.IsNormal, Builtin.IsInfSign) {
+            int64:size = raw intrinsic(s, Intrin.Fabs, m, a, 0i64, 0i64);
+            int64:top = raw real_m(s, raw real_infinity(false), m);
+            if (x.bi == Builtin.IsInf) { bit = raw compare_m(s, Test.Oeq, size, top); }
+            else if (x.bi == Builtin.IsFinite) { bit = raw compare_m(s, Test.Olt, size, top); }
+            else if (x.bi == Builtin.IsNormal) {
+                bit = raw op2(s, IOp.And, M_I1, raw compare_m(s, Test.Olt, size, top), raw compare_m(s, Test.Oge, size, raw real_m(s, raw smallest_normal(m), m)));
+            }
+            else {
+                int64:sign = raw select_m(s, raw compare_m(s, Test.Olt, a, raw const_m(s, m, 0u128)), raw number_m(s, M_I32, -1i64), raw number_m(s, M_I32, 1i64));
+                pass raw select_m(s, raw compare_m(s, Test.Oeq, size, top), sign, raw number_m(s, M_I32, 0i64));
+            }
+        },
+        (Builtin.Signbit) {
+            // -0.0 has one too, so its bits are what counts.
+            int64:slot = raw scratch(s, m);
+            drop store_m(s, slot, a, raw m_bytes(m), false);
+            int64:last = is (m == M_F32) : 3i64 : (is (m == M_F64) : 7i64 : 9i64);
+            int64:b = raw load_m(s, M_I8, raw offset_m(s, slot, last), 1i64, false);
+            bit = raw compare_m(s, Test.Slt, b, raw number_m(s, M_I8, 0i64));
+        },
+        (*) {
+            int64:b = raw arg(s, x, 1i64);
+            Test:t = Test.Uno;
+            if (x.bi == Builtin.IsGreater) { t = Test.Ogt; }
+            if (x.bi == Builtin.IsGreaterEqual) { t = Test.Oge; }
+            if (x.bi == Builtin.IsLess) { t = Test.Olt; }
+            if (x.bi == Builtin.IsLessEqual) { t = Test.Ole; }
+            if (x.bi == Builtin.IsLessGreater) { t = Test.One; }
+            bit = raw compare_m(s, t, a, b);
+        }
+    }
+    pass raw as_int(s, bit, M_I32);
+};
+
+// --- whole numbers -----------------------------------------------------------------------------------------
+
+func:bits_question = int64(Session->:s, Expr:x) never fails {
+    int64:a = raw arg(s, x, 0i64);
+    int64:m = raw type_m(s, a);
+    int64:r = 0i64;
+    pick (x.bi) {
+        (Builtin.Clz) { r = raw intrinsic(s, Intrin.Ctlz, m, a, 0i64, 0i64); },
+        (Builtin.Ctz) { r = raw intrinsic(s, Intrin.Cttz, m, a, 0i64, 0i64); },
+        (Builtin.Popcount) { r = raw intrinsic(s, Intrin.Ctpop, m, a, 0i64, 0i64); },
+        (Builtin.Parity) { r = raw op2(s, IOp.And, m, raw intrinsic(s, Intrin.Ctpop, m, a, 0i64, 0i64), raw number_m(s, m, 1i64)); },
+        (*) {
+            // Ffs: 0 for 0, and one more than the zeros at the end otherwise
+            int64:n = raw op2(s, IOp.Add, m, raw intrinsic(s, Intrin.Cttz, m, a, 0i64, 0i64), raw number_m(s, m, 1i64));
+            r = raw select_m(s, raw compare_m(s, Test.Eq, a, raw number_m(s, m, 0i64)), raw number_m(s, m, 0i64), n);
+        }
+    }
+    pass raw resized(s, r, M_I32, true);
+};
+
+// Worked out with room to spare, and then looked at: does it come back the same?
+func:with_overflow = int64(Session->:s, Expr:x) never fails {
+    QT:ta = s.exprs[s.elist[x.n].i].ty;
+    QT:tb = s.exprs[s.elist[x.n + 1i64].i].ty;
+    QT:tr = raw plain(x.ty2);
+    int64:widest = raw size_of(s, ta);
+    if (raw size_of(s, tb) > widest) { widest = raw size_of(s, tb); }
+    if (raw size_of(s, tr) > widest) { widest = raw size_of(s, tr); }
+    int64:m = is (widest <= 4i64) : 128i64 : (is (widest <= 8i64) : 192i64 : 384i64);
+    if (widest <= 4i64) { m = 128i64; }
+    int64:a = raw resized(s, raw arg(s, x, 0i64), m, raw is_unsigned(s, ta));
+    int64:b = raw resized(s, raw arg(s, x, 1i64), m, raw is_unsigned(s, tb));
+    int64:to = raw arg(s, x, 2i64);
+    IOp:op = is (x.bi == Builtin.AddOverflow) : IOp.Add : (is (x.bi == Builtin.SubOverflow) : IOp.Sub : IOp.Mul);
+    Ins:i = raw step(op, m, a, b);
+    i.wraps = true;
+    int64:r = raw add(s, i);
+    int64:t = raw machine(s, tr);
+    int64:kept = 0i64;
+    if (raw number_kind(s, tr) == TKind.Bool) {
+        kept = raw resized(s, raw resized(s, r, M_I1, true), t, true);
+    }
+    else { kept = raw fit_bits(s, raw resized(s, r, t, true), tr); }
+    discard(raw write_place(s, Place{ at: to, ty: raw elem_of(s, s.exprs[s.elist[x.n + 2i64].i].ty), align: raw align_of(s, tr), width: 0i64, bit: 0i64 }, kept));
+    int64:again = raw resized(s, kept, m, raw is_unsigned(s, tr));
+    pass raw as_int(s, raw compare_m(s, Test.Ne, r, again), M_I8);
+};
+
+// --- atomics ---------------------------------------------------------------------------------------------------
+
+func:order_of = Order(Session->:s, ExprId:e) never fails {
+    if (!(raw is_int(s, e))) { pass Order.SeqCst; }
+    pick (raw small_value(s, e) & 65535i64) {
+        (0i64) { pass Order.Relaxed; },
+        (1i64, 2i64) { pass Order.Acquire; },
+        (3i64) { pass Order.Release; },
+        (4i64) { pass Order.AcqRel; },
+        (*) { pass Order.SeqCst; }
+    }
+};
+
+// Atomic work is done on whole numbers: a float or a pointer goes as one.
+func:whole_type = int64(Session->:s, TypeId:ty) never fails { pass raw size_of(s, raw plain(ty)) * 8i64; };
+
+func:to_whole = int64(Session->:s, int64:v) never fails {
+    int64:m = raw type_m(s, v);
+    if (raw is_int_m(m)) { pass v; }
+    if (m == M_PTR) { pass raw op2(s, IOp.PToI, M_I64, v, 0i64); }
+    int64:slot = raw scratch(s, m);
+    drop store_m(s, slot, v, raw m_bytes(m), false);
+    pass raw load_m(s, raw m_bytes(m) * 8i64, slot, raw m_bytes(m), false);
+};
+
+func:from_whole = int64(Session->:s, int64:v, int64:m) never fails {
+    if (raw type_m(s, v) == m) { pass v; }
+    if (raw is_int_m(m)) { pass raw resized(s, v, m, true); }
+    if (m == M_PTR) { pass raw op2(s, IOp.IToP, M_PTR, v, 0i64); }
+    int64:slot = raw scratch(s, m);
+    drop store_m(s, slot, v, raw m_bytes(m), false);
+    pass raw load_m(s, m, slot, raw m_bytes(m), false);
+};
+
+pub func:atomic_load = int64(Session->:s, int64:at, int64:m, Order:o) never fails {
+    Ins:i = raw step(IOp.Load, m, at, 0i64);
+    i.n = m / 8i64;
+    i.order = is (o == Order.Release || o == Order.AcqRel) : Order.SeqCst : o;
+    pass raw add(s, i);
+};
+
+pub func:atomic_store = NIL(Session->:s, int64:at, int64:v, Order:o) never fails {
+    Ins:i = raw step(IOp.Store, M_NONE, at, v);
+    i.n = raw type_m(s, v) / 8i64;
+    i.order = is (o == Order.Acquire || o == Order.AcqRel || o == Order.Consume) : Order.SeqCst : o;
+    discard(raw add(s, i));
+    pass NIL;
+};
+
+pub func:exchange = int64(Session->:s, Intrin:which, int64:at, int64:v, Order:o) never fails {
+    Ins:i = raw step(IOp.Rmw, raw type_m(s, v), at, v);
+    i.which = which;
+    i.order = o;
+    pass raw add(s, i);
+};
+
+// If `was` is there, `new` goes there. The answer is a pair: what was there, and whether it did.
+pub func:compare_swap = int64(Session->:s, int64:at, int64:was, int64:new, Order:o) never fails {
+    Ins:i = raw step(IOp.Cas, raw type_m(s, was), at, was);
+    i.c = new;
+    i.order = is (o == Order.Relaxed) : Order.Relaxed : o;
+    pass raw add(s, i);
+};
+
+func:step_for = Intrin(Builtin:b) pure never fails {
+    pick (b) {
+        (Builtin.SyncFetchAdd, Builtin.SyncAddFetch, Builtin.AtomicFetchAdd, Builtin.AtomicAddFetch) { pass Intrin.FetchAdd; },
+        (Builtin.SyncFetchSub, Builtin.SyncSubFetch, Builtin.AtomicFetchSub, Builtin.AtomicSubFetch) { pass Intrin.FetchSub; },
+        (Builtin.SyncFetchAnd, Builtin.SyncAndFetch, Builtin.AtomicFetchAnd, Builtin.AtomicAndFetch) { pass Intrin.FetchAnd; },
+        (Builtin.SyncFetchOr, Builtin.SyncOrFetch, Builtin.AtomicFetchOr, Builtin.AtomicOrFetch) { pass Intrin.FetchOr; },
+        (Builtin.SyncFetchXor, Builtin.SyncXorFetch, Builtin.AtomicFetchXor, Builtin.AtomicXorFetch) { pass Intrin.FetchXor; },
+        (*) { pass Intrin.Xchg; }
+    }
+};
+
+func:gives_new = bool(Builtin:b) pure never fails {
+    pick (b) {
+        (Builtin.SyncAddFetch, Builtin.SyncSubFetch, Builtin.SyncAndFetch, Builtin.SyncOrFetch, Builtin.SyncXorFetch,
+         Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch, Builtin.AtomicXorFetch) { pass true; },
+        (*) { pass false; }
+    }
+};
+
+func:step_op = IOp(Intrin:i) pure never fails {
+    pick (i) {
+        (Intrin.FetchAdd) { pass IOp.Add; }, (Intrin.FetchSub) { pass IOp.Sub; }, (Intrin.FetchAnd) { pass IOp.And; },
+        (Intrin.FetchOr) { pass IOp.Or; }, (*) { pass IOp.Xor; }
+    }
+};
+
+func:atomically = int64(Session->:s, Expr:x) never fails {
+    int64:m = raw whole_type(s, x.ty2);                         // what it's done on
+    int64:t = raw machine(s, raw plain(x.ty2));                 // and what the program sees
+    if (t == M_NONE) { t = m; }
+    int64:at = raw arg(s, x, 0i64);
+    Order:o = Order.SeqCst;
+    pick (x.bi) {
+        (Builtin.AtomicLoadN) { pass raw from_whole(s, raw atomic_load(s, at, m, raw order_of(s, s.elist[x.n + 1i64])), t); },
+        (Builtin.AtomicStoreN) {
+            int64:v = raw to_whole(s, raw arg(s, x, 1i64));
+            drop atomic_store(s, at, v, raw order_of(s, s.elist[x.n + 2i64]));
+            pass 0i64;
+        },
+        (Builtin.AtomicLoad) {
+            int64:to = raw arg(s, x, 1i64);
+            int64:v = raw atomic_load(s, at, m, raw order_of(s, s.elist[x.n + 2i64]));
+            drop store_m(s, to, v, 1i64, false);
+            pass 0i64;
+        },
+        (Builtin.AtomicStore) {
+            int64:from = raw arg(s, x, 1i64);
+            drop atomic_store(s, at, raw load_m(s, m, from, 1i64, false), raw order_of(s, s.elist[x.n + 2i64]));
+            pass 0i64;
+        },
+        (Builtin.AtomicExchange) {
+            int64:from = raw arg(s, x, 1i64);
+            int64:to = raw arg(s, x, 2i64);
+            int64:v = raw exchange(s, Intrin.Xchg, at, raw load_m(s, m, from, 1i64, false), raw order_of(s, s.elist[x.n + 3i64]));
+            drop store_m(s, to, v, 1i64, false);
+            pass 0i64;
+        },
+        (Builtin.AtomicCas, Builtin.AtomicCasN) {
+            int64:expected = raw arg(s, x, 1i64);
+            int64:wanted = raw arg(s, x, 2i64);
+            int64:new = is (x.bi == Builtin.AtomicCas) : raw load_m(s, m, wanted, 1i64, false) : raw to_whole(s, wanted);
+            o = raw order_of(s, s.elist[x.n + 4i64]);
+            int64:pair = raw compare_swap(s, at, raw load_m(s, m, expected, 1i64, false), new, o);
+            int64:was = raw extract(s, pair, 0i64, m);
+            int64:did = raw extract(s, pair, 1i64, M_I1);
+            // When it didn't, the program is told what's there.
+            int64:no = raw new_block(s);
+            int64:done = raw new_block(s);
+            drop go_if(s, did, done, no);
+            drop start_block(s, no);
+            drop store_m(s, expected, was, 1i64, false);
+            drop start_block(s, done);
+            pass raw as_int(s, did, M_I8);
+        },
+        (Builtin.SyncBoolCas, Builtin.SyncValCas) {
+            int64:was = raw to_whole(s, raw arg(s, x, 1i64));
+            int64:new = raw to_whole(s, raw arg(s, x, 2i64));
+            int64:pair = raw compare_swap(s, at, was, new, o);
+            if (x.bi == Builtin.SyncBoolCas) { pass raw as_int(s, raw extract(s, pair, 1i64, M_I1), M_I8); }
+            pass raw from_whole(s, raw extract(s, pair, 0i64, m), t);
+        },
+        (Builtin.SyncLockRelease) { drop atomic_store(s, at, raw number_m(s, m, 0i64), Order.Release); pass 0i64; },
+        (*) { }
+    }
+    // What's left reads, changes and writes in one step.
+    if (x.count > 2i64) { o = raw order_of(s, s.elist[x.n + 2i64]); }
+    int64:v = raw to_whole(s, raw arg(s, x, 1i64));
+    if (raw type_m(s, v) != m) { v = raw resized(s, v, m, false); }
+    if (x.bi == Builtin.SyncLockTest) { o = Order.Acquire; }
+    Intrin:which = raw step_for(x.bi);
+    int64:was = raw exchange(s, which, at, v, o);
+    if (raw gives_new(x.bi)) {
+        Ins:i = raw step(raw step_op(which), m, was, v);
+        i.wraps = true;
+        was = raw add(s, i);
+    }
+    pass raw from_whole(s, was, t);
+};
+
+// `a` op= `b` on an _Atomic: tried again until nothing came between.
+pub func:updated_atomically = int64(Session->:s, Expr:x, Place:p, int64:b, bool:post) never fails {
+    QT:ty = raw unqual(p.ty);
+    int64:t = raw machine(s, ty);
+    int64:m = raw size_of(s, ty) * 8i64;
+    int64:seen = raw scratch(s, m);
+    drop store_m(s, seen, raw atomic_load(s, p.at, m, Order.SeqCst), m / 8i64, false);
+    int64:again = raw new_block(s);
+    int64:no = raw new_block(s);
+    int64:done = raw new_block(s);
+    drop start_block(s, again);
+    int64:raw_was = raw load_m(s, m, seen, m / 8i64, false);
+    int64:was = raw from_whole(s, raw_was, t);
+    int64:now = raw next_value(s, x, was, b, ty);
+    int64:pair = raw compare_swap(s, p.at, raw_was, raw to_whole(s, now), Order.SeqCst);
+    drop go_if(s, raw extract(s, pair, 1i64, M_I1), done, no);
+    drop start_block(s, no);
+    drop store_m(s, seen, raw extract(s, pair, 0i64, m), m / 8i64, false);
+    drop go_to(s, again);
+    drop start_block(s, done);
+    pass is (post) : was : now;
+};
+
+// --- all of them --------------------------------------------------------------------------------------------------
+
+pub func:built_in = int64(Session->:s, Expr:x) never fails {
+    pick (x.bi) {
+        (Builtin.VaStart) { discard(raw intrinsic(s, Intrin.VaStart, M_NONE, raw arg(s, x, 0i64), 0i64, 0i64)); },
+        (Builtin.VaEnd) { discard(raw intrinsic(s, Intrin.VaEnd, M_NONE, raw arg(s, x, 0i64), 0i64, 0i64)); },
+        (Builtin.VaCopy) {
+            int64:to = raw arg(s, x, 0i64);
+            drop copy_bytes(s, to, raw arg(s, x, 1i64), 24i64, 8i64, false);
+        },
+        (Builtin.Unreachable) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); },
+        (Builtin.Trap) {
+            discard(raw intrinsic(s, Intrin.Trap, M_NONE, 0i64, 0i64, 0i64));
+            drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64));
+        },
+        (Builtin.SyncSynchronize, Builtin.AtomicThreadFence, Builtin.AtomicSignalFence) {
+            Ins:i = raw step(IOp.Fence, M_NONE, 0i64, 0i64);
+            i.order = is (x.bi == Builtin.SyncSynchronize) : Order.SeqCst : raw order_of(s, s.elist[x.n]);
+            i.wraps = x.bi == Builtin.AtomicSignalFence;        // of this thread only
+            if (i.order != Order.Relaxed) { discard(raw add(s, i)); }
+        },
+        (Builtin.Bswap64) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Bswap, raw type_m(s, a), a, 0i64, 0i64); },
+        (Builtin.Clz, Builtin.Ctz, Builtin.Popcount, Builtin.Parity, Builtin.Ffs) { pass raw bits_question(s, x); },
+        (Builtin.Fabs) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Fabs, raw type_m(s, a), a, 0i64, 0i64); },
+        (Builtin.Copysign) {
+            int64:a = raw arg(s, x, 0i64);
+            int64:b = raw arg(s, x, 1i64);
+            pass raw intrinsic(s, Intrin.Copysign, raw type_m(s, a), a, b, 0i64);
+        },
+        (Builtin.Signbit, Builtin.IsNan, Builtin.IsInf, Builtin.IsFinite, Builtin.IsNormal, Builtin.IsInfSign, Builtin.IsGreater, Builtin.IsGreaterEqual,
+         Builtin.IsLess, Builtin.IsLessEqual, Builtin.IsLessGreater, Builtin.IsUnordered, Builtin.FpClassify) { pass raw float_question(s, x); },
+        (Builtin.AddOverflow, Builtin.SubOverflow, Builtin.MulOverflow) { pass raw with_overflow(s, x); },
+        (Builtin.Alloca) {
+            Ins:i = raw step(IOp.Alloca, M_PTR, raw arg(s, x, 0i64), 0i64);
+            i.n = 16i64;
+            pass raw add(s, i);
+        },
+        (Builtin.FrameAddress, Builtin.ReturnAddress) {
+            Ins:i = raw step(IOp.Intrinsic, M_PTR, raw arg(s, x, 0i64), 0i64);
+            i.which = is (x.bi == Builtin.FrameAddress) : Intrin.FrameAddress : Intrin.ReturnAddress;
+            pass raw add(s, i);
+        },
+        (Builtin.AtomicTestSet) {
+            int64:at = raw arg(s, x, 0i64);
+            int64:was = raw exchange(s, Intrin.Xchg, at, raw number_m(s, M_I8, 1i64), raw order_of(s, s.elist[x.n + 1i64]));
+            pass raw as_int(s, raw compare_m(s, Test.Ne, was, raw number_m(s, M_I8, 0i64)), M_I8);
+        },
+        (Builtin.AtomicClear) { drop atomic_store(s, raw arg(s, x, 0i64), raw number_m(s, M_I8, 0i64), raw order_of(s, s.elist[x.n + 1i64])); },
+        (*) { pass raw atomically(s, x); }
+    }
+    pass 0i64;
+};

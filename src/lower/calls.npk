@@ -1,0 +1,231 @@
+// Calls, arguments and returns, as abi/sysv.npk says they go.
+
+mod:calls;
+
+use "../abi/sysv.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "./build.npk".*;
+use "./statements.npk".*;
+use "./values.npk".*;
+
+pub func:pass_of = Pass(int64:val, int64:ty) never fails {
+    pass Pass{ val: val, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64 };
+};
+
+pub func:stack_align = int64(int64:align) pure never fails { pass is (align < 8i64) : 8i64 : align; };
+
+// `t` from `offset` of the struct at `at`, which has `size` bytes. Never reads past its end.
+func:read_piece = int64(Session->:s, int64:at, int64:offset, int64:t, int64:size, int64:align) never fails {
+    int64:n = raw m_bytes(t);
+    int64:from = raw offset_m(s, at, offset);
+    if (offset + n <= size) { pass raw load_m(s, t, from, is (align > 8i64) : 8i64 : align, false); }
+    int64:slot = raw scratch(s, M_I64);
+    drop store_m(s, slot, raw number_m(s, M_I64, 0i64), 8i64, false);
+    drop copy_bytes(s, slot, from, size - offset, 1i64, false);
+    pass raw load_m(s, t, slot, 8i64, false);
+};
+
+// The value `v` of type `ty`, as arguments that go the way `h` says.
+func:push_argument = NIL(Session->:s, List<Pass>->:to, int64:v, How:h) never fails {
+    pick (h.way) {
+        (Way.Nothing) { },
+        (Way.Plain) {
+            Pass:p = raw pass_of(v, h.t1);
+            p.ext = h.ext;
+            drop list_push(to, p);
+        },
+        (Way.Pieces) {
+            drop list_push(to, raw pass_of(raw read_piece(s, v, h.at1, h.t1, h.size, h.align), h.t1));
+            if (h.t2 != M_NONE) { drop list_push(to, raw pass_of(raw read_piece(s, v, h.at2, h.t2, h.size, h.align), h.t2)); }
+        },
+        (Way.Memory) {
+            Pass:p = raw pass_of(v, M_PTR);
+            p.byval = h.size;
+            p.align = raw stack_align(h.align);
+            drop list_push(to, p);
+        }
+    }
+    pass NIL;
+};
+
+pub func:call = int64(Session->:s, Expr:x) never fails {
+    QT:fty = raw elem_of(s, s.exprs[x.a.i].ty);
+    TypeDesc:d = raw desc(s, fty);
+    QT:ret = raw unqual(d.elem);
+    How:back = raw how(s, ret, true);
+    int64:f = raw value(s, x.a);
+    List<Pass>:args = raw list_init::<Pass>(x.count + 2i64);
+    int64:room = 0i64;
+    if (back.way == Way.Memory) {
+        room = raw slot_address(s, raw new_slot(s, back.size, back.align, 0i64, 0i64));
+        Pass:p = raw pass_of(room, M_PTR);
+        p.sret = back.size;
+        p.align = back.align;
+        drop list_push(@args, p);
+    }
+    Left:left = raw all_registers(back.way == Way.Memory);
+    Ins:c = raw step(IOp.Call, back.t1, f, 0i64);
+    c.sig.fixed_count = 0i64;
+    for (int64:i in 0i64...x.count) {
+        ExprId:e = s.elist[x.n + i];
+        if (i == d.count) { c.sig.fixed_count = args.count; }
+        int64:v = raw value(s, e);
+        How:h = raw take(@left, raw how(s, s.exprs[e.i].ty, false));
+        drop push_argument(s, @args, v, h);
+    }
+    if (x.count <= d.count) { c.sig.fixed_count = args.count; }
+    if (d.proto == Proto.Open) { c.sig.fixed_count = 0i64; }
+    c.sig.variadic = d.proto != Proto.Fixed;
+    c.sig.ext = back.ext;
+    if (s.cir.ins[f].op == IOp.Global) {
+        c.sig.noreturn = s.decls[s.cir.ins[f].n].noreturn;
+        c.sig.returns_twice = s.decls[s.cir.ins[f].n].returns_twice;
+    }
+    if (back.way == Way.Memory || back.way == Way.Nothing) { c.ty = M_NONE; }
+    c.ty2 = is (back.way == Way.Pieces) : back.t2 : M_NONE;
+    c.n = s.cir.args.count;
+    c.count = args.count;
+    c.loc = x.loc;
+    for (int64:i in 0i64...args.count) { drop list_push(@s.cir.args, args[i]); }
+    int64:r = raw add(s, c);
+    if (c.sig.noreturn) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); }
+    pick (back.way) {
+        (Way.Plain) { pass r; },
+        (Way.Memory) { pass room; },
+        (Way.Nothing) {
+            if (raw is_void(s, ret)) { pass 0i64; }
+            pass raw slot_address(s, raw new_slot(s, 0i64, back.align, 0i64, 0i64));
+        },
+        (Way.Pieces) { }
+    }
+    // The pieces go in memory, which has room for whole ones.
+    int64:slot = raw slot_address(s, raw new_slot(s, 16i64, 16i64, 0i64, 0i64));
+    int64:first = r;
+    if (back.t2 != M_NONE) {
+        first = raw extract(s, r, 0i64, back.t1);
+        drop store_m(s, raw offset_m(s, slot, back.at2), raw extract(s, r, 1i64, back.t2), 8i64, false);
+    }
+    drop store_m(s, raw offset_m(s, slot, back.at1), first, 8i64, false);
+    pass slot;
+};
+
+pub func:extract = int64(Session->:s, int64:of, int64:n, int64:ty) never fails {
+    Ins:i = raw step(IOp.Extract, ty, of, 0i64);
+    i.n = n;
+    pass raw add(s, i);
+};
+
+// A call of `f`, which takes a pointer and returns nothing that matters.
+pub func:call_with_address = NIL(Session->:s, DeclId:f, int64:at) never fails {
+    Ins:c = raw step(IOp.Call, M_NONE, raw global_address(s, f.i), 0i64);
+    c.n = s.cir.args.count;
+    c.count = 1i64;
+    c.sig.fixed_count = 1i64;
+    drop list_push(@s.cir.args, raw pass_of(at, M_PTR));
+    discard(raw add(s, c));
+    pass NIL;
+};
+
+// --- return ---------------------------------------------------------------------------------------------
+
+pub func:return_value = NIL(Session->:s, ExprId:e) never fails {
+    QT:ret = raw unqual(raw elem_of(s, s.decls[s.fun.i].ty));
+    How:h = raw how(s, ret, true);
+    Ins:r = raw step(IOp.Ret, h.t1, 0i64, 0i64);
+    int64:v = is (e.i != 0i64) : raw value(s, e) : 0i64;
+    bool:some = e.i != 0i64 && !(raw is_void(s, ret)) && !(raw is_void(s, s.exprs[e.i].ty));
+    pick (h.way) {
+        (Way.Nothing) { r.ty = M_NONE; },
+        (Way.Plain) { r.a = is (some) : v : raw const_m(s, h.t1, 0u128); },
+        (Way.Memory) {
+            r.ty = M_NONE;
+            if (some) { drop copy_bytes(s, raw load_m(s, M_PTR, raw slot_address(s, s.cir.back), 8i64, false), v, h.size, h.align, false); }
+        },
+        (Way.Pieces) {
+            r.ty2 = h.t2;
+            r.a = is (some) : raw read_piece(s, v, h.at1, h.t1, h.size, h.align) : raw const_m(s, h.t1, 0u128);
+            if (h.t2 != M_NONE) { r.b = is (some) : raw read_piece(s, v, h.at2, h.t2, h.size, h.align) : raw const_m(s, h.t2, 0u128); }
+        }
+    }
+    drop undo_to(s, 0i64);
+    pass raw end_with(s, r);
+};
+
+// --- va_arg: 3.5.7 ------------------------------------------------------------------------------------------
+//
+// A va_list says how far into the saved registers it is, for each kind, and where the
+// next argument on the stack is.
+
+func:from_stack = int64(Session->:s, int64:list, How:h) never fails {
+    int64:next = raw offset_m(s, list, 8i64);
+    int64:at = raw load_m(s, M_PTR, next, 8i64, false);
+    if (h.align > 8i64) {
+        int64:n = raw op2(s, IOp.PToI, M_I64, at, 0i64);
+        n = raw op2(s, IOp.Add, M_I64, n, raw number_m(s, M_I64, h.align - 1i64));
+        s.cir.ins[n].wraps = true;
+        n = raw op2(s, IOp.And, M_I64, n, raw number_m(s, M_I64, 0i64 - h.align));
+        at = raw op2(s, IOp.IToP, M_PTR, n, 0i64);
+    }
+    drop store_m(s, next, raw offset_m(s, at, (h.size + 7i64) / 8i64 * 8i64), 8i64, false);
+    pass at;
+};
+
+pub func:next_argument = int64(Session->:s, Expr:x) never fails {
+    int64:list = raw value(s, x.a);
+    How:h = raw how(s, x.ty, false);
+    int64:m = raw machine(s, x.ty);
+    int64:at = 0i64;
+    if (h.way == Way.Nothing) { pass raw slot_address(s, raw new_slot(s, h.size, h.align, 0i64, 0i64)); }
+    if (h.way == Way.Memory || h.whole + h.sse == 0i64) { at = raw from_stack(s, list, h); }
+    else {
+        int64:found_at = raw scratch(s, M_PTR);
+        int64:saved = raw new_block(s);
+        int64:on_stack = raw new_block(s);
+        int64:done = raw new_block(s);
+        int64:whole = is (h.whole > 0i64) : raw load_m(s, M_I32, list, 8i64, false) : 0i64;
+        int64:other = is (h.sse > 0i64) : raw load_m(s, M_I32, raw offset_m(s, list, 4i64), 4i64, false) : 0i64;
+        if (h.whole > 0i64) {
+            int64:both = is (h.sse > 0i64) : raw new_block(s) : saved;
+            drop go_if(s, raw compare_m(s, Test.Ule, whole, raw number_m(s, M_I32, 48i64 - 8i64 * h.whole)), both, on_stack);
+            if (h.sse > 0i64) { drop start_block(s, both); }
+        }
+        if (h.sse > 0i64) { drop go_if(s, raw compare_m(s, Test.Ule, other, raw number_m(s, M_I32, 176i64 - 16i64 * h.sse)), saved, on_stack); }
+        drop start_block(s, saved);
+        int64:area = raw load_m(s, M_PTR, raw offset_m(s, list, 16i64), 8i64, false);
+        int64:at_whole = is (h.whole > 0i64) : raw index_m(s, area, raw resized(s, whole, M_I64, true), 1i64) : 0i64;
+        int64:at_other = is (h.sse > 0i64) : raw index_m(s, area, raw resized(s, other, M_I64, true), 1i64) : 0i64;
+        if (h.sse == 0i64 && h.align <= 8i64) { drop store_m(s, found_at, at_whole, 8i64, false); }
+        else if (h.whole == 0i64 && h.sse == 1i64 && h.at1 == 0i64) { drop store_m(s, found_at, at_other, 8i64, false); }
+        else {
+            // From two places, or one that isn't aligned as this wants to be: put together.
+            int64:made = raw slot_address(s, raw new_slot(s, 16i64, 16i64, 0i64, 0i64));
+            if (h.way == Way.Plain) { drop copy_bytes(s, made, at_whole, h.size, 8i64, false); }
+            else {
+                bool:first_whole = raw is_int_m(h.t1);
+                int64:from = is (first_whole) : at_whole : at_other;
+                drop store_m(s, raw offset_m(s, made, h.at1), raw load_m(s, h.t1, from, 8i64, false), 8i64, false);
+                if (h.t2 != M_NONE) {
+                    bool:second_whole = raw is_int_m(h.t2);
+                    int64:from2 = is (second_whole) : (is (first_whole) : raw offset_m(s, at_whole, 8i64) : at_whole) : (is (first_whole) : at_other : raw offset_m(s, at_other, 16i64));
+                    drop store_m(s, raw offset_m(s, made, h.at2), raw load_m(s, h.t2, from2, 8i64, false), 8i64, false);
+                }
+            }
+            drop store_m(s, found_at, made, 8i64, false);
+        }
+        if (h.whole > 0i64) { drop store_m(s, list, raw op2(s, IOp.Add, M_I32, whole, raw number_m(s, M_I32, 8i64 * h.whole)), 8i64, false); }
+        if (h.sse > 0i64) { drop store_m(s, raw offset_m(s, list, 4i64), raw op2(s, IOp.Add, M_I32, other, raw number_m(s, M_I32, 16i64 * h.sse)), 4i64, false); }
+        drop go_to(s, done);
+        drop start_block(s, on_stack);
+        drop store_m(s, found_at, raw from_stack(s, list, h), 8i64, false);
+        drop start_block(s, done);
+        at = raw load_m(s, M_PTR, found_at, 8i64, false);
+    }
+    if (m == M_NONE) { pass at; }
+    pass raw load_m(s, m, at, is (raw m_bytes(m) >= 16i64) : (is (h.align > 8i64) : 16i64 : 8i64) : raw m_bytes(m), false);
+};

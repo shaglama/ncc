@@ -1,0 +1,369 @@
+// A function's steps as LLVM's text. It goes in the session's `code`, with a note of
+// everything it names, and is written out at the end if something needs the function.
+
+mod:function_text;
+
+use "../abi/sysv.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/softfloat.npk".*;
+use "../sema/types.npk".*;
+use "../source/intern.npk".*;
+
+// The low 64 bits of a number.
+func:low_half = uint128(uint128:v) pure never fails { pass (v << 64u128) >> 64u128; };
+
+func:put = NIL(Session->:s, string:t) never fails {
+    for (int64:i in 0i64...t.len) { drop list_push(@s.code, t.ptr[i]); }
+    pass NIL;
+};
+
+fixed string:DIGITS = "0123456789ABCDEF";
+
+pub func:hex = string(uint128:v, int64:digits) never fails {
+    string:t = "";
+    for (int64:i in 0i64...digits) {
+        int64:d = ((v >> (((digits - 1i64 - i) * 4i64) =>! uint128)) & 15u128) =>! int64;
+        t = t + (string_slice(DIGITS, d, d + 1i64) ?| "");
+    }
+    pass t;
+};
+
+// `c"..."`, without the quotes: what isn't plain ASCII goes as two digits.
+pub func:quoted = string(string:t) never fails {
+    string:r = "";
+    for (int64:i in 0i64...t.len) {
+        uint8:c = t.ptr[i];
+        if (c >= 32u8 && c < 127u8 && c != 34u8 && c != 92u8) { r = r + (string_slice(t, i, i + 1i64) ?| ""); }
+        else { r = r + "\\" + raw hex(c => uint128, 2i64); }
+    }
+    pass r;
+};
+
+pub func:machine_name = string(int64:m) never fails {
+    if (m == M_PTR) { pass "ptr"; }
+    if (m == M_NONE) { pass "void"; }
+    if (m == M_F32) { pass "float"; }
+    if (m == M_F64) { pass "double"; }
+    if (m == M_F80) { pass "x86_fp80"; }
+    if (m == M_F128) { pass "fp128"; }
+    pass `i&{m}`;
+};
+
+// A name as the linker has it.
+pub func:global_name = string(Session->:s, int64:d) never fails {
+    SymId:name = is (s.decls[d].link_name.i != 0i64) : s.decls[d].link_name : s.decls[d].name;
+    pass `@"&{raw quoted(raw name_of(s, name))}"`;
+};
+
+pub func:pair_name = string(int64:a, int64:b) never fails {
+    if (b == M_NONE) { pass raw machine_name(a); }
+    pass `&{"{"} &{raw machine_name(a)}, &{raw machine_name(b)} &{"}"}`;
+};
+
+func:names = NIL(Session->:s, bool:is_str, int64:n) never fails {
+    drop list_push(@s.refs, Ref{ is_str: is_str, n: n });
+    pass NIL;
+};
+
+pub func:constant_text = string(int64:m, uint128:v) never fails {
+    if (m == M_F32) { pass "0x" + raw hex(raw pack(raw unpack(v, FKind.Single), FKind.Double), 16i64); }
+    if (m == M_F64) { pass "0x" + raw hex(v, 16i64); }
+    if (m == M_F80) { pass "0xK" + raw hex(v & ((1u128 << 80u128) - 1u128), 20i64); }
+    if (m == M_F128) { pass "0xL" + raw hex(raw low_half(v), 16i64) + raw hex(v >> 64u128, 16i64); }
+    if (m == M_PTR) { pass "null"; }
+    if (m == M_I1) { pass is ((v & 1u128) != 0u128) : "true" : "false"; }
+    if (m <= 64i64) {
+        uint64:low = (raw low_half(v)) =>! uint64;
+        if (m < 64i64) { low = low & ((1u64 << (m =>! uint64)) - 1u64); }
+        pass `&{low}`;
+    }
+    pass "u0x" + raw hex(v, 32i64);
+};
+
+func:operand = string(Session->:s, int64:v) never fails {
+    Ins:x = s.cir.ins[v];
+    pick (x.op) {
+        (IOp.Const) { pass raw constant_text(x.ty, x.v); },
+        (IOp.Null) { pass "null"; },
+        (IOp.Global) { drop names(s, false, x.n); pass raw global_name(s, x.n); },
+        (IOp.StrAddr) { drop names(s, true, x.n); pass `@.str.&{x.n}`; },
+        (IOp.SlotAddr) { pass `%s&{x.n}`; },
+        (IOp.Param) { pass `%p&{x.n}`; },
+        (IOp.LabelAddr) { pass `blockaddress(&{raw global_name(s, s.fun.i)}, %b&{x.n})`; },
+        (*) { pass `%v&{v}`; }
+    }
+};
+
+func:typed = string(Session->:s, int64:v) never fails { pass raw machine_name(s.cir.ins[v].ty) + " " + raw operand(s, v); };
+
+// --- arguments and parameters ----------------------------------------------------------------------
+
+func:ext_name = string(int64:ext) never fails {
+    if (ext == 1i64) { pass "zeroext "; }
+    if (ext == 2i64) { pass "signext "; }
+    pass "";
+};
+
+pub func:pass_text = string(Pass:p) never fails {
+    if (p.byval > 0i64) { pass `ptr byval([&{p.byval} x i8]) align &{p.align}`; }
+    if (p.sret > 0i64) { pass `ptr sret([&{p.sret} x i8]) align &{p.align}`; }
+    if (p.ext != 0i64) { pass raw machine_name(p.ty) + (is (p.ext == 1i64) : " zeroext" : " signext"); }
+    pass raw machine_name(p.ty);
+};
+
+func:arguments_text = string(Session->:s, Ins:x) never fails {
+    string:t = "(";
+    for (int64:i in 0i64...x.count) {
+        Pass:p = s.cir.args[x.n + i];
+        if (i > 0i64) { t = t + ", "; }
+        t = t + raw pass_text(p) + " " + raw operand(s, p.val);
+    }
+    pass t + ")";
+};
+
+func:call_text = string(Session->:s, Ins:x) never fails {
+    string:ret = raw ext_name(x.sig.ext) + raw pair_name(x.ty, x.ty2);
+    string:t = "call " + ret + " ";
+    if (x.sig.variadic) {
+        t = t + "(";
+        for (int64:i in 0i64...x.sig.fixed_count) { t = t + raw machine_name(s.cir.args[x.n + i].ty) + ", "; }
+        t = t + "...) ";
+    }
+    t = t + raw operand(s, x.a) + raw arguments_text(s, x);
+    if (x.sig.noreturn) { t = t + " noreturn"; }
+    if (x.sig.returns_twice) { t = t + " returns_twice"; }
+    pass t;
+};
+
+// --- the steps --------------------------------------------------------------------------------------------
+
+func:order_name = string(Order:o) never fails {
+    pick (o) {
+        (Order.Relaxed) { pass "monotonic"; }, (Order.Consume, Order.Acquire) { pass "acquire"; },
+        (Order.Release) { pass "release"; }, (Order.AcqRel) { pass "acq_rel"; }, (*) { pass "seq_cst"; }
+    }
+};
+
+func:test_name = string(Test:t) never fails {
+    pick (t) {
+        (Test.Eq) { pass "eq"; }, (Test.Ne) { pass "ne"; }, (Test.Slt) { pass "slt"; }, (Test.Sle) { pass "sle"; },
+        (Test.Sgt) { pass "sgt"; }, (Test.Sge) { pass "sge"; }, (Test.Ult) { pass "ult"; }, (Test.Ule) { pass "ule"; },
+        (Test.Ugt) { pass "ugt"; }, (Test.Uge) { pass "uge"; }, (Test.Oeq) { pass "oeq"; }, (Test.Une) { pass "une"; },
+        (Test.Olt) { pass "olt"; }, (Test.Ole) { pass "ole"; }, (Test.Ogt) { pass "ogt"; }, (Test.Oge) { pass "oge"; },
+        (Test.Uno) { pass "uno"; }, (Test.One) { pass "one"; }, (Test.Ord) { pass "ord"; }, (Test.None) { pass "eq"; }
+    }
+};
+
+func:two_name = string(IOp:op) never fails {
+    pick (op) {
+        (IOp.Add) { pass "add"; }, (IOp.Sub) { pass "sub"; }, (IOp.Mul) { pass "mul"; }, (IOp.SDiv) { pass "sdiv"; }, (IOp.UDiv) { pass "udiv"; },
+        (IOp.SRem) { pass "srem"; }, (IOp.URem) { pass "urem"; }, (IOp.And) { pass "and"; }, (IOp.Or) { pass "or"; }, (IOp.Xor) { pass "xor"; },
+        (IOp.Shl) { pass "shl"; }, (IOp.LShr) { pass "lshr"; }, (IOp.AShr) { pass "ashr"; },
+        (IOp.FAdd) { pass "fadd"; }, (IOp.FSub) { pass "fsub"; }, (IOp.FMul) { pass "fmul"; }, (IOp.FDiv) { pass "fdiv"; },
+        (IOp.Trunc) { pass "trunc"; }, (IOp.ZExt) { pass "zext"; }, (IOp.SExt) { pass "sext"; }, (IOp.FTrunc) { pass "fptrunc"; }, (IOp.FExt) { pass "fpext"; },
+        (IOp.SToF) { pass "sitofp"; }, (IOp.UToF) { pass "uitofp"; }, (IOp.FToS) { pass "fptosi"; }, (IOp.FToU) { pass "fptoui"; },
+        (IOp.PToI) { pass "ptrtoint"; }, (IOp.IToP) { pass "inttoptr"; },
+        (*) { pass "unknown"; }
+    }
+};
+
+func:rmw_name = string(Intrin:i) never fails {
+    pick (i) {
+        (Intrin.FetchAdd) { pass "add"; }, (Intrin.FetchSub) { pass "sub"; }, (Intrin.FetchAnd) { pass "and"; }, (Intrin.FetchOr) { pass "or"; },
+        (Intrin.FetchXor) { pass "xor"; }, (Intrin.FetchNand) { pass "nand"; }, (*) { pass "xchg"; }
+    }
+};
+
+func:float_suffix = string(int64:m) never fails { pass `f&{m - 1000i64}`; };
+
+func:intrinsic_text = string(Session->:s, Ins:x) never fails {
+    string:t = raw machine_name(x.ty);
+    string:a = is (x.a != 0i64) : raw typed(s, x.a) : "";
+    string:f = is (raw is_float_m(x.ty)) : raw float_suffix(x.ty) : "";
+    pick (x.which) {
+        (Intrin.VaStart) { pass `call void @llvm.va_start.p0(&{a})`; },
+        (Intrin.VaEnd) { pass `call void @llvm.va_end.p0(&{a})`; },
+        (Intrin.Trap) { pass "call void @llvm.trap()"; },
+        (Intrin.Bswap) { pass `call &{t} @llvm.bswap.&{t}(&{a})`; },
+        (Intrin.Ctpop) { pass `call &{t} @llvm.ctpop.&{t}(&{a})`; },
+        (Intrin.Ctlz) { pass `call &{t} @llvm.ctlz.&{t}(&{a}, i1 true)`; },
+        (Intrin.Cttz) { pass `call &{t} @llvm.cttz.&{t}(&{a}, i1 true)`; },
+        (Intrin.Fabs) { pass `call &{t} @llvm.fabs.&{f}(&{a})`; },
+        (Intrin.Copysign) { pass `call &{t} @llvm.copysign.&{f}(&{a}, &{raw typed(s, x.b)})`; },
+        (Intrin.ReturnAddress) { pass `call ptr @llvm.returnaddress(&{a})`; },
+        (Intrin.FrameAddress) { pass `call ptr @llvm.frameaddress.p0(&{a})`; },
+        (*) { pass "unknown"; }
+    }
+};
+
+// What an Extract takes from.
+func:whole_name = string(Session->:s, int64:v) never fails {
+    Ins:x = s.cir.ins[v];
+    if (x.op == IOp.Cas) { pass `&{"{"} &{raw machine_name(x.ty)}, i1 &{"}"}`; }
+    if (x.op == IOp.Asm) { pass s.cir.texts[x.n + 2i64] + ""; }
+    pass raw pair_name(x.ty, x.ty2);
+};
+
+func:asm_text = string(Session->:s, Ins:x) never fails {
+    string:t = `call &{s.cir.texts[x.n + 2i64]} asm ` + (is (x.is_volatile) : "sideeffect " : "");
+    t = t + `"&{raw quoted(s.cir.texts[x.n])}", "&{raw quoted(s.cir.texts[x.n + 1i64])}"(`;
+    for (int64:i in 0i64...x.count) {
+        Pass:p = s.cir.args[x.m + i];
+        if (i > 0i64) { t = t + ", "; }
+        if (p.byval > 0i64) {
+            bool:number = p.byval == 1i64 || p.byval == 2i64 || p.byval == 4i64 || p.byval == 8i64;
+            t = t + (is (number) : `ptr elementtype(i&{p.byval * 8i64}) ` : `ptr elementtype([&{p.byval} x i8]) `) + raw operand(s, p.val);
+        }
+        else { t = t + raw typed(s, p.val); }
+    }
+    pass t + ")";
+};
+
+func:arm_value = string(int64:m, uint128:v) never fails { pass raw machine_name(m) + " " + raw constant_text(m, v); };
+
+func:end_text = string(Session->:s, Ins:x) never fails {
+    pick (x.op) {
+        (IOp.Br) { pass `br label %b&{x.n}`; },
+        (IOp.CondBr) { pass `br i1 &{raw operand(s, x.a)}, label %b&{x.n}, label %b&{x.m}`; },
+        (IOp.Switch) {
+            string:t = `switch &{raw typed(s, x.a)}, label %b&{x.m} [`;
+            int64:m = s.cir.ins[x.a].ty;
+            for (int64:i in 0i64...x.count) { t = t + "\n" + `    &{raw arm_value(m, s.cir.arms[x.n + i].low)}, label %b&{s.cir.arms[x.n + i].block}`; }
+            pass t + "\n  ]";
+        },
+        (IOp.IndirectBr) {
+            string:t = `indirectbr ptr &{raw operand(s, x.a)}, [`;
+            bool:first = true;
+            for (int64:i in 1i64...s.cir.blocks.count) {
+                if (!s.cir.blocks[i].taken || !s.cir.blocks[i].reached) { continue; }
+                t = t + (is (first) : "" : ", ") + `label %b&{i}`;
+                first = false;
+            }
+            pass t + "]";
+        },
+        (IOp.Ret) {
+            if (x.ty == M_NONE) { pass "ret void"; }
+            pass "ret " + raw typed(s, x.a);
+        },
+        (*) { pass "unreachable"; }
+    }
+};
+
+func:write_step = NIL(Session->:s, int64:n) never fails {
+    Ins:x = s.cir.ins[n];
+    string:vol = is (x.is_volatile) : "volatile " : "";
+    string:made = "  ";
+    if (x.ty != M_NONE) { made = `  %v&{n} = `; }
+    string:t = "";
+    pick (x.op) {
+        (IOp.None, IOp.Const, IOp.Null, IOp.Global, IOp.StrAddr, IOp.SlotAddr, IOp.Param, IOp.LabelAddr) { pass NIL; },
+        (IOp.Load) {
+            bool:shared = x.order != Order.None;
+            t = "load " + (is (shared) : "atomic " : "") + vol + `&{raw machine_name(x.ty)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}`;
+        },
+        (IOp.Store) {
+            bool:shared = x.order != Order.None;
+            t = "store " + (is (shared) : "atomic " : "") + vol + `&{raw typed(s, x.b)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}`;
+        },
+        (IOp.Copy) { t = `call void @llvm.memcpy.p0.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, ptr align &{x.m} &{raw operand(s, x.b)}, i64 &{x.n}, i1 &{x.is_volatile})`; },
+        (IOp.Clear) { t = `call void @llvm.memset.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, i8 0, i64 &{is (x.b != 0i64) : raw operand(s, x.b) : `&{x.n}`}, i1 &{x.is_volatile})`; },
+        (IOp.Alloca) { t = `alloca i8, &{raw typed(s, x.a)}, align &{x.n}`; },
+        (IOp.StackSave) { t = "call ptr @llvm.stacksave.p0()"; },
+        (IOp.StackRestore) { t = `call void @llvm.stackrestore.p0(&{raw typed(s, x.a)})`; },
+        (IOp.Add, IOp.Sub, IOp.Mul) { t = `&{raw two_name(x.op)} &{is (x.wraps) : "" : "nsw "}&{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
+        (IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr, IOp.FAdd, IOp.FSub, IOp.FMul, IOp.FDiv) {
+            t = `&{raw two_name(x.op)} &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`;
+        },
+        (IOp.FNeg) { t = "fneg " + raw typed(s, x.a); },
+        (IOp.ICmp) { t = `icmp &{raw test_name(x.test)} &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
+        (IOp.FCmp) { t = `fcmp &{raw test_name(x.test)} &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
+        (IOp.Trunc, IOp.ZExt, IOp.SExt, IOp.FTrunc, IOp.FExt, IOp.SToF, IOp.UToF, IOp.FToS, IOp.FToU, IOp.PToI, IOp.IToP) {
+            t = `&{raw two_name(x.op)} &{raw typed(s, x.a)} to &{raw machine_name(x.ty)}`;
+        },
+        (IOp.Offset) { t = `getelementptr i8, &{raw typed(s, x.a)}, i64 &{x.n}`; },
+        (IOp.Index) { t = `getelementptr &{is (x.n == 1i64) : "i8" : `[&{x.n} x i8]`}, &{raw typed(s, x.a)}, &{raw typed(s, x.b)}`; },
+        (IOp.Choose) { t = `select &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}`; },
+        (IOp.Call) { t = raw call_text(s, x); },
+        (IOp.Intrinsic) { t = raw intrinsic_text(s, x); },
+        (IOp.Extract) { t = `extractvalue &{raw whole_name(s, x.a)} &{raw operand(s, x.a)}, &{x.n}`; },
+        (IOp.Rmw) { t = `atomicrmw &{raw rmw_name(x.which)} &{raw typed(s, x.a)}, &{raw typed(s, x.b)} &{raw order_name(x.order)}`; },
+        (IOp.Cas) {
+            Order:other = is (x.order == Order.AcqRel) : Order.Acquire : (is (x.order == Order.Release) : Order.Relaxed : x.order);
+            t = `cmpxchg &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)} &{raw order_name(x.order)} &{raw order_name(other)}`;
+        },
+        (IOp.Fence) { t = "fence " + (is (x.wraps) : `syncscope("singlethread") ` : "") + raw order_name(x.order); },
+        (IOp.Asm) {
+            if (x.ty2 > 1i64) { made = `  %v&{n} = `; }
+            t = raw asm_text(s, x);
+        },
+        (IOp.Ret) {
+            if (x.ty2 != M_NONE) {
+                string:both = raw pair_name(x.ty, x.ty2);
+                drop put(s, `  %r&{n}.0 = insertvalue &{both} poison, &{raw typed(s, x.a)}, 0` + "\n");
+                drop put(s, `  %r&{n}.1 = insertvalue &{both} %r&{n}.0, &{raw typed(s, x.b)}, 1` + "\n");
+                pass raw put(s, `  ret &{both} %r&{n}.1` + "\n");
+            }
+            made = "  ";
+            t = raw end_text(s, x);
+        },
+        (*) { made = "  "; t = raw end_text(s, x); }
+    }
+    drop put(s, made);
+    drop put(s, t);
+    pass raw put(s, "\n");
+};
+
+func:place_words = string(Session->:s, Decl:d) never fails {
+    string:t = "";
+    if (d.section.i != 0i64) { t = t + ` section "&{raw quoted(raw name_of(s, d.section))}"`; }
+    if (d.align > 0i64) { t = t + ` align &{d.align}`; }
+    pass t;
+};
+
+// Everything after `define` and its linkage.
+pub func:write_function = NIL(Session->:s, DeclId:f) never fails {
+    Decl:d = s.decls[f.i];
+    int64:at = s.code.count;
+    int64:first = s.refs.count;
+    drop put(s, `&{raw ext_name(s.cir.ret_ext)}&{raw pair_name(s.cir.ret, s.cir.ret2)} &{raw global_name(s, f.i)}(`);
+    for (int64:i in 0i64...s.cir.params.count) { drop put(s, `&{is (i > 0i64) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`); }
+    if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put(s, is (s.cir.params.count > 0i64) : ", ..." : "..."); }
+    drop put(s, ")");
+    if (d.inline_always) { drop put(s, " alwaysinline"); }
+    if (d.inline_never) { drop put(s, " noinline"); }
+    if (d.is_inline && !d.inline_always && !d.inline_never) { drop put(s, " inlinehint"); }
+    if (d.noreturn) { drop put(s, " noreturn"); }
+    drop put(s, " #0" + raw place_words(s, d) + " {\n");
+    for (int64:k in 0i64...s.cir.order.count) {
+        int64:b = s.cir.order[k];
+        if (!s.cir.blocks[b].reached) { continue; }
+        drop put(s, `b&{b}:` + "\n");
+        if (k == 0i64) {
+            for (int64:i in 1i64...s.cir.slots.count) {
+                Slot:o = s.cir.slots[i];
+                drop put(s, `  %s&{i} = alloca &{is (o.ty != M_NONE) : raw machine_name(o.ty) : `[&{o.size} x i8]`}, align &{o.align}` + "\n");
+            }
+        }
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) { drop write_step(s, i); }
+    }
+    drop put(s, "}\n");
+    // The labels in what the function keeps between calls are known by their blocks now.
+    int64:r = s.relocs.count - 1i64;
+    while (r >= 0i64 && s.relocs[r].fun.i == f.i) decreases r + 1i64 {
+        if (s.relocs[r].base == Base.Label) {
+            int64:b = s.labels[s.relocs[r].n].block;
+            int64:minus = is (s.relocs[r].minus != 0i64) : s.labels[s.relocs[r].minus].block : 0i64;
+            s.relocs[r].n = b;
+            s.relocs[r].minus = minus;
+        }
+        r -= 1i64;
+    }
+    drop list_push(@s.bodies, Body{ at: at, len: s.code.count - at, first: first, count: s.refs.count - first, decl: f.i });
+    s.decls[f.i].body = s.bodies.count - 1i64;
+    pass NIL;
+};

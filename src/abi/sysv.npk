@@ -1,0 +1,187 @@
+// How values are passed and returned: the System V ABI for x86-64, chapter 3.2.3.
+//
+// LLVM knows which register a number goes in, and nothing of structs. So a struct that
+// goes in registers is passed here as one or two numbers, and one that goes on the stack
+// as a pointer that LLVM is told to copy from.
+
+mod:sysv;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+
+// --- machine types ---------------------------------------------------------------------------------
+
+pub func:machine = int64(Session->:s, QT:ty) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    pick (d.kind) {
+        (TKind.Void, TKind.None, TKind.Function, TKind.Record, TKind.Array) { pass M_NONE; },
+        (TKind.Float) { pass M_F32; },
+        (TKind.Double) { pass M_F64; },
+        (TKind.LDouble) { pass M_F80; },
+        (TKind.Pointer, TKind.Nullptr) { pass M_PTR; },
+        (*) { pass d.size * 8i64; }
+    }
+};
+
+// --- classes -----------------------------------------------------------------------------------------
+
+#[derive(Copy)]
+pub enum:Class8 = { Nothing; Whole; Sse; X87; X87Up; Memory; };
+
+// Two things in the same eight bytes: 3.2.3p2, step 4.
+pub func:merged = Class8(Class8:a, Class8:b) pure never fails {
+    if (a == b) { pass a; }
+    if (a == Class8.Nothing) { pass b; }
+    if (b == Class8.Nothing) { pass a; }
+    if (a == Class8.Memory || b == Class8.Memory) { pass Class8.Memory; }
+    if (a == Class8.Whole || b == Class8.Whole) { pass Class8.Whole; }
+    if (a == Class8.X87 || a == Class8.X87Up || b == Class8.X87 || b == Class8.X87Up) { pass Class8.Memory; }
+    pass Class8.Sse;
+};
+
+struct:Halves = { Class8:low; Class8:high; };
+
+func:add_class = NIL(Halves->:h, int64:offset, Class8:c) never fails {
+    if (offset < 8i64) { h.low = raw merged(h.low, c); } else { h.high = raw merged(h.high, c); }
+    pass NIL;
+};
+
+// Every number in `ty`, which starts at `offset` in something of 16 bytes at most.
+func:classify_into = NIL(Session->:s, QT:ty, int64:offset, Halves->:h) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    pick (d.kind) {
+        (TKind.Record) {
+            Record:r = s.records[d.rec.i];
+            for (int64:i in 0i64...r.count) {
+                Member:m = s.members[r.first + i];
+                if (m.is_bits) {
+                    if (m.name.i == 0i64) { continue; }
+                    int64:first = (offset + m.offset) * 8i64 + m.bit;
+                    drop add_class(h, first / 8i64, Class8.Whole);
+                    drop add_class(h, (first + m.width - 1i64) / 8i64, Class8.Whole);
+                    continue;
+                }
+                // A member that isn't where its type wants it puts all of this in memory.
+                int64:a = raw align_of(s, m.ty);
+                if (a > 0i64 && (offset + m.offset) % a != 0i64) { h.low = Class8.Memory; pass NIL; }
+                drop classify_into(s, m.ty, offset + m.offset, h);
+            }
+        },
+        (TKind.Array) {
+            int64:size = raw size_of(s, d.elem);
+            if (size == 0i64) { pass NIL; }
+            int64:stop = is (d.len > 16i64) : 16i64 : d.len;
+            for (int64:i in 0i64...stop) { drop classify_into(s, d.elem, offset + i * size, h); }
+        },
+        (TKind.Float, TKind.Double) { drop add_class(h, offset, Class8.Sse); },
+        (TKind.LDouble) { drop add_class(h, offset, Class8.X87); drop add_class(h, offset + 8i64, Class8.X87Up); },
+        (TKind.Int128, TKind.UInt128) { drop add_class(h, offset, Class8.Whole); drop add_class(h, offset + 8i64, Class8.Whole); },
+        (*) { drop add_class(h, offset, Class8.Whole); }
+    }
+    pass NIL;
+};
+
+// --- how one value travels --------------------------------------------------------------------------------
+
+#[derive(Copy)]
+pub enum:Way = {
+    Nothing;            // an empty struct
+    Plain;              // a number or a pointer, as it is
+    Pieces;             // a struct as `t1`, and `t2` if that isn't M_NONE
+    Memory;             // a struct on the stack, or where the caller says
+};
+
+#[derive(Copy)]
+pub struct:How = {
+    Way:way;
+    int64:t1;
+    int64:t2;
+    int64:at2;          // where the second piece starts: 8, and 0 when the first eight bytes are padding
+    int64:at1;
+    int64:whole;        // how many whole-number registers it takes
+    int64:sse;          // and how many of the others
+    int64:size;
+    int64:align;
+    int64:ext;          // for a narrow number: 1 zero-extended, 2 sign-extended
+};
+
+func:piece = int64(Class8:c, int64:bytes) pure never fails {
+    if (c == Class8.Sse) { pass is (bytes <= 4i64) : M_F32 : M_F64; }
+    if (bytes == 1i64) { pass M_I8; }
+    if (bytes == 2i64) { pass M_I16; }
+    if (bytes == 4i64) { pass M_I32; }
+    pass M_I64;
+};
+
+pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
+    int64:m = raw machine(s, ty);
+    How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 8i64, at1: 0i64, whole: 0i64, sse: 0i64, size: raw size_of(s, ty), align: raw align_of(s, ty), ext: 0i64 };
+    if (!(raw is_record(s, ty))) {
+        if (raw is_void(s, ty)) { h.way = Way.Nothing; h.size = 0i64; pass h; }
+        if (m == M_F32 || m == M_F64) { h.sse = 1i64; }
+        else if (m == M_I128) { h.whole = 2i64; }
+        else if (m != M_F80) { h.whole = 1i64; }
+        if (m < 32i64) { h.ext = is (raw is_unsigned(s, ty)) : 1i64 : 2i64; }
+        pass h;
+    }
+    if (s.records[(raw desc(s, ty)).rec.i].transparent) {
+        // As its first member goes.
+        How:one = raw how(s, s.members[s.records[(raw desc(s, ty)).rec.i].first].ty, returned);
+        one.way = Way.Pieces;
+        one.size = h.size;
+        one.align = h.align;
+        pass one;
+    }
+    h.t1 = M_NONE;
+    if (h.size == 0i64) { h.way = Way.Nothing; pass h; }
+    h.way = Way.Memory;
+    if (h.size > 16i64) { pass h; }
+    Halves:c = Halves{ low: Class8.Nothing, high: Class8.Nothing };
+    drop classify_into(s, ty, 0i64, @c);
+    if (c.low == Class8.Memory || c.high == Class8.Memory) { pass h; }
+    if (c.high == Class8.X87Up && c.low != Class8.X87) { pass h; }
+    if (c.low == Class8.X87) {
+        // One of these is returned in a register of its own, and passed on the stack.
+        if (returned && c.high == Class8.X87Up) { h.way = Way.Pieces; h.t1 = M_F80; }
+        pass h;
+    }
+    h.way = Way.Pieces;
+    if (c.low != Class8.Nothing) { h.t1 = raw piece(c.low, is (h.size < 8i64) : h.size : 8i64); }
+    if (c.high != Class8.Nothing) {
+        int64:t = raw piece(c.high, h.size - 8i64);
+        if (h.t1 == M_NONE) { h.t1 = t; h.at1 = 8i64; } else { h.t2 = t; }
+    }
+    if (h.t1 == M_NONE) { h.way = Way.Nothing; pass h; }           // nothing but padding
+    h.whole = (is (raw is_int_m(h.t1)) : 1i64 : 0i64) + (is (raw is_int_m(h.t2)) : 1i64 : 0i64);
+    h.sse = (is (h.t1 > 1000i64) : 1i64 : 0i64) + (is (h.t2 > 1000i64) : 1i64 : 0i64);
+    pass h;
+};
+
+// The registers that are left while a call's arguments are given theirs.
+#[derive(Copy)]
+pub struct:Left = { int64:whole; int64:sse; };
+
+pub func:all_registers = Left(bool:hidden_pointer) pure never fails {
+    pass Left{ whole: is (hidden_pointer) : 5i64 : 6i64, sse: 8i64 };
+};
+
+// Takes the registers for one argument. A struct that finds too few of them goes on the
+// stack whole, and leaves those there are to the arguments after it.
+pub func:take = How(Left->:left, How:wanted) never fails {
+    How:h = wanted;
+    if (h.whole <= left.whole && h.sse <= left.sse) {
+        left.whole -= h.whole;
+        left.sse -= h.sse;
+        pass h;
+    }
+    if (h.way == Way.Pieces) { h.way = Way.Memory; pass h; }
+    // A number takes what's left of its kind: LLVM puts it on the stack when that's nothing.
+    if (h.whole == 2i64) { pass h; }                    // an __int128 isn't split
+    if (h.whole > 0i64) { left.whole = 0i64; }
+    if (h.sse > 0i64) { left.sse = 0i64; }
+    pass h;
+};

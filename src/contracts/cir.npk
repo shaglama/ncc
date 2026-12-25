@@ -57,7 +57,7 @@ pub enum:IOp = {
     Load;               // from `a`; `n` is the alignment
     Store;              // `b` to `a`
     Copy;               // `n` bytes from `b` to `a`; `m` is the alignment of both
-    Clear;              // `n` bytes at `a`; `m` is the alignment
+    Clear;              // `n` bytes at `a`, or `b` if there is one; `m` is the alignment
     Alloca;             // `a` bytes; `n` is the alignment
     StackSave; StackRestore;        // `a`
     // arithmetic
@@ -178,6 +178,11 @@ pub struct:Block = {
 #[derive(Copy)]
 pub struct:Arm = { uint128:low; uint128:high; int64:block; };
 
+// Something to do when a scope is left: give the stack back that a variable-length array
+// took, or call the function that a variable is cleaned up with.
+#[derive(Copy)]
+pub struct:Undo = { int64:outer; int64:decl; };
+
 // The function that's being made.
 pub struct:Cir = {
     List<Ins>:ins;
@@ -187,7 +192,16 @@ pub struct:Cir = {
     List<Pass>:params;
     List<Arm>:arms;
     List<string>:texts;
+    List<int64>:order;  // the blocks, as they're placed
     int64:now;          // the block that steps go to, or 0 after one that ends it
+    int64:ret;          // what it returns, and the second half of that
+    int64:ret2;
+    int64:ret_ext;
+    List<int64>:leaves; // where `break` and `continue` go, innermost last: two blocks and a place in `undo`
+    List<Undo>:undo;
+    int64:undo_now;     // the innermost thing to undo here, or 0
+    int64:held;         // the value of the `a` of an `a ?: c`
+    int64:back;         // where a returned record goes: the slot with its address
 };
 
 // What a function's text names: a declaration, or a string.
@@ -210,6 +224,8 @@ pub func:new_cir = Cir() never fails {
     pass Cir{
         ins: raw list_init::<Ins>(1024i64), blocks: raw list_init::<Block>(128i64), slots: raw list_init::<Slot>(64i64),
         args: raw list_init::<Pass>(64i64), params: raw list_init::<Pass>(16i64), arms: raw list_init::<Arm>(16i64),
-        texts: raw list_init::<string>(4i64), now: 0i64
+        texts: raw list_init::<string>(4i64), order: raw list_init::<int64>(128i64), now: 0i64,
+        ret: 0i64, ret2: 0i64, ret_ext: 0i64, leaves: raw list_init::<int64>(16i64), undo: raw list_init::<Undo>(4i64), undo_now: 0i64,
+        held: 0i64, back: 0i64
     };
 };

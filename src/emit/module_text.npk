@@ -1,0 +1,358 @@
+// The whole file, once it has been read: what's needed of it, as LLVM's text.
+//
+// Something is written out if the linker can see it, or if something that's written out
+// refers to it. A static function that nothing calls isn't, and neither is what only it
+// uses.
+
+mod:module_text;
+
+use "../../.nitpick/lib/nio.npk".*;
+use "../abi/sysv.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./function_text.npk".*;
+
+// --- the end of the file: C17 6.9.2 --------------------------------------------------------------------
+
+func:settle_variable = NIL(Session->:s, int64:d) never fails {
+    Decl:v = s.decls[d];
+    if (v.kind != DKind.Var || !v.tentative || v.defined) { pass NIL; }
+    TypeDesc:t = raw desc(s, v.ty);
+    if (t.kind == TKind.Array && !t.complete) {
+        drop warn(s, v.loc, TYP + 160i64, `nothing says how long "&{raw name_of(s, v.name)}" is, so it has one element`);
+        QT:one = raw array_of(s, t.elem, 1i64);
+        s.decls[d].ty = one;
+    }
+    else if (!(raw is_complete(s, v.ty))) {
+        if (!(raw is_bad(v.ty))) { drop err(s, v.loc, TYP + 142i64, `"&{raw name_of(s, v.name)}" is a "&{raw type_text(s, v.ty)}", whose size isn't known`); }
+        pass NIL;
+    }
+    s.decls[d].defined = true;
+    pass NIL;
+};
+
+pub func:end_of_file = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...s.globals.count) { drop settle_variable(s, s.globals[i].i); }
+    for (int64:i in 0i64...s.globals.count) {
+        Decl:v = s.decls[s.globals[i].i];
+        if (v.alias.i == 0i64) { continue; }
+        DeclId:to = s.syms[v.alias.i].shared;
+        // The other one can go by the name the linker knows.
+        for (int64:k in 0i64...s.globals.count) { if (to.i == 0i64 && s.decls[s.globals[k].i].link_name.i == v.alias.i) { to = s.globals[k]; } }
+        if (to.i == 0i64 || !s.decls[to.i].defined) { drop err(s, v.loc, TYP + 161i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", which isn't defined here`); }
+        else { s.decls[s.globals[i].i].slot = to.i; }
+    }
+    pass NIL;
+};
+
+// --- what's needed -----------------------------------------------------------------------------------------
+
+// Is the definition only for this file's use, with the real one somewhere else? C17 6.7.4p7,
+// and GNU's older rule, by which `extern inline` says so.
+func:only_here_too = bool(Session->:s, Decl:d) never fails {
+    if (d.kind != DKind.Func || d.linkage == Linkage.Internal || !d.is_inline) { pass false; }
+    if (d.gnu_inline || s.opt.std < 17i64) { pass d.is_extern; }
+    pass d.only_inline;
+};
+
+func:has_text = bool(Session->:s, Decl:d) never fails {
+    pass d.body != 0i64 && (s.opt.optimize || d.inline_always || !(raw only_here_too(s, d)));
+};
+
+func:need = NIL(Session->:s, List<int64>->:left, int64:d) never fails {
+    if (s.decls[d].needed) { pass NIL; }
+    s.decls[d].needed = true;
+    pass raw list_push(left, d);
+};
+
+func:mark_needed = NIL(Session->:s) never fails {
+    List<int64>:left = raw list_init::<int64>(64i64);
+    for (int64:i in 0i64...s.globals.count) {
+        int64:n = s.globals[i].i;
+        Decl:d = s.decls[n];
+        bool:here = is (d.kind == DKind.Func) : d.body != 0i64 && !(raw only_here_too(s, d)) : d.defined;
+        if (d.alias.i != 0i64) { here = true; }
+        if (here && (d.linkage != Linkage.Internal || d.used || d.ctor != 0i64 || d.dtor != 0i64)) { drop need(s, @left, n); }
+    }
+    while (left.count > 0i64) unbounded {               // each is on the list once
+        int64:n = left[left.count - 1i64];
+        drop list_truncate(@left, left.count - 1i64);
+        Decl:d = s.decls[n];
+        if (d.alias.i != 0i64) { if (d.slot != 0i64) { drop need(s, @left, d.slot); } continue; }
+        if (d.kind == DKind.Func) {
+            if (!(raw has_text(s, d))) { continue; }
+            Body:b = s.bodies[d.body];
+            for (int64:i in 0i64...b.count) {
+                Ref:r = s.refs[b.first + i];
+                if (r.is_str) { s.strs[r.n].used = true; } else { drop need(s, @left, r.n); }
+            }
+            continue;
+        }
+        if (d.init == 0i64) { continue; }
+        Init:in_it = s.inits[d.init];
+        for (int64:i in 0i64...in_it.count) {
+            Reloc:r = s.relocs[in_it.first + i];
+            pick (r.base) {
+                (Base.Decl) { drop need(s, @left, r.n); },
+                (Base.Str) { s.strs[r.n].used = true; },
+                (Base.Label) { drop need(s, @left, r.fun.i); },
+                (Base.Nothing) { }
+            }
+        }
+    }
+    pass NIL;
+};
+
+// --- data ------------------------------------------------------------------------------------------------------
+
+func:bytes_text = string(Session->:s, int64:at, int64:len) never fails {
+    if (len <= 0i64) { pass ""; }
+    uint8[]:view = s.bytes[at...at + len];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    pass raw quoted(lent);
+};
+
+// A value in pieces: runs of bytes, and addresses between them.
+struct:Pieces = { string:types; string:values; int64:count; };
+
+func:add_piece = NIL(Pieces->:p, string:ty, string:value) never fails {
+    string:comma = is (p.count > 0i64) : ", " : "";
+    p.types = p.types + comma + ty;
+    p.values = p.values + comma + ty + " " + value;
+    p.count += 1i64;
+    pass NIL;
+};
+
+// Bytes from `from` to `to` of what `v` has in it. Zeros at the end are said shortly.
+func:add_run = NIL(Session->:s, Pieces->:p, Init:v, int64:from, int64:to) never fails {
+    if (to <= from) { pass NIL; }
+    int64:stop = is (v.len < to) : v.len : to;
+    while (stop > from && s.bytes[v.at + stop - 1i64] == 0u8) decreases stop { stop -= 1i64; }
+    if (stop < from) { stop = from; }
+    if (to - stop < 16i64) { stop = is (stop == from) : from : to; }
+    if (stop > from) {
+        int64:there = is (v.len < stop) : v.len : stop;
+        string:zeros = "";
+        for (int64:i in there...stop) { zeros = zeros + "\\00"; }
+        drop add_piece(p, `[&{stop - from} x i8]`, `c"&{raw bytes_text(s, v.at + from, there - from)}&{zeros}"`);
+    }
+    if (to > stop) { drop add_piece(p, `[&{to - stop} x i8]`, "zeroinitializer"); }
+    pass NIL;
+};
+
+func:block_name = string(Session->:s, Reloc:r, int64:block) never fails { pass `blockaddress(&{raw global_name(s, r.fun.i)}, %b&{block})`; };
+
+func:address_text = string(Session->:s, Reloc:r) never fails {
+    string:base = "null";
+    pick (r.base) {
+        (Base.Decl) { base = raw global_name(s, r.n); },
+        (Base.Str) { base = `@.str.&{r.n}`; },
+        (Base.Label) { base = raw block_name(s, r, r.n); },
+        (Base.Nothing) { }
+    }
+    if (r.minus != 0i64) {
+        string:apart = `i64 sub (i64 ptrtoint (ptr &{base} to i64), i64 ptrtoint (ptr &{raw block_name(s, r, r.minus)} to i64))`;
+        if (r.add != 0i64) { apart = `i64 add (&{apart}, i64 &{r.add})`; }
+        if (r.size == 8i64) { pass raw after_type(apart); }
+        pass `trunc (&{apart} to i&{r.size * 8i64})`;
+    }
+    if (r.add == 0i64) { pass base; }
+    pass `getelementptr (i8, ptr &{base}, i64 &{r.add})`;
+};
+
+func:after_type = string(string:t) never fails { pass (string_slice(t, 4i64, t.len) ?| "") + ""; };
+
+func:variable_pieces = Pieces(Session->:s, Decl:d) never fails {
+    Pieces:p = Pieces{ types: "", values: "", count: 0i64 };
+    int64:size = raw size_of(s, d.ty);
+    Init:v = s.inits[d.init];
+    int64:at = 0i64;
+    for (int64:i in 0i64...v.count) {
+        Reloc:r = s.relocs[v.first + i];
+        // A union's member can lie over an address that was written before it: the last wins.
+        if (r.offset < at) { continue; }
+        drop add_run(s, @p, v, at, r.offset);
+        drop add_piece(@p, is (r.minus != 0i64) : `i&{r.size * 8i64}` : "ptr", raw address_text(s, r));
+        at = r.offset + r.size;
+    }
+    // A flexible member at the end can be longer than the type is.
+    int64:stop = is (v.len > size) : v.len : size;
+    if (at > stop) { stop = at; }
+    drop add_run(s, @p, v, at, stop);
+    pass p;
+};
+
+func:is_fixed = bool(Session->:s, QT:ty) never fails {
+    QT:t = ty;
+    while (raw is_array(s, t)) unbounded {              // a type is no deeper than it was written
+        if (raw has_q(t, Q_VOLATILE)) { pass false; }
+        if (raw has_q(t, Q_CONST)) { pass true; }
+        t = raw elem_of(s, t);
+    }
+    pass raw has_q(t, Q_CONST) && !(raw has_q(t, Q_VOLATILE));
+};
+
+func:look = string(Session->:s, Decl:d, bool:here) never fails {
+    string:t = "";
+    if (d.visibility == Visibility.Hidden || d.visibility == Visibility.Internal) { t = "hidden "; }
+    if (d.visibility == Visibility.Protected) { t = "protected "; }
+    // Nothing from elsewhere can take its place.
+    if (here && (!s.opt.pic || s.opt.pie) && !d.weak && d.linkage != Linkage.Internal) { t = "dso_local " + t; }
+    if (!here && !s.opt.pic && !d.weak) { t = "dso_local " + t; }
+    pass t;
+};
+
+pub func:object_align = int64(Session->:s, Decl:d) never fails {
+    int64:a = raw align_of(s, d.ty);
+    if (d.align > a) { a = d.align; }
+    if (raw is_array(s, d.ty) && raw is_complete(s, d.ty) && raw size_of(s, d.ty) >= 16i64 && a < 16i64 && d.align == 0i64) { a = 16i64; }
+    pass is (a < 1i64) : 1i64 : a;
+};
+
+func:variable_text = string(Session->:s, int64:n) never fails {
+    Decl:d = s.decls[n];
+    string:place = is (d.section.i != 0i64) : `, section "&{raw quoted(raw name_of(s, d.section))}"` : "";
+    string:tls = is (d.tls) : "thread_local " : "";
+    if (!d.defined) {
+        string:weak = is (d.weak) : "extern_weak " : "external ";
+        string:ty = is (raw is_complete(s, d.ty)) : `[&{raw size_of(s, d.ty)} x i8]` : "[0 x i8]";
+        int64:a = is (raw is_complete(s, d.ty)) : raw align_of(s, d.ty) : 1i64;
+        if (raw is_array(s, d.ty) && !(raw is_complete(s, d.ty))) { a = raw align_of(s, raw elem_of(s, d.ty)); }
+        pass `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, false)}&{tls}global &{ty}, align &{is (a < 1i64) : 1i64 : a}` + "\n";
+    }
+    string:weak = is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "");
+    Pieces:p = raw variable_pieces(s, d);
+    string:kind = is (raw is_fixed(s, d.ty)) : "constant " : "global ";
+    string:value = is (p.count == 1i64) : p.values + "" : `<{ &{p.types} }> <{ &{p.values} }>`;
+    if (p.count == 0i64) { value = "[0 x i8] zeroinitializer"; }
+    pass `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, true)}&{tls}&{kind}&{value}&{place}, align &{raw object_align(s, d)}` + "\n";
+};
+
+// --- functions ---------------------------------------------------------------------------------------------------
+
+func:signature = string(Session->:s, int64:n) never fails {
+    TypeDesc:d = raw desc(s, s.decls[n].ty);
+    How:back = raw how(s, d.elem, true);
+    string:t = "(";
+    int64:count = 0i64;
+    if (back.way == Way.Memory) { t = t + `ptr sret([&{back.size} x i8]) align &{back.align}`; count = 1i64; }
+    Left:left = raw all_registers(back.way == Way.Memory);
+    if (d.proto != Proto.Open) {
+        for (int64:i in 0i64...d.count) {
+            How:h = raw take(@left, raw how(s, s.params[d.first + i], false));
+            string:one = "";
+            if (h.way == Way.Nothing) { continue; }
+            Pass:p = raw plain_pass(h.t1);
+            p.ext = h.ext;
+            if (h.way == Way.Memory) { p.ty = M_PTR; p.byval = h.size; p.align = is (h.align < 8i64) : 8i64 : h.align; }
+            one = raw pass_text(p);
+            if (h.way == Way.Pieces && h.t2 != M_NONE) { one = one + ", " + raw machine_name(h.t2); }
+            t = t + (is (count > 0i64) : ", " : "") + one;
+            count += 1i64;
+        }
+    }
+    if (d.proto != Proto.Fixed) { t = t + (is (count > 0i64) : ", ..." : "..."); }
+    string:ret = is (back.way == Way.Memory || back.way == Way.Nothing) : "void" : raw pair_name(back.t1, is (back.way == Way.Pieces) : back.t2 : M_NONE);
+    if (back.ext != 0i64) { ret = (is (back.ext == 1i64) : "zeroext " : "signext ") + ret; }
+    pass ret + " " + raw global_name(s, n) + t + ")";
+};
+
+func:plain_pass = Pass(int64:ty) never fails { pass Pass{ val: 0i64, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64 }; };
+
+func:write_code = NIL(Session->:s, NioW->:out, Body:b) {
+    int64:at = b.at;
+    while (at < b.at + b.len) decreases b.at + b.len - at {
+        int64:stop = is (at + 65536i64 < b.at + b.len) : at + 65536i64 : b.at + b.len;
+        uint8[]:view = s.code[at...stop];
+        string:lent = string_from_bytes(view.ptr, view.len);
+        relay nio_put(out, lent);
+        at = stop;
+    }
+    pass NIL;
+};
+
+// --- the lists that LLVM wants ------------------------------------------------------------------------------------
+
+func:write_callers = NIL(Session->:s, NioW->:out, string:name, bool:at_start) {
+    string:t = "";
+    int64:count = 0i64;
+    for (int64:i in 0i64...s.globals.count) {
+        Decl:d = s.decls[s.globals[i].i];
+        int64:turn = is (at_start) : d.ctor : d.dtor;
+        if (turn == 0i64 || d.body == 0i64) { continue; }
+        t = t + (is (count > 0i64) : ", " : "") + `{ i32, ptr, ptr } { i32 &{turn}, ptr &{raw global_name(s, s.globals[i].i)}, ptr null }`;
+        count += 1i64;
+    }
+    if (count == 0i64) { pass NIL; }
+    pass relay nio_put(out, `@&{name} = appending global [&{count} x { i32, ptr, ptr }] [&{t}]` + "\n");
+};
+
+func:write_used = NIL(Session->:s, NioW->:out) {
+    string:t = "";
+    int64:count = 0i64;
+    for (int64:i in 0i64...s.globals.count) {
+        Decl:d = s.decls[s.globals[i].i];
+        if (!d.used || !d.defined) { continue; }
+        t = t + (is (count > 0i64) : ", " : "") + "ptr " + raw global_name(s, s.globals[i].i);
+        count += 1i64;
+    }
+    if (count == 0i64) { pass NIL; }
+    pass relay nio_put(out, `@llvm.compiler.used = appending global [&{count} x ptr] [&{t}], section "llvm.metadata"` + "\n");
+};
+
+pub func:write_module = NIL(Session->:s, NioW->:out) {
+    drop mark_needed(s);
+    relay nio_put(out, `source_filename = "&{raw quoted(raw name_of(s, s.files[s.main_file.i].name))}"` + "\n");
+    relay nio_put(out, `target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"` + "\n");
+    relay nio_put(out, `target triple = "x86_64-unknown-linux-gnu"` + "\n\n");
+    for (int64:i in 0i64...s.file_asm.count) { relay nio_put(out, `module asm "&{raw quoted(raw name_of(s, s.file_asm[i]))}"` + "\n"); }
+    for (int64:i in 1i64...s.strs.count) {
+        StrLit:x = s.strs[i];
+        if (x.used) { relay nio_put(out, `@.str.&{i} = private unnamed_addr constant [&{x.len} x i8] c"&{raw bytes_text(s, x.at, x.len)}", align &{x.width}` + "\n"); }
+    }
+    for (int64:i in 0i64...s.globals.count) {
+        int64:n = s.globals[i].i;
+        Decl:d = s.decls[n];
+        if (!d.needed) { continue; }
+        if (d.alias.i != 0i64) {
+            string:kind = is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "");
+            string:ty = is (d.kind == DKind.Func) : "void ()" : `[&{raw size_of(s, d.ty)} x i8]`;
+            relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}alias &{ty}, ptr &{raw global_name(s, d.slot)}` + "\n");
+        }
+        else if (d.kind == DKind.Var) { relay nio_put(out, raw variable_text(s, n)); }
+    }
+    relay write_callers(s, out, "llvm.global_ctors", true);
+    relay write_callers(s, out, "llvm.global_dtors", false);
+    relay write_used(s, out);
+    for (int64:i in 0i64...s.globals.count) {
+        int64:n = s.globals[i].i;
+        Decl:d = s.decls[n];
+        if (!d.needed || d.kind != DKind.Func || d.alias.i != 0i64) { continue; }
+        if (raw has_text(s, d)) {
+            string:kind = "";
+            if (d.linkage == Linkage.Internal) { kind = "internal "; }
+            else if (raw only_here_too(s, d)) { kind = "available_externally "; }
+            else if (d.weak) { kind = "weak "; }
+            relay nio_put(out, "\n" + `define &{kind}&{raw look(s, d, true)}`);
+            relay write_code(s, out, s.bodies[d.body]);
+            continue;
+        }
+        relay nio_put(out, "\n" + `declare &{is (d.weak) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n)}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}` + "\n");
+    }
+    string:plain_calls = is (s.opt.no_builtin) : ` "no-builtins"` : "";
+    relay nio_put(out, "\n" + `attributes #0 = { nounwind uwtable "no-trapping-math"="true" "target-cpu"="x86-64"&{plain_calls} }` + "\n");
+    string:flags = `!0 = !{i32 1, !"wchar_size", i32 4}` + "\n" + `!1 = !{i32 7, !"uwtable", i32 2}` + "\n";
+    string:list = "!0, !1";
+    if (s.opt.pic) { flags = flags + `!2 = !{i32 8, !"PIC Level", i32 2}` + "\n"; list = list + ", !2"; }
+    if (s.opt.pie) { flags = flags + `!3 = !{i32 7, !"PIE Level", i32 2}` + "\n"; list = list + ", !3"; }
+    relay nio_put(out, "\n" + `!llvm.module.flags = !{&{list}}` + "\n" + `!llvm.ident = !{!4}` + "\n" + `&{flags}!4 = !{!"ncc"}` + "\n");
+    pass NIL;
+};

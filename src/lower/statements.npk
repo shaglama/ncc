@@ -1,0 +1,280 @@
+// From statements to steps: C17 6.8.
+
+mod:statements;
+
+use "../abi/sysv.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/operators.npk".*;
+use "../sema/types.npk".*;
+use "./asm.npk".*;
+use "./build.npk".*;
+use "./calls.npk".*;
+use "./values.npk".*;
+
+pub func:block_of = int64(Session->:s, int64:label) never fails {
+    if (s.labels[label].block == 0i64) {
+        int64:b = raw new_block(s);
+        s.labels[label].block = b;
+    }
+    pass s.labels[label].block;
+};
+
+// --- leaving a scope that has something to undo ------------------------------------------------------
+//
+// Each such thing knows the one around it, so what's around a place is a chain. Leaving
+// goes up it, as far as where the way leads.
+
+func:undo_one = NIL(Session->:s, int64:u) never fails {
+    int64:d = s.cir.undo[u].decl;
+    if (raw is_variable(s, s.decls[d].ty)) {
+        int64:saved = raw load_m(s, M_PTR, raw slot_address(s, s.decls[d].init), 8i64, false);
+        discard(raw op2(s, IOp.StackRestore, M_NONE, saved, 0i64));
+        pass NIL;
+    }
+    int64:at = raw slot_address(s, raw slot_for(s, d));
+    pass raw call_with_address(s, s.decls[d].cleanup, at);
+};
+
+pub func:undo_to = NIL(Session->:s, int64:stop) never fails {
+    int64:u = s.cir.undo_now;
+    while (u != stop && u != 0i64) unbounded {          // the chain ends
+        drop undo_one(s, u);
+        u = s.cir.undo[u].outer;
+    }
+    pass NIL;
+};
+
+// What two places have in common.
+func:shared_undo = int64(Session->:s, int64:a, int64:b) never fails {
+    int64:x = a;
+    int64:y = b;
+    // Each was made after the one around it.
+    while (x != y) unbounded { if (x > y) { x = s.cir.undo[x].outer; } else { y = s.cir.undo[y].outer; } }
+    pass x;
+};
+
+func:needs_undo = bool(Session->:s, int64:d) never fails {
+    pass !s.decls[d].lasting && (s.decls[d].cleanup.i != 0i64 || raw is_variable(s, s.decls[d].ty));
+};
+
+// Which thing is around each label, before any goto needs to know. The walk is the one
+// that lowering does. The answer is what's around whatever comes after.
+func:place_labels = int64(Session->:s, StmtId:first, int64:around) never fails {
+    int64:now = around;
+    StmtId:i = first;
+    while (i.i != 0i64) unbounded {             // the chain ends
+        Stmt:st = s.stmts[i.i];
+        pick (st.op) {
+            (SOp.Local) {
+                if (raw needs_undo(s, st.n)) {
+                    drop list_push(@s.cir.undo, Undo{ outer: now, decl: st.n });
+                    now = s.cir.undo.count - 1i64;
+                    s.decls[st.n].body = now;
+                }
+            },
+            (SOp.Labeled) { s.labels[st.label.i].scope = now; },
+            (*) { }
+        }
+        int64:first_part = raw place_labels(s, st.s1, now);
+        // What a `for` declares is around its body too.
+        discard(raw place_labels(s, st.s2, is (st.op == SOp.For) : first_part : now));
+        i = st.next;
+    }
+    pass now;
+};
+
+pub func:prepare_labels = NIL(Session->:s, StmtId:body) never fails {
+    // Most functions have nothing to undo.
+    bool:some = false;
+    for (int64:i in 1i64...s.stmts.count) { if (s.stmts[i].op == SOp.Local && raw needs_undo(s, s.stmts[i].n)) { some = true; } }
+    if (some) { discard(raw place_labels(s, body, 0i64)); }
+    pass NIL;
+};
+
+// --- variables ------------------------------------------------------------------------------------------
+
+func:local = NIL(Session->:s, Stmt:st) never fails {
+    Decl:d = s.decls[st.n];
+    if (d.lasting) { pass NIL; }
+    int64:slot = raw slot_for(s, st.n);
+    if (raw is_variable(s, d.ty)) {
+        int64:keep = raw new_slot(s, 8i64, 8i64, M_PTR, 0i64);
+        s.decls[st.n].init = keep;
+        int64:top = raw op2(s, IOp.StackSave, M_PTR, 0i64, 0i64);
+        drop store_m(s, raw slot_address(s, keep), top, 8i64, false);
+        ExprId:size = raw size_expr(s, d.ty, d.loc);
+        Ins:a = raw step(IOp.Alloca, M_PTR, raw value(s, size), 0i64);
+        a.n = is (d.align > 16i64) : d.align : 16i64;
+        drop store_m(s, raw slot_address(s, slot), raw add(s, a), 8i64, false);
+        if (st.item == -1i64) {
+            Ins:z = raw step(IOp.Clear, M_NONE, raw load_m(s, M_PTR, raw slot_address(s, slot), 8i64, false), raw value(s, size));
+            z.m = a.n;
+            discard(raw add(s, z));
+        }
+    }
+    else if (st.item != 0i64) {
+        Place:p = Place{ at: raw slot_address(s, slot), ty: raw unqual(d.ty), align: s.cir.slots[slot].align, width: 0i64, bit: 0i64 };
+        drop fill_place(s, p, st.item);
+    }
+    if (raw needs_undo(s, st.n)) { s.cir.undo_now = s.decls[st.n].body; }
+    pass NIL;
+};
+
+// --- switch ------------------------------------------------------------------------------------------------
+
+func:switch_to = NIL(Session->:s, Stmt:st) never fails {
+    int64:v = raw value(s, st.a);
+    int64:m = raw type_m(s, v);
+    int64:done = raw new_block(s);
+    int64:otherwise = is (st.label.i != 0i64) : raw block_of(s, st.label.i) : done;
+    // LLVM's has no ranges: short ones are written out, and long ones are looked at first.
+    List<Arm>:arms = raw list_init::<Arm>(16i64);
+    int64:i = st.n;
+    while (i != 0i64) unbounded {               // the chain ends
+        Case:c = s.cases[i];
+        i = c.next;
+        int64:to = raw block_of(s, c.label.i);
+        if (c.high -% c.low < 64u128) {
+            uint128:k = c.low;
+            while (k != c.high) unbounded { drop list_push(@arms, Arm{ low: k, high: k, block: to }); k = k +% 1u128; }
+            drop list_push(@arms, Arm{ low: k, high: k, block: to });
+            continue;
+        }
+        int64:from_low = raw op2(s, IOp.Sub, m, v, raw const_m(s, m, c.low));
+        s.cir.ins[from_low].wraps = true;
+        int64:next = raw new_block(s);
+        drop go_if(s, raw compare_m(s, Test.Ule, from_low, raw const_m(s, m, c.high -% c.low)), to, next);
+        drop start_block(s, next);
+    }
+    Ins:w = raw step(IOp.Switch, M_NONE, v, 0i64);
+    w.n = s.cir.arms.count;
+    w.count = arms.count;
+    w.m = otherwise;
+    for (int64:k in 0i64...arms.count) { drop list_push(@s.cir.arms, arms[k]); }
+    drop end_with(s, w);
+    drop push_leave(s, done, -1i64);
+    drop statements(s, st.s1);
+    drop pop_leave(s);
+    drop start_block(s, done);
+    pass NIL;
+};
+
+// Where `break` goes, and `continue`: -1 is for one that goes wherever it went before.
+func:push_leave = NIL(Session->:s, int64:brk, int64:cont) never fails {
+    int64:n = s.cir.leaves.count;
+    int64:c = cont;
+    int64:c_undo = s.cir.undo_now;
+    if (cont == -1i64 && n > 0i64) { c = s.cir.leaves[n - 2i64]; c_undo = s.cir.leaves[n - 1i64]; }
+    drop list_push(@s.cir.leaves, brk);
+    drop list_push(@s.cir.leaves, s.cir.undo_now);
+    drop list_push(@s.cir.leaves, c);
+    drop list_push(@s.cir.leaves, c_undo);
+    pass NIL;
+};
+
+func:pop_leave = NIL(Session->:s) never fails { pass raw list_truncate(@s.cir.leaves, s.cir.leaves.count - 4i64); };
+
+// --- all of them ------------------------------------------------------------------------------------------------
+
+func:loop_of = NIL(Session->:s, Stmt:st) never fails {
+    int64:top = raw new_block(s);
+    int64:body = raw new_block(s);
+    int64:step_block = raw new_block(s);
+    int64:done = raw new_block(s);
+    ExprId:cond = st.a;
+    StmtId:inside = is (st.op == SOp.For) : st.s2 : st.s1;
+    if (st.op == SOp.For) {
+        // What it declares lasts as long as the loop does.
+        StmtId:i = st.s1;
+        while (i.i != 0i64) unbounded { drop one(s, s.stmts[i.i]); i = s.stmts[i.i].next; }      // the chain ends
+    }
+    if (st.op == SOp.DoWhile) { drop go_to(s, body); }
+    else {
+        drop start_block(s, top);
+        if (cond.i != 0i64) { drop branch(s, cond, body, done); }
+    }
+    drop start_block(s, body);
+    drop push_leave(s, done, step_block);
+    drop statements(s, inside);
+    drop pop_leave(s);
+    drop start_block(s, step_block);
+    if (st.op == SOp.DoWhile) { drop branch(s, cond, body, done); }
+    else {
+        if (st.b.i != 0i64) { discard(raw value(s, st.b)); }
+        drop go_to(s, top);
+    }
+    pass raw start_block(s, done);
+};
+
+func:choice_of = NIL(Session->:s, Stmt:st) never fails {
+    int64:yes = raw new_block(s);
+    int64:done = raw new_block(s);
+    int64:no = is (st.s2.i != 0i64) : raw new_block(s) : done;
+    drop branch(s, st.a, yes, no);
+    drop start_block(s, yes);
+    drop statements(s, st.s1);
+    if (st.s2.i != 0i64) {
+        drop go_to(s, done);
+        drop start_block(s, no);
+        drop statements(s, st.s2);
+    }
+    pass raw start_block(s, done);
+};
+
+func:one = NIL(Session->:s, Stmt:st) never fails {
+    pick (st.op) {
+        (SOp.Empty) { },
+        (SOp.Expr) { discard(raw value(s, st.a)); },
+        (SOp.Block) { drop statements(s, st.s1); },
+        (SOp.Local) { drop local(s, st); },
+        (SOp.If) { drop choice_of(s, st); },
+        (SOp.While, SOp.DoWhile, SOp.For) {
+            int64:outer = s.cir.undo_now;
+            drop loop_of(s, st);
+            drop undo_to(s, outer);
+            s.cir.undo_now = outer;
+        },
+        (SOp.Switch) { drop switch_to(s, st); },
+        (SOp.Labeled) {
+            drop start_block(s, raw block_of(s, st.label.i));
+            if (s.labels[st.label.i].taken) { s.cir.blocks[s.cir.now].taken = true; }
+            drop statements(s, st.s1);
+        },
+        (SOp.Goto) {
+            drop undo_to(s, raw shared_undo(s, s.cir.undo_now, s.labels[st.label.i].scope));
+            drop go_to(s, raw block_of(s, st.label.i));
+        },
+        (SOp.GotoValue) { drop end_with(s, raw step(IOp.IndirectBr, M_NONE, raw value(s, st.a), 0i64)); },
+        (SOp.Break, SOp.Continue) {
+            int64:n = s.cir.leaves.count - (is (st.op == SOp.Break) : 4i64 : 2i64);
+            drop undo_to(s, s.cir.leaves[n + 1i64]);
+            drop go_to(s, s.cir.leaves[n]);
+        },
+        (SOp.Return) { drop return_value(s, st.a); },
+        (SOp.Asm) { drop asm_steps(s, st.n); },
+        (SOp.VlaSize) {
+            int64:v = raw value(s, st.a);
+            drop store_m(s, raw slot_address(s, raw slot_for(s, st.n)), v, 8i64, false);
+        }
+    }
+    pass NIL;
+};
+
+// A chain of them. What they had to undo is undone at the end.
+pub func:statements = NIL(Session->:s, StmtId:first) never fails {
+    int64:outer = s.cir.undo_now;
+    StmtId:i = first;
+    while (i.i != 0i64) unbounded {             // the chain ends
+        drop one(s, s.stmts[i.i]);
+        i = s.stmts[i.i].next;
+    }
+    if (s.cir.now != 0i64) { drop undo_to(s, outer); }
+    s.cir.undo_now = outer;
+    pass NIL;
+};

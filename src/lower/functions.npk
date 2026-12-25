@@ -1,4 +1,97 @@
+// A function from its tree to its steps, and those to text.
+
 mod:functions;
+
+use "../abi/sysv.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
-pub func:lower_function = NIL(Session->:_~s, DeclId:_~f, StmtId:_~body) never fails { pass NIL; };
+use "../emit/function_text.npk".*;
+use "../sema/types.npk".*;
+use "../source/intern.npk".*;
+use "./build.npk".*;
+use "./calls.npk".*;
+use "./statements.npk".*;
+use "./values.npk".*;
+use "./verify.npk".*;
+
+func:fresh_code = NIL(Session->:s) never fails {
+    drop list_clear(@s.cir.ins); drop list_push(@s.cir.ins, BLANK_INS);
+    drop list_clear(@s.cir.blocks); drop list_push(@s.cir.blocks, Block{ first: 0i64, stop: 0i64, placed: false, reached: false, taken: false });
+    drop list_clear(@s.cir.slots); drop list_push(@s.cir.slots, Slot{ size: 0i64, align: 1i64, ty: 0i64, decl: 0i64 });
+    drop list_clear(@s.cir.args); drop list_clear(@s.cir.params); drop list_clear(@s.cir.arms); drop list_clear(@s.cir.texts);
+    drop list_clear(@s.cir.order); drop list_clear(@s.cir.leaves);
+    drop list_clear(@s.cir.undo); drop list_push(@s.cir.undo, Undo{ outer: 0i64, decl: 0i64 });
+    s.cir.now = 0i64; s.cir.undo_now = 0i64; s.cir.held = 0i64; s.cir.back = 0i64;
+    pass NIL;
+};
+
+func:new_param = int64(Session->:s, int64:ty) never fails {
+    Ins:i = raw step(IOp.Param, ty, 0i64, 0i64);
+    i.n = s.cir.params.count;
+    drop list_push(@s.cir.params, raw pass_of(0i64, ty));
+    pass raw add(s, i);
+};
+
+// Takes one parameter in and puts it in its slot, where the function works with it.
+func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fails {
+    QT:ty = raw unqual(s.decls[d.i].ty);
+    QT:arrives = is (old_style) : raw default_promoted(s, ty) : ty;
+    How:h = raw take(left, raw how(s, arrives, false));
+    int64:slot = raw slot_for(s, d.i);
+    int64:align = s.cir.slots[slot].align;
+    int64:at = raw slot_address(s, slot);
+    pick (h.way) {
+        (Way.Nothing) { },
+        (Way.Plain) {
+            int64:v = raw new_param(s, h.t1);
+            s.cir.params[s.cir.params.count - 1i64].ext = h.ext;
+            drop store_m(s, at, raw converted_m(s, v, arrives, ty), align, false);
+        },
+        (Way.Pieces) {
+            // Whole pieces, which can be longer than the struct is.
+            int64:room = is (h.size % 8i64 == 0i64) : at : raw slot_address(s, raw new_slot(s, 16i64, 16i64, 0i64, 0i64));
+            drop store_m(s, raw offset_m(s, room, h.at1), raw new_param(s, h.t1), 8i64, false);
+            if (h.t2 != M_NONE) { drop store_m(s, raw offset_m(s, room, h.at2), raw new_param(s, h.t2), 8i64, false); }
+            drop copy_bytes(s, at, room, h.size, align, false);
+        },
+        (Way.Memory) {
+            int64:from = raw new_param(s, M_PTR);
+            int64:n = s.cir.params.count - 1i64;
+            s.cir.params[n].byval = h.size;
+            s.cir.params[n].align = raw stack_align(h.align);
+            drop copy_bytes(s, at, from, h.size, align, false);
+        }
+    }
+    pass NIL;
+};
+
+pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
+    drop fresh_code(s);
+    drop start_block(s, raw new_block(s));
+    QT:ret = raw unqual(raw elem_of(s, s.decls[f.i].ty));
+    How:back = raw how(s, ret, true);
+    if (back.way == Way.Memory) {
+        int64:p = raw new_param(s, M_PTR);
+        s.cir.params[0i64].sret = back.size;
+        s.cir.params[0i64].align = back.align;
+        s.cir.back = raw new_slot(s, 8i64, 8i64, M_PTR, 0i64);
+        drop store_m(s, raw slot_address(s, s.cir.back), p, 8i64, false);
+    }
+    s.cir.ret = is (back.way == Way.Memory || back.way == Way.Nothing) : M_NONE : back.t1;
+    s.cir.ret2 = is (back.way == Way.Pieces) : back.t2 : M_NONE;
+    s.cir.ret_ext = back.ext;
+    Left:left = raw all_registers(back.way == Way.Memory);
+    for (int64:i in 0i64...s.param_count) { drop receive(s, s.pdecls[s.first_param + i], @left, s.decls[f.i].old_style); }
+    drop prepare_labels(s, body);
+    drop statements(s, body);
+    // Off the end: main returns 0, and for others there's no telling, so it's 0 too.
+    if (s.cir.now != 0i64) { drop return_value(s, NO_EXPR); }
+    if (s.stopped) { pass NIL; }
+    drop find_reached(s);
+    drop verify(s, f);
+    pass raw write_function(s, f);
+};

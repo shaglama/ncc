@@ -9,6 +9,7 @@ use "./contracts/handles.npk".*;
 use "./contracts/session.npk".*;
 use "./contracts/source.npk".*;
 use "./driver/predefined.npk".*;
+use "./emit/module_text.npk".*;
 use "./parse/builtins.npk".*;
 use "./parse/declaration.npk".*;
 use "./parse/tokens.npk".*;
@@ -177,10 +178,17 @@ func:main = int32(cstring[]:argv) {
     SymId:name = raw intern(@s, job.input);
     s.opt.keep_pragmas = job.only_pp;
     drop start_main(@s, raw add_file(@s, name, name, content, -1i64, false, NO_LOC));
-    NioW:out = raw nio_stdout();
-    if (job.only_pp) { emit_preprocessed(@s, @out, job.marks) ?! CannotWrite; }
-    else { drop translation_unit(@s); }
-    nio_end(@out) ?! CannotWrite;
+    if (!job.only_pp) {
+        drop translation_unit(@s);
+        drop end_of_file(@s);
+    }
+    if (job.only_pp || !job.only_check && s.errors == 0i64) {
+        // Only now: a file with a mistake in it leaves no output behind.
+        NioW:out = is (job.output.len == 0i64 || raw job.output.eq("-")) : raw nio_stdout() : nio_create(to_cstring(job.output) ?! CannotWrite, NioEnding.Lf) ?! CannotWrite;
+        out.mode = NioMode.Full;
+        if (job.only_pp) { emit_preprocessed(@s, @out, job.marks) ?! CannotWrite; } else { write_module(@s, @out) ?! CannotWrite; }
+        nio_end(@out) ?! CannotWrite;
+    }
     nio_end(@s.err) ?! CannotWrite;
     exit is (s.errors > 0i64) : EXIT_SOURCE : EXIT_OK;
 };

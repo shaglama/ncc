@@ -1,0 +1,86 @@
+// What has to be true of every function's steps before they're written out. It's never
+// the C that's wrong when one of these isn't so: it's ncc.
+
+mod:verify;
+
+use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+
+func:ends = bool(IOp:op) pure never fails {
+    pick (op) {
+        (IOp.Br, IOp.CondBr, IOp.Switch, IOp.IndirectBr, IOp.Ret, IOp.Unreachable) { pass true; },
+        (*) { pass false; }
+    }
+};
+
+// Marks the blocks that there's a way to. The others aren't written.
+pub func:find_reached = NIL(Session->:s) never fails {
+    List<int64>:left = raw list_init::<int64>(32i64);
+    drop list_push(@left, 1i64);
+    s.cir.blocks[1i64].reached = true;
+    // A block whose address is taken can be reached from anywhere.
+    for (int64:i in 1i64...s.cir.blocks.count) {
+        if (s.cir.blocks[i].taken && !s.cir.blocks[i].reached) { s.cir.blocks[i].reached = true; drop list_push(@left, i); }
+    }
+    while (left.count > 0i64) unbounded {       // each block goes on the list once
+        int64:b = left[left.count - 1i64];
+        drop list_truncate(@left, left.count - 1i64);
+        if (s.cir.blocks[b].stop == 0i64) { continue; }
+        Ins:e = s.cir.ins[s.cir.blocks[b].stop - 1i64];
+        if (e.op == IOp.Br || e.op == IOp.CondBr) { drop reach(s, @left, e.n); }
+        if (e.op == IOp.CondBr || e.op == IOp.Switch) { drop reach(s, @left, e.m); }
+        if (e.op == IOp.Switch) { for (int64:i in 0i64...e.count) { drop reach(s, @left, s.cir.arms[e.n + i].block); } }
+    }
+    pass NIL;
+};
+
+func:reach = NIL(Session->:s, List<int64>->:left, int64:b) never fails {
+    if (s.cir.blocks[b].reached) { pass NIL; }
+    s.cir.blocks[b].reached = true;
+    pass raw list_push(left, b);
+};
+
+func:broken = NIL(Session->:s, DeclId:f, int64:at, string:what) never fails {
+    pass raw fatal(s, s.decls[f.i].loc, GEN + 1i64, `ncc made a mistake in "&{raw name_of(s, s.decls[f.i].name)}", at step &{at}: &{what}`);
+};
+
+func:same_types = bool(Session->:s, int64:a, int64:b) never fails { pass s.cir.ins[a].ty == s.cir.ins[b].ty; };
+
+pub func:verify = NIL(Session->:s, DeclId:f) never fails {
+    for (int64:o in 0i64...s.cir.order.count) {
+        int64:b = s.cir.order[o];
+        Block:k = s.cir.blocks[b];
+        if (!k.reached) { continue; }
+        if (k.stop <= k.first) { pass raw broken(s, f, k.first, "a block with nothing in it"); }
+        for (int64:i in k.first...k.stop) {
+            Ins:x = s.cir.ins[i];
+            if ((raw ends(x.op)) != (i == k.stop - 1i64)) { pass raw broken(s, f, i, "a block that ends in the middle, or not at all"); }
+            // A value is made before it's used.
+            if (x.a >= i || x.b >= i || x.c >= i) { pass raw broken(s, f, i, "a value that isn't there yet"); }
+            pick (x.op) {
+                (IOp.Load) { if (s.cir.ins[x.a].ty != M_PTR) { pass raw broken(s, f, i, "a load from what's no address"); } },
+                (IOp.Store) { if (s.cir.ins[x.a].ty != M_PTR || s.cir.ins[x.b].ty == M_NONE) { pass raw broken(s, f, i, "a store to what's no address, or of nothing"); } },
+                (IOp.Copy) { if (s.cir.ins[x.a].ty != M_PTR || s.cir.ins[x.b].ty != M_PTR) { pass raw broken(s, f, i, "a copy to or from what's no address"); } },
+                (IOp.Clear, IOp.Offset, IOp.Index) { if (s.cir.ins[x.a].ty != M_PTR) { pass raw broken(s, f, i, "an address that isn't one"); } },
+                (IOp.Add, IOp.Sub, IOp.Mul, IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr) {
+                    if (!(raw is_int_m(x.ty)) || s.cir.ins[x.a].ty != x.ty || s.cir.ins[x.b].ty != x.ty) { pass raw broken(s, f, i, "whole numbers that don't go together"); }
+                },
+                (IOp.FAdd, IOp.FSub, IOp.FMul, IOp.FDiv) {
+                    if (!(raw is_float_m(x.ty)) || s.cir.ins[x.a].ty != x.ty || s.cir.ins[x.b].ty != x.ty) { pass raw broken(s, f, i, "floating-point numbers that don't go together"); }
+                },
+                (IOp.ICmp, IOp.FCmp) { if (!(raw same_types(s, x.a, x.b))) { pass raw broken(s, f, i, "a comparison of two kinds"); } },
+                (IOp.Choose) { if (s.cir.ins[x.a].ty != M_I1 || !(raw same_types(s, x.b, x.c))) { pass raw broken(s, f, i, "a choice between two kinds"); } },
+                (IOp.Trunc) { if (!(raw is_int_m(x.ty)) || s.cir.ins[x.a].ty <= x.ty) { pass raw broken(s, f, i, "a cut that isn't one"); } },
+                (IOp.ZExt, IOp.SExt) { if (!(raw is_int_m(s.cir.ins[x.a].ty)) || s.cir.ins[x.a].ty >= x.ty) { pass raw broken(s, f, i, "an extension that isn't one"); } },
+                (IOp.CondBr) { if (s.cir.ins[x.a].ty != M_I1) { pass raw broken(s, f, i, "a condition that's neither true nor false"); } },
+                (IOp.Ret) { if (x.ty != s.cir.ret || x.ty2 != s.cir.ret2 || x.ty != M_NONE && s.cir.ins[x.a].ty != x.ty) { pass raw broken(s, f, i, "a return of the wrong kind"); } },
+                (*) { }
+            }
+        }
+    }
+    pass NIL;
+};
