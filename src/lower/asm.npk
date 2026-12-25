@@ -99,7 +99,7 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, Loc:loc) never fails {
         if (c == 61u8 || c == 37u8 || c == 42u8 || c == 63u8 || c == 33u8) { continue; }      // = % * ? !
         if (c == 43u8) { w.both = true; continue; }
         if (c == 38u8) { early = true; continue; }
-        if (c == 44u8) { break; }                               // the first alternative is enough
+        if (c == 44u8 || c == 35u8) { break; }                               // the first alternative is enough
         if (raw digits_at(c)) {
             w.tied = true;
             w.text = raw text_of(s, o.at + i - 1i64, 1i64);
@@ -112,6 +112,8 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, Loc:loc) never fails {
             (109u8, 111u8, 86u8) { w.memory = true; },
             (105u8, 110u8, 73u8, 74u8, 75u8, 76u8, 77u8, 78u8, 79u8, 101u8, 90u8) { immediate = true; },
             (120u8) { w.text = "x"; reg = true; },
+            (88u8) { w.text = "X"; reg = true; },
+            (115u8) { immediate = true; },
             (116u8) { w.text = "{st}"; reg = true; },
             (117u8) { w.text = "{st(1)}"; reg = true; },
             (102u8) { w.text = "f"; reg = true; },

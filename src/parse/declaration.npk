@@ -40,6 +40,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     v.is_extern = p.storage == Storage.Extern;
     v.only_inline = p.is_inline && p.storage != Storage.Extern;
     v.is_register = p.storage == Storage.Register;
+    v.transparent = a.transparent;
     pass v;
 };
 
@@ -61,7 +62,7 @@ func:declare_function = DeclId(Session->:s, Spec->:p, Decl:given) never fails {
 // Does the type of this variable make sense? What it can't have is reported, and an int is put in its place.
 func:sound_type = QT(Session->:s, Decl:v, bool:defines) never fails {
     QT:ty = v.ty;
-    if (raw is_void(s, ty)) {
+    if (raw is_void(s, ty) && (defines || !v.is_extern)) {
         drop err(s, v.loc, TYP + 141i64, `"&{raw name_of(s, v.name)}" can't be "void": there's nothing in one`);
         pass raw plain(T_BAD);
     }
@@ -94,6 +95,10 @@ func:static_initializer = NIL(Session->:s, DeclId:d, bool:is_constexpr) {
     s.decls[d.i].ty = ty;
     drop fill_static(s, d, first);
     if (is_constexpr) { drop settle(s, d, first, loc); }
+    if (!s.decls[d.i].known && raw has_q(ty, Q_CONST) && !(raw has_q(ty, Q_VOLATILE)) && raw is_scalar(s, ty) && first > 0i64) {
+        ExprId:e = raw settled(s, s.items[first].e);
+        if (raw is_constant(s, e)) { s.decls[d.i].given = true; s.decls[d.i].v = s.exprs[e.i].v; }
+    }
     pass NIL;
 };
 
@@ -143,6 +148,7 @@ func:inferred = NIL(Session->:s, Spec->:p, Chain->:c) {
 func:declare_typedef = NIL(Session->:s, Decl:v) never fails {
     Decl:d = v;
     d.link_name = NO_SYM;
+    if (v.transparent && raw is_record(s, v.ty)) { s.records[(raw desc(s, v.ty)).rec.i].transparent = true; }
     if (v.align > 0i64) { d.ty = raw aligned_as(s, v.ty, v.align); }
     if (raw is_modified(s, v.ty) && s.scope == 0i64) { d.ty = raw plain(T_INT); }
     discard(raw declare_here(s, d));

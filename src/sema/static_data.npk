@@ -14,6 +14,7 @@ use "../contracts/session.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./convert.npk".*;
+use "./operators.npk".*;
 use "./types.npk".*;
 
 // An address that's known but for where the linker puts things: `base` and `add` bytes.
@@ -56,6 +57,10 @@ pub func:fixed_value = Fixed(Session->:s, ExprId:e) never fails {
         (EOp.LabelAddr) { pass raw standing_on(Base.Label, x.n); },
         (EOp.Cast) {
             Fixed:f = raw fixed_value(s, x.a);
+            if (f.fine && f.base == Base.Nothing && raw is_integer(s, x.ty)) {
+                uint128:v = raw fitted(s, (f.add => int128) =>! uint128, x.ty);
+                pass raw further(raw standing_on(Base.Nothing, 0i64), v =>! int64);
+            }
             if (raw size_of(s, x.ty) == 8i64 && !(raw is_float(s, x.ty)) || f.fine && f.minus != 0i64) { pass f; }
             pass NOT_FIXED;
         },
@@ -129,6 +134,7 @@ func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first,
     while (i != 0i64 && !s.stopped) unbounded {             // the chain ends
         Item:it = s.items[i];
         i = it.next;
+        if (!(raw is_record(s, it.ty)) && s.exprs[it.e.i].op != EOp.Str) { it.e = raw settled(s, it.e); }
         int64:at = offset + it.offset;
         Expr:e = s.exprs[it.e.i];
         if (raw is_bad(e.ty)) { continue; }

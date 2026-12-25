@@ -2,6 +2,7 @@
 
 mod:operators;
 
+use "../contracts/builtin_list.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
@@ -610,6 +611,51 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
         Expr:same_value = s.exprs[a.i];
         same_value.loc = loc;
         pass raw add_expr(s, same_value);
+    }
+    pass e;
+};
+
+// --- once more ---------------------------------------------------------------------------------------------------------------
+
+// `e` where only a constant will do. What a const variable was given counts there, which
+// is GNU's; and what __builtin_constant_p couldn't say is a no.
+pub func:settled = ExprId(Session->:s, ExprId:e) never fails {
+    if (e.i == 0i64 || raw is_constant(s, e)) { pass e; }
+    Expr:x = s.exprs[e.i];
+    pick (x.op) {
+        (EOp.BuiltinCall) { if (x.bi == Builtin.ConstantP) { pass raw int_of(s, 0i64, T_INT, x.loc); } },
+        (EOp.Load) {
+            Expr:from = s.exprs[x.a.i];
+            if (from.op == EOp.Var && s.decls[from.n].given) {
+                Expr:c = raw node(is (raw is_float(s, x.ty)) : EOp.Flt : EOp.Int, x.ty, NO_EXPR, NO_EXPR, x.loc);
+                c.v = s.decls[from.n].v;
+                pass raw add_expr(s, c);
+            }
+        },
+        (EOp.Cast) {
+            ExprId:a = raw settled(s, x.a);
+            if (raw is_constant(s, a)) { pass raw cast_to(s, a, x.ty); }
+        },
+        (EOp.Neg, EOp.BitNot, EOp.LogNot) {
+            ExprId:a = raw settled(s, x.a);
+            if (raw is_constant(s, a)) { pass is (x.op == EOp.Neg) : raw minus(s, a, x.loc) : (is (x.op == EOp.BitNot) : raw inverted(s, a, x.loc) : raw opposite(s, a, x.loc)); }
+        },
+        (EOp.Mul, EOp.Div, EOp.Rem, EOp.Add, EOp.Sub, EOp.Shl, EOp.Shr, EOp.BitAnd, EOp.BitXor, EOp.BitOr, EOp.Eq, EOp.Ne, EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge) {
+            ExprId:a = raw settled(s, x.a);
+            ExprId:b = raw settled(s, x.b);
+            if (raw is_constant(s, a) && raw is_constant(s, b)) { pass raw made(s, x.op, a, b, x.ty, x.loc); }
+        },
+        (EOp.LogAnd, EOp.LogOr) {
+            Truth:a = raw truth_of(s, raw settled(s, x.a));
+            if (a == (is (x.op == EOp.LogAnd) : Truth.No : Truth.Yes)) { pass raw yes_no(s, x.op == EOp.LogOr, x.loc); }
+            Truth:b = raw truth_of(s, raw settled(s, x.b));
+            if (a != Truth.Unknown && b != Truth.Unknown) { pass raw yes_no(s, b == Truth.Yes, x.loc); }
+        },
+        (EOp.Cond) {
+            Truth:a = raw truth_of(s, raw settled(s, x.a));
+            if (a != Truth.Unknown) { pass raw settled(s, is (a == Truth.Yes) : x.b : x.c); }
+        },
+        (*) { }
     }
     pass e;
 };
