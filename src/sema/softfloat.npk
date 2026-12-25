@@ -45,6 +45,15 @@ pub func:real_zero = Real(bool:neg) pure never fails { pass Real{ class: Class.Z
 pub func:real_infinity = Real(bool:neg) pure never fails { pass Real{ class: Class.Infinite, neg: neg, exp: 0i64, sig: 0u128 }; };
 pub func:real_nan = Real() pure never fails { pass Real{ class: Class.Nan, neg: false, exp: 0i64, sig: 3u128 << 126u128 }; };
 
+// What comes of a NaN that signals, once anything is done with it: one that doesn't. Its first
+// bit after the 1 says which it is, and without that bit a narrower format could be left with
+// no bits at all, which is an infinity.
+pub func:quieted = Real(Real:a) pure never fails {
+    Real:r = a;
+    if (r.class == Class.Nan) { r.sig = r.sig | (1u128 << 126u128); }
+    pass r;
+};
+
 func:length128 = int64(uint128:v) pure never fails {
     int64:n = 0i64;
     uint128:x = v;
@@ -176,8 +185,8 @@ pub func:negated = Real(Real:a) pure never fails {
 };
 
 pub func:real_add = Real(Real:a, Real:b) pure never fails {
-    if (a.class == Class.Nan) { pass a; }
-    if (b.class == Class.Nan) { pass b; }
+    if (a.class == Class.Nan) { pass raw quieted(a); }
+    if (b.class == Class.Nan) { pass raw quieted(b); }
     if (a.class == Class.Infinite) {
         if (b.class == Class.Infinite && a.neg != b.neg) { pass raw real_nan(); }
         pass a;
@@ -209,10 +218,15 @@ pub func:real_add = Real(Real:a, Real:b) pure never fails {
     pass raw from256(x.neg, left, x.exp - 254i64, more);
 };
 
+pub func:real_sub = Real(Real:a, Real:b) pure never fails {
+    // A NaN stays as it is.
+    pass raw real_add(a, is (b.class == Class.Nan) : b : raw negated(b));
+};
+
 pub func:real_mul = Real(Real:a, Real:b) pure never fails {
     bool:neg = a.neg != b.neg;
-    if (a.class == Class.Nan) { pass a; }
-    if (b.class == Class.Nan) { pass b; }
+    if (a.class == Class.Nan) { pass raw quieted(a); }
+    if (b.class == Class.Nan) { pass raw quieted(b); }
     bool:zero = a.class == Class.Zero || b.class == Class.Zero;
     if (a.class == Class.Infinite || b.class == Class.Infinite) { pass is (zero) : raw real_nan() : raw real_infinity(neg); }
     if (zero) { pass raw real_zero(neg); }
@@ -221,8 +235,8 @@ pub func:real_mul = Real(Real:a, Real:b) pure never fails {
 
 pub func:real_div = Real(Real:a, Real:b) pure never fails {
     bool:neg = a.neg != b.neg;
-    if (a.class == Class.Nan) { pass a; }
-    if (b.class == Class.Nan) { pass b; }
+    if (a.class == Class.Nan) { pass raw quieted(a); }
+    if (b.class == Class.Nan) { pass raw quieted(b); }
     if (a.class == Class.Infinite) { pass is (b.class == Class.Infinite) : raw real_nan() : raw real_infinity(neg); }
     if (b.class == Class.Infinite) { pass raw real_zero(neg); }
     if (b.class == Class.Zero) { pass is (a.class == Class.Zero) : raw real_nan() : raw real_infinity(neg); }

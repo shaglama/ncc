@@ -1,0 +1,53 @@
+// ncc's own arithmetic on floating-point numbers, as functions from bits to bits, for
+// tests/proofs.py. The program itself does next to nothing: the functions are what's wanted.
+
+mod:softfloat_proofs;
+
+use "../../src/sema/softfloat.npk".*;
+
+pub func:add32 = uint32(uint32:a, uint32:b) never fails {
+    pass (raw pack(raw real_add(raw unpack(a => uint128, FKind.Single), raw unpack(b => uint128, FKind.Single)), FKind.Single)) =>! uint32;
+};
+
+pub func:mul32 = uint32(uint32:a, uint32:b) never fails {
+    pass (raw pack(raw real_mul(raw unpack(a => uint128, FKind.Single), raw unpack(b => uint128, FKind.Single)), FKind.Single)) =>! uint32;
+};
+
+pub func:div32 = uint32(uint32:a, uint32:b) never fails {
+    pass (raw pack(raw real_div(raw unpack(a => uint128, FKind.Single), raw unpack(b => uint128, FKind.Single)), FKind.Single)) =>! uint32;
+};
+
+func:number_of = int64(Compared:c) never fails {
+    pick (c) { (Compared.Less) { pass 0i64; }, (Compared.Same) { pass 1i64; }, (Compared.Greater) { pass 2i64; }, (Compared.Unordered) { pass 3i64; } }
+};
+
+pub func:compare32 = int64(uint32:a, uint32:b) never fails {
+    pass raw number_of(raw real_compare(raw unpack(a => uint128, FKind.Single), raw unpack(b => uint128, FKind.Single)));
+};
+
+pub func:add64 = uint64(uint64:a, uint64:b) never fails {
+    pass (raw pack(raw real_add(raw unpack(a => uint128, FKind.Double), raw unpack(b => uint128, FKind.Double)), FKind.Double)) =>! uint64;
+};
+
+pub func:compare64 = int64(uint64:a, uint64:b) never fails {
+    pass raw number_of(raw real_compare(raw unpack(a => uint128, FKind.Double), raw unpack(b => uint128, FKind.Double)));
+};
+
+pub func:narrower = uint32(uint64:a) never fails { pass (raw pack(raw quieted(raw unpack(a => uint128, FKind.Double)), FKind.Single)) =>! uint32; };
+pub func:wider = uint64(uint32:a) never fails { pass (raw pack(raw quieted(raw unpack(a => uint128, FKind.Single)), FKind.Double)) =>! uint64; };
+pub func:from_long = uint64(uint64:a, bool:neg) never fails { pass (raw pack(raw from_integer(a => uint128, neg), FKind.Double)) =>! uint64; };
+pub func:from_long32 = uint32(uint64:a, bool:neg) never fails { pass (raw pack(raw from_integer(a => uint128, neg), FKind.Single)) =>! uint32; };
+pub func:to_long = uint64(uint64:a) never fails { pass (raw to_integer(raw unpack(a => uint128, FKind.Double))).value =>! uint64; };
+pub func:there_and_back = uint64(uint64:a) never fails { pass (raw pack(raw unpack(a => uint128, FKind.Double), FKind.Double)) =>! uint64; };
+pub func:there_and_back80 = uint128(uint128:a) never fails { pass raw pack(raw unpack(a, FKind.Extended), FKind.Extended); };
+
+func:main = int32(cstring[]:argv) {
+    uint64:n = argv.len =>! uint64;
+    uint32:m = n =>! uint32;
+    uint64:t = raw add64(n, n) ^ raw narrower(n) => uint64 ^ raw wider(m) ^ raw from_long(n, true) ^ raw to_long(n) ^ raw there_and_back(n);
+    uint32:u = raw add32(m, m) ^ raw mul32(m, m) ^ raw div32(m, m) ^ raw from_long32(n, false);
+    int64:v = raw compare32(m, m) + raw compare64(n, n);
+    exit is (t == 0u64 && u == 0u32 && v == 0i64 && raw there_and_back80(n => uint128) == 0u128) : 1i32 : 0i32;
+};
+
+func:failsafe = int32(Error:e) { pick (e) { (Unreachable, HeapOom, HeapBadRequest, WildLeak, StackExhausted, MachineFault, DivByZero, DivOverflow, IntOverflow, OutOfBounds, ShiftRange, LimitViolated, DecreasesViolated) { exit 3i32; }, (*) { exit 3i32; } } exit 3i32; };

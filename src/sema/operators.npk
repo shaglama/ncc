@@ -82,7 +82,7 @@ func:fold_floats = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:lo
     Real:y = raw real_of(s, b);
     pick (op) {
         (EOp.Add) { pass raw float_expr(s, raw real_add(x, y), ty, loc); },
-        (EOp.Sub) { pass raw float_expr(s, raw real_add(x, raw negated(y)), ty, loc); },
+        (EOp.Sub) { pass raw float_expr(s, raw real_sub(x, y), ty, loc); },
         (EOp.Mul) { pass raw float_expr(s, raw real_mul(x, y), ty, loc); },
         (EOp.Div) { pass raw float_expr(s, raw real_div(x, y), ty, loc); },
         (*) { }

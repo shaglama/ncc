@@ -144,7 +144,7 @@ func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
         pass raw float_expr(s, raw from_integer(is (neg) : 0u128 -% x.v : x.v, neg), ty, x.loc);
     }
     Real:r = raw real_of(s, e);
-    if (to_float) { pass raw float_expr(s, r, ty, x.loc); }
+    if (to_float) { pass raw float_expr(s, raw quieted(r), ty, x.loc); }
     if (raw number_kind(s, ty) == TKind.Bool) { pass raw int_expr(s, is (r.class == Class.Zero) : 0u128 : 1u128, ty, x.loc); }
     // One that doesn't fit is undefined, so nothing is worked out here.
     Whole:w = raw to_integer(r);
