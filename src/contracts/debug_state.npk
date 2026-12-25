@@ -46,6 +46,8 @@ pub struct:DebugState = {
     List<int64>:types;      // a type's node, by its number, or 0
     List<TypeNode>:waiting; // structs, unions and enums, whose text comes at the end
     List<int64>:variables;  // the nodes of those outside of functions
+    List<int64>:kept;       // this function's variables, which a debugger should hear of even when the optimizer leaves nothing of them
+    int64:kept_node;
     List<DeclNode>:lengths; // what a variable array type's length is kept in, for this function
     int64:line;             // the last place that was asked for, and its node
     int64:column;
@@ -58,6 +60,6 @@ pub func:blank_debug = DebugState() never fails {
         written: raw list_init::<Written>(0i64), written_heads: raw list_init::<int64>(0i64), written_params: raw list_init::<int64>(0i64),
         named: raw list_init::<WrittenNode>(0i64), named_heads: raw list_init::<int64>(0i64),
         for_all: false, next: 20i64, shared: raw list_init::<uint8>(0i64), own: raw list_init::<uint8>(0i64), files: raw list_init::<NamedNode>(0i64),
-        quals: raw list_init::<TypeNode>(0i64), types: raw list_init::<int64>(0i64), waiting: raw list_init::<TypeNode>(0i64), variables: raw list_init::<int64>(0i64), lengths: raw list_init::<DeclNode>(0i64),
+        quals: raw list_init::<TypeNode>(0i64), types: raw list_init::<int64>(0i64), waiting: raw list_init::<TypeNode>(0i64), variables: raw list_init::<int64>(0i64), lengths: raw list_init::<DeclNode>(0i64), kept: raw list_init::<int64>(0i64), kept_node: 0i64,
         line: 0i64, column: 0i64, line_scope: 0i64, line_node: 0i64 };
 };

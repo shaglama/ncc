@@ -225,7 +225,7 @@ class Gen:
     def value_for(self, t, depth):
         for _ in range(6):
             e, te = self.expr(depth)
-            if te[2] is None and t[2] is not None and t[1] != 1:
+            if te[2] is None and t[2] is not None and t[0] != "_Bool":            # one bit of another type is no truth value
                 continue
             if self.r.random() < 0.5 and t[2] is not None and te[2] is not None:
                 e = "(%s)%s" % (t[0], e)

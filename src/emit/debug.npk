@@ -381,7 +381,8 @@ pub func:open_function = int64(Session->:s, DeclId:f) never fails {
     int64:file = raw file_node(s, p.name);
     int64:ty = raw written_node(s, d.written, d.ty);
     int64:none = raw new_node(s);
-    drop own(s, none, "!{}");
+    drop list_truncate(@s.dbg.kept, 0i64);
+    s.dbg.kept_node = none;
     string:flags = is ((raw desc(s, d.ty)).proto == Proto.Open) : "" : ", flags: DIFlagPrototyped";
     string:sp = "DISPFlagDefinition";
     if (d.linkage == Linkage.Internal) { sp = "DISPFlagLocalToUnit | " + sp; }
@@ -389,6 +390,9 @@ pub func:open_function = int64(Session->:s, DeclId:f) never fails {
     drop own(s, n, `distinct !DISubprogram(&{raw name_word(s, d.name)}scope: !&{file}, file: !&{file}, line: &{p.line}, type: !&{ty}, scopeLine: &{p.line}&{flags}, spFlags: &{sp}, unit: !&{UNIT}, retainedNodes: !&{none})`);
     pass n;
 };
+
+// After all of its variables.
+pub func:close_function = NIL(Session->:s) never fails { pass raw put_list(s, s.dbg.kept_node, @s.dbg.kept, false); };
 
 pub func:open_block = int64(Session->:s, Loc:loc, int64:outer) never fails {
     Place:p = raw place_for(s, loc);
@@ -405,6 +409,7 @@ pub func:variable_line = string(Session->:s, int64:d, int64:slot, int64:number, 
     int64:n = raw new_node(s);
     string:arg = is (number > 0i64 && number <= 65535i64) : `arg: &{number}, ` : "";
     drop own(s, n, `!DILocalVariable(&{raw name_word(s, v.name)}&{arg}scope: !&{scope}&{raw at_words(s, v.loc)}, type: &{raw node(raw written_node(s, v.written, v.ty))})`);
+    if (s.opt.optimize) { drop list_push(@s.dbg.kept, n); }
     // An array of variable length is where the slot points.
     string:words = is (raw is_variable(s, v.ty)) : "DW_OP_deref" : "";
     pass `    #dbg_declare(ptr %s&{slot}, !&{n}, !DIExpression(&{words}), !&{raw here(s, v.loc, scope)})` + "\n";

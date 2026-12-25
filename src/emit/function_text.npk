@@ -428,6 +428,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
             if (s.opt.debug && placed && s.code.count > from) { drop mark_lines(s, from, `, !dbg !&{raw here(s, s.cir.ins[i].loc, s.cir.ins[i].scope)}`); }
         }
     }
+    if (s.opt.debug) { drop close_function(s); }
     drop put(s, "}\n");
     // The labels in what the function keeps between calls are known by their blocks now.
     int64:r = s.relocs.count - 1i64;

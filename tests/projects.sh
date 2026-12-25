@@ -4,6 +4,7 @@
 #     tests/projects.sh [NAME...]        qoi xxhash lz4 lua chibicc sqlite, or all of these
 #     tests/projects.sh more             zlib zstd brotli cjson jansson expat pcre2 libpng libtommath
 #                                        quickjs janet wren tinycc tcl redis: half an hour
+#     tests/projects.sh large            mbedtls cpython git: an hour
 #
 # scripts/suites.sh fetches them, and with --more the others. Everything goes in build/projects.
 set -u
@@ -33,6 +34,14 @@ with_cmake() {
     (cd "$P" && cmake -DCMAKE_C_COMPILER="$P/cc" -DCMAKE_BUILD_TYPE=Release "$@" "$folder" && make -j4) > "$P/log" 2>&1 &&
     passes "$name $O" "$what" sh -c 'cd "$1" && ctest -j2' - "$P"
 }
+
+# What a program's tests count on: signals that aren't ignored, and nothing in the environment.
+alone_with_signals() {
+    (cd "$1" && shift && exec python3 -c 'import os, signal, sys
+for s in signal.SIGINT, signal.SIGHUP, signal.SIGQUIT: signal.signal(s, signal.SIG_DFL)
+os.execvpe(sys.argv[1], sys.argv[1:], {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "LANG": "C.UTF-8"})' "$@")
+}
+NO="NO_CURL=1 NO_EXPAT=1 NO_GETTEXT=1 NO_TCLTK=1 NO_OPENSSL=1"           # what git can do without
 
 copied() { rm -rf "$P/source" && cp -r $S/$name "$P/source"; }
 
@@ -110,6 +119,15 @@ one() {         # NAME -O0 or -O2
         copied && (cd "$P/source/unix" && CC="$P/cc" ./configure && make -j4 tclsh tcltest) > "$P/log" 2>&1 &&
         passes "Tcl $O" "Failed.0\$" env LANG=C.UTF-8 LD_LIBRARY_PATH="$P/source/unix" TCL_LIBRARY="$P/source/library" \
             sh -c 'cd "$1/source/unix" && ./tcltest ../tests/all.tcl -singleproc 0 -tmpdir "$1" -file "string*.test expr*.test list*.test dict.test format.test scan.test reg*.test proc*.test uplevel.test var.test"' - "$P" ;;
+    mbedtls)
+        copied && rm -rf "$P/source/framework" && cp -r $S/mbedtls-framework "$P/source/framework" && make -C "$P/source" -j4 CC="$P/cc" lib > "$P/log" 2>&1 &&
+        passes "Mbed TLS $O" "^PASSED (130 suites, 26960 tests run)" make -C "$P/source" -j4 CC="$P/cc" check ;;
+    cpython)    # Python 3.12, and all of its tests but for those that go out to the network.
+        copied && (cd "$P/source" && ./configure CC="$P/cc" && make -j4) > "$P/log" 2>&1 && grep -q "0 failed on import" "$P/log" &&
+        passes "CPython $O" "^Result: SUCCESS" alone_with_signals "$P/source" ./python -m test -j3 --timeout 600 ;;
+    git)
+        copied && make -C "$P/source" -j4 CC="$P/cc" $NO all > "$P/log" 2>&1 &&
+        passes "git $O" "^failed *0\$" sh -c 'cd "$1/t" && make -j4 $2 test; make aggregate-results' - "$P/source" "$NO" ;;
     redis)      # Its tests are run by the Tcl that npkcee made.
         L=$PWD/build/projects/tcl$O/source
         [ -x "$L/unix/tclsh" ] || { echo "redis $O: needs tcl $O, which goes first"; return 1; }
@@ -122,6 +140,7 @@ one() {         # NAME -O0 or -O2
     return $bad
 }
 
+[ "$*" = large ] && set -- mbedtls cpython git
 [ "$*" = more ] && set -- zlib zstd brotli cjson jansson expat pcre2 libpng libtommath quickjs janet wren tinycc tcl redis
 for name in ${@:-qoi xxhash lz4 lua chibicc sqlite}; do
     if [ $name = sqlite ]; then     # what both of its builds need

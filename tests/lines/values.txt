@@ -157,7 +157,7 @@ int v = _Alignof(int) + __alignof(char) + __alignof__ (short);
 typeof(int *) a, b; typeof(1 + 1.0) c; long v[] = { sizeof b, sizeof c };
 __auto_type a = 5l; long v = sizeof a;
 int a, v = sizeof(typeof(a = 5)); 
-constexpr int n = 5; int v[n]; constexpr struct { int a; } s = { 7 }; int w = s.a;  //! C23 allows it: both are older
+constexpr int n = 5; int v[n]; constexpr struct { int a; } s = { 7 }; int w = s.a;
 constexpr float f = 0.5f; float v = f; constexpr char c[] = "ab"; char w = c[1];
 long v = sizeof(nullptr) + (nullptr == 0); void *w = nullptr;
 enum e : unsigned char { A = 255 }; long v[] = { sizeof(enum e), sizeof(A), A };

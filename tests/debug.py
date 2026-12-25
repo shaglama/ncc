@@ -54,12 +54,38 @@ def one_check(tmp, source, level):
     return "" if r.returncode == 0 else f"{source} {level}: {r.stdout[-400:]}"
 
 
+def variables(out):
+    """The functions of an object file, with the variables and parameters that a debugger hears of."""
+    found, function = set(), ""
+    for entry in run(["llvm-dwarfdump-20", "--debug-info", out]).stdout.split("\n\n"):
+        tag = re.search(r"DW_TAG_(\w+)", entry)
+        name = re.search(r'DW_AT_name\t\("(.*?)"\)', entry)
+        if tag and name and tag[1] == "subprogram":
+            function = name[1]
+        elif tag and name and tag[1] in ("variable", "formal_parameter"):
+            found.add(("" if re.search(r":   DW_TAG", entry) else function, name[1]))        # one that's in nothing has 3 spaces
+    return found
+
+
+def one_list(tmp, source):
+    """With -O2 a variable can be gone, but not its name: Clang's list is no longer than npkcee's."""
+    told = []
+    for compiler in NPKCEE, "clang-20":
+        out = os.path.join(tmp, os.path.basename(source)[:-2] + "." + os.path.basename(compiler) + ".names.o")
+        if run([compiler, "-g", "-O2", "-w", "-c", source, "-o", out]).returncode:
+            return ""                   # it needs options, or something that one of them doesn't have
+        told.append(variables(out))
+    lost = {x for x in told[1] - told[0] if x[0] and not x[0].startswith("__") and not x[1].startswith("__vla_expr")}       # those are from the compilers' own headers, and what stands outside of functions can be left out
+    return f"{source}, -O2: gdb hears nothing of {sorted(lost)[:5]}" if lost else ""
+
+
 def main():
     names = sorted(f[:-4] for f in os.listdir(os.path.join(HERE, "debug")) if f.endswith(".gdb"))
     sources = [os.path.join(HERE, d, f) for d in ("run", "debug") for f in sorted(os.listdir(os.path.join(HERE, d))) if f.endswith(".c")]
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         jobs = [pool.submit(one_talk, tmp, n) for n in names]
         jobs += [pool.submit(one_check, tmp, s, l) for s in sources for l in ("-O0", "-O2")]
+        jobs += [pool.submit(one_list, tmp, s) for s in sources]
         bad = [j.result() for j in jobs if j.result()]
     for b in bad:
         print(b)

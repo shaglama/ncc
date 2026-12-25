@@ -3,7 +3,7 @@
 # other people's, under their own licences, and none of them is part of npkcee.
 #
 #     scripts/suites.sh           what scripts/test.sh needs
-#     scripts/suites.sh --more    and the 15 other programs of `tests/projects.sh more`: 400 MB
+#     scripts/suites.sh --more    and the 18 other programs of `tests/projects.sh more` and `large`: 900 MB
 set -eu
 . "$(dirname "$0")/common.sh"
 S=build/suites
@@ -45,4 +45,8 @@ if [ "${1:-}" = --more ]; then
     one TinyCC/tinycc b7f9029d4683bb6081de7052bc5dbac2eb14c0bd tinycc
     one tcltk/tcl 9b23fd9d778ebdcea0487d9b5b63c5f62cd52347 tcl
     one redis/redis a69622cf98a9dc4a18629b7603360e4e1cab0ed8 redis
+    one Mbed-TLS/mbedtls 107ea89daaefb9867ea9121002fbbdf926780e98 mbedtls
+    one Mbed-TLS/mbedtls-framework 94599c0e3b5036e086446a51a3f79640f70f22f6 mbedtls-framework
+    one python/cpython 2dc476bcb9142cd25d7e1d52392b73a3dcdf1756 cpython
+    one git/git 92999a42db1c5f43f330e4f2bca4026b5b81576f git
 fi

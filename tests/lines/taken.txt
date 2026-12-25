@@ -65,10 +65,10 @@ struct s { int b : 0; };
 struct s { int : 0; };
 struct s { int f(void); };
 struct s { struct s x; };
-struct s { int a[]; };  //! npkcee takes it, as GCC 15 does
+struct s { int a[]; };
 struct s { int a[]; int b; };
 struct s { int n; int a[]; } x[3];
-union u { int n; int a[]; };  //! npkcee takes it, as GCC 15 does
+union u { int n; int a[]; };
 int a[0]; int b[-1];
 int a[1.5];
 void f(void) { int a[1.5]; }

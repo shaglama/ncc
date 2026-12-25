@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Programs of one line, compared with Clang and GCC.
+"""Programs of one line, or nearly, compared with Clang and GCC.
 
     tests/lines.py [-j N] [-v]
 
 tests/lines/taken.txt has right ones and wrong ones: npkcee has to take what both of the others take, and to
 refuse what both refuse. tests/lines/values.txt has variables with what they start with: npkcee's have to have
-the same bytes as Clang's or GCC's. ⏎ is a new line.
+the same bytes as Clang's or GCC's. tests/lines/runs.txt has what a program does: each P( ) prints a
+number, at -O0 and at -O2. ⏎ is a new line.
 
 A line that ends in `//! why` goes another way in npkcee on purpose, or for now. -v shows where the others differ.
 """
 import argparse, concurrent.futures, os, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-COMPILERS = [ROOT + "/build/npkcee", "clang", "gcc"]
+COMPILERS = [ROOT + "/build/npkcee", "clang-20", "gcc"]
 
 
 def objects(path):
@@ -37,6 +38,30 @@ def objects(path):
     return found
 
 
+RUNS = """int printf(const char *, ...);
+#define P(...) printf("%%lld ", (long long)(__VA_ARGS__))
+int main(void) {
+%s
+return 0; }
+int f(int a, int b) { return a * 10 + b; }
+"""
+
+
+def answers(compiler, text, folder, number):
+    """What a program prints, without optimizing and with it."""
+    source = f"{folder}/{number}.c"
+    open(source, "w").write(RUNS % text)
+    told = []
+    for level in "-O0", "-O2":
+        exe = f"{folder}/{number}.{os.path.basename(compiler)}{level}"
+        r = subprocess.run([compiler, "-w", "-std=gnu17", level, source, "-o", exe], capture_output=True, text=True, errors="replace", timeout=60)
+        if r.returncode:
+            return "refused"
+        r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
+        told.append(r.stdout + (f"and status {r.returncode}" if r.returncode else ""))
+    return told[0] if told[0] == told[1] else " ".join(told)
+
+
 def compiled(compiler, text, standard, values, folder, number):
     source = f"{folder}/{number}.c"
     out = f"{folder}/{number}.{os.path.basename(compiler)}.o"
@@ -55,14 +80,14 @@ def main():
     p.add_argument("-v", action="store_true")
     a = p.parse_args()
     jobs = []
-    for name, standard, values in ("taken", "gnu17", False), ("values", "gnu2x", True):
+    for name, standard, values in ("taken", "gnu17", False), ("values", "gnu2x", True), ("runs", "", None):
         for line in open(f"{ROOT}/tests/lines/{name}.txt"):
             if line.strip():
                 jobs.append((line.rstrip("\n").replace("⏎", "\n") + "\n", standard, values))
     wrong = 0
     with tempfile.TemporaryDirectory(prefix="npkcee-lines-") as folder, concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         def one(k):
-            return [compiled(c, *jobs[k], folder, k) for c in COMPILERS]
+            return [answers(c, jobs[k][0], folder, k) if jobs[k][2] is None else compiled(c, *jobs[k], folder, k) for c in COMPILERS]
         for (text, _, values), (mine, clang, gcc) in zip(jobs, pool.map(one, range(len(jobs)))):
             line, _, why = text.strip().replace("\n", "⏎").partition("//!")
             fits = mine in (clang, gcc)

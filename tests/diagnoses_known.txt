@@ -344,7 +344,6 @@ pr89410-1
 pragma-re-1
 simd-7
 simd-8
-stdint-width-2
 vla-21
 
 # npkcee's own answer is another one
@@ -398,17 +397,11 @@ c11-stdarg-3
 c23-attr-syntax-8
 c2x-auto-1
 c2x-constexpr-5
-c2x-float-10
-c2x-float-6
-c2x-float-7a
-c2x-float-7b
-c2x-float-7c
 c2x-nullptr-5
 c2x-qual-7
 c2x-stdarg-1
 c2x-stdarg-2
 c2x-stdatomic-1
-c2x-stdint-1
 c2x-typeof-1
 c2x-utf8char-2
 c99-predef-1

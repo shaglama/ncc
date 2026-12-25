@@ -35,6 +35,7 @@ step "npkcee's own programs" tests/programs.py tests/run/*.c
 step "the command" tests/command.py
 step "mistakes in C" tests/errors.py
 step "programs of one line, against Clang and GCC" tests/lines.py
+step "the headers on this machine" tests/headers.py $(pick 1/40 1/1)
 step "limits" tests/limits.py
 step "damaged C" tests/malformed.py $(pick 1000 20000)
 step "c-testsuite" tests/programs.py build/suites/c-testsuite/tests/single-exec/*.c
