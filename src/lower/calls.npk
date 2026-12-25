@@ -14,6 +14,7 @@ use "../source/intern.npk".*;
 use "./build.npk".*;
 use "./statements.npk".*;
 use "./values.npk".*;
+use "./vectors.npk".*;
 
 pub func:pass_of = Pass(int64:val, int64:ty) never fails {
     pass Pass{ val: val, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64 };
@@ -37,7 +38,7 @@ func:push_argument = NIL(Session->:s, List<Pass>->:to, int64:v, How:h) never fai
     pick (h.way) {
         (Way.Nothing) { },
         (Way.Plain) {
-            Pass:p = raw pass_of(v, h.t1);
+            Pass:p = raw pass_of(is (raw lanes_m(raw type_m(s, v)) > 0i64) : raw same_bits(s, v, h.t1) : v, h.t1);
             p.ext = h.ext;
             drop list_push(to, p);
         },
@@ -46,7 +47,7 @@ func:push_argument = NIL(Session->:s, List<Pass>->:to, int64:v, How:h) never fai
             if (h.t2 != M_NONE) { drop list_push(to, raw pass_of(raw read_piece(s, v, h.at2, h.t2, h.size, h.align), h.t2)); }
         },
         (Way.Memory) {
-            Pass:p = raw pass_of(v, M_PTR);
+            Pass:p = raw pass_of(raw in_memory(s, v), M_PTR);
             p.byval = h.size;
             p.align = raw stack_align(h.align);
             drop list_push(to, p);
@@ -121,8 +122,8 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     int64:r = raw add(s, c);
     if (c.sig.noreturn) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); }
     pick (back.way) {
-        (Way.Plain) { pass r; },
-        (Way.Memory) { pass room; },
+        (Way.Plain) { pass is (raw is_vector(s, ret)) : raw same_bits(s, r, raw machine(s, ret)) : r; },
+        (Way.Memory) { pass is (raw is_vector(s, ret)) : raw load_m(s, raw machine(s, ret), room, back.align, false) : room; },
         (Way.Nothing) {
             if (raw is_void(s, ret)) { pass 0i64; }
             pass raw slot_address(s, raw new_slot(s, 0i64, back.align, 0i64, 0i64));
@@ -171,10 +172,10 @@ pub func:return_value = NIL(Session->:s, ExprId:e) never fails {
     bool:some = e.i != 0i64 && !(raw is_void(s, ret)) && !(raw is_void(s, s.exprs[e.i].ty));
     pick (h.way) {
         (Way.Nothing) { r.ty = M_NONE; },
-        (Way.Plain) { r.a = is (some) : v : raw const_m(s, h.t1, 0u128); },
+        (Way.Plain) { r.a = is (some) : (is (raw is_vector(s, ret)) : raw same_bits(s, v, h.t1) : v) : raw const_m(s, h.t1, 0u128); },
         (Way.Memory) {
             r.ty = M_NONE;
-            if (some) { drop copy_bytes(s, raw load_m(s, M_PTR, raw slot_address(s, s.cir.back), 8i64, false), v, h.size, h.align, false); }
+            if (some) { drop copy_bytes(s, raw load_m(s, M_PTR, raw slot_address(s, s.cir.back), 8i64, false), raw in_memory(s, v), h.size, h.align, false); }
         },
         (Way.Pieces) {
             r.ty2 = h.t2;

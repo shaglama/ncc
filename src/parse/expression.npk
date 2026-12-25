@@ -15,6 +15,7 @@ use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
+use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./builtins.npk".*;
@@ -318,6 +319,15 @@ func:primary = ExprId(Session->:s) {
             }
             pass raw add_expr(s, raw node(EOp.VaArg, raw unqual(ty), list, NO_EXPR, t.loc));
         },
+        (Tok.KwBuiltinConvertVector) {
+            drop advance(s);
+            relay expect(s, Tok.LParen, `"("`);
+            ExprId:v = raw value_of(s, relay assignment(s));
+            relay expect(s, Tok.Comma, `","`);
+            QT:ty = relay type_name(s);
+            relay expect(s, Tok.RParen, `")"`);
+            pass raw converted_vector(s, v, ty, t.loc);
+        },
         (Tok.LParen) {
             relay deeper(s);
             drop advance(s);
@@ -429,7 +439,7 @@ func:postfix = ExprId(Session->:s, ExprId:first) {
                 drop advance(s);
                 ExprId:i = relay expression(s);
                 relay expect(s, Tok.RBracket, `"]"`);
-                e = raw target(s, raw binary(s, EOp.Add, e, i, t.loc), t.loc);
+                e = is (raw is_vector(s, raw type_of(s, e))) : raw element(s, e, i, t.loc) : raw target(s, raw binary(s, EOp.Add, e, i, t.loc), t.loc);
             },
             (Tok.LParen) {
                 drop advance(s);

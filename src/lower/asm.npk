@@ -3,6 +3,7 @@
 
 mod:asm;
 
+use "../emit/function_text.npk".*;
 use "../abi/sysv.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
@@ -138,14 +139,6 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
     pass w;
 };
 
-func:machine_text = string(int64:m) never fails {
-    if (m == M_PTR) { pass "ptr"; }
-    if (m == M_F32) { pass "float"; }
-    if (m == M_F64) { pass "double"; }
-    if (m == M_F80) { pass "x86_fp80"; }
-    pass `i&{m}`;
-};
-
 pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     AsmStmt:x = s.asms[n];
     if (x.label_count > 0i64) { pass raw err(s, s.decls[s.fun.i].loc, SYN + 92i64, "ncc doesn't do asm goto yet"); }
@@ -175,7 +168,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
             drop list_push(@late, raw pass_of(raw read_place(s, p), m));
         }
         if (result_count > 0i64) { returns = returns + ", "; }
-        returns = returns + raw machine_text(m);
+        returns = returns + raw machine_name(m);
         only = m;
         result_count += 1i64;
         drop list_push(@to, p);

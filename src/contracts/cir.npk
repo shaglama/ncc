@@ -2,7 +2,7 @@
 //
 // Every step makes one value or none, and its place in the list is the value's name.
 // Values have machine types: whole numbers of some bits, four kinds of floating point,
-// and `ptr`. There are no struct types: an address and a number of bytes say it all,
+// `ptr`, and vectors of those. There are no struct types: an address and a number of bytes say it all,
 // so the layout is ncc's own and never LLVM's.
 //
 // A variable, and a value that two paths leave, has a slot: memory that's set aside at
@@ -29,11 +29,18 @@ pub fixed int64:M_F80  = 1080i64;
 pub fixed int64:M_F128 = 1128i64;
 pub fixed int64:M_PTR  = 2000i64;
 
+// A vector's is that of its elements, and 10,000 for each of them.
+pub fixed int64:M_LANE = 10000i64;
+pub func:lanes_m = int64(int64:m) pure never fails { pass m / M_LANE; };       // 0 when it's no vector
+pub func:elem_m = int64(int64:m) pure never fails { pass m % M_LANE; };
+pub func:vector_m = int64(int64:lanes, int64:elem) pure never fails { pass lanes * M_LANE + elem; };
+
 pub func:is_int_m = bool(int64:m) pure never fails { pass m > 0i64 && m < 1000i64; };
 pub func:is_float_m = bool(int64:m) pure never fails { pass m > 1000i64 && m < 2000i64; };
 
 // How many bytes it takes in memory.
 pub func:m_bytes = int64(int64:m) pure never fails {
+    if (m > M_LANE) { pass (raw lanes_m(m)) * raw m_bytes(raw elem_m(m)); }
     if (m == M_PTR) { pass 8i64; }
     if (m == M_F80) { pass 16i64; }
     if (m > 1000i64) { pass (m - 1000i64) / 8i64; }
@@ -68,6 +75,10 @@ pub enum:IOp = {
     ICmp; FCmp;         // `test`
     // conversions
     Trunc; ZExt; SExt; FTrunc; FExt; SToF; UToF; FToS; FToU; PToI; IToP;
+    Bits;               // the same bits as another type
+    // vectors
+    Splat;              // every element is `a`
+    Shuffle;            // elements of `a` and `b`: `n` is the place in `cir.texts` of which
     // addresses
     Offset;             // `a` and `n` bytes
     Index;              // `a` and `b` times `n` bytes

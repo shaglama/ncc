@@ -16,6 +16,7 @@ use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/types.npk".*;
+use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./attributes.npk".*;
@@ -336,6 +337,7 @@ pub func:type_name = QT(Session->:s) {
     Attrs:a = raw no_attrs();
     Declared:d = relay declarator(s, p.ty, false, @a);
     drop list_truncate(@s.dops, d.first_op);
+    if (a.vector != 0i64) { d.ty = raw vector_over(s, d.ty, a.vector, d.loc); }
     if (d.name.i != 0i64) { drop err(s, d.loc, SYN + 22i64, "a type alone has no name in it"); }
     pass d.ty;
 };

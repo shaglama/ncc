@@ -185,7 +185,8 @@ func:array_text = string(Session->:s, QT:t) never fails {
     string:list = "";
     QT:e = t;
     int64:left = s.types[t.t.i].depth + 1i64;
-    while (raw is_array(s, e) && left > 0i64) decreases left {
+    bool:is_one = raw is_vector(s, t);
+    while ((raw is_array(s, e) || is_one && e.t.i == t.t.i) && left > 0i64) decreases left {
         left -= 1i64;
         TypeDesc:d = raw desc(s, e);
         int64:n = raw new_node(s);
@@ -197,7 +198,7 @@ func:array_text = string(Session->:s, QT:t) never fails {
     int64:all = raw new_node(s);
     drop for_type(s, t, all, `!{&{list}}`);
     string:size = is (raw is_complete(s, t) && !(raw is_variable(s, t))) : `, size: &{raw size_of(s, t) * 8i64}` : "";
-    pass `!DICompositeType(tag: DW_TAG_array_type, baseType: &{raw node(raw type_node(s, e))}&{size}, elements: !&{all})`;
+    pass `!DICompositeType(tag: DW_TAG_array_type, baseType: &{raw node(raw type_node(s, e))}&{size}&{is (is_one) : ", flags: DIFlagVector" : ""}, elements: !&{all})`;
 };
 
 func:function_type_text = string(Session->:s, TypeDesc:d, QT:t) never fails {
@@ -234,7 +235,7 @@ func:type_node = int64(Session->:s, QT:t) never fails {
     string:text = "";
     pick (d.kind) {
         (TKind.Pointer) { text = `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: &{raw node(raw type_node(s, d.elem))}, size: 64)`; },
-        (TKind.Array) { text = raw array_text(s, raw unqual(t)); },
+        (TKind.Array, TKind.Vector) { text = raw array_text(s, raw unqual(t)); },
         (TKind.Function) { text = raw function_type_text(s, d, t); },
         (TKind.Record, TKind.Enum) {
             // Its members' types can be structs too, in chains of any length, and it can be written

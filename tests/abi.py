@@ -16,10 +16,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NCC = os.path.join(ROOT, "build", "ncc")
 PER_FILE = 50
 
+# Vectors, whose elements are printed one at a time: the name, the type of an element, and how many.
+VECTORS = {"v%d%s" % (n, w): (t, n) for t, w, sizes in (("signed char", "qi", (1, 2, 4, 8, 16, 32)), ("short", "hi", (2, 4, 8)), ("int", "si", (1, 2, 4, 8, 16)),
+           ("long", "di", (1, 2, 4)), ("float", "sf", (1, 2, 4, 8)), ("double", "df", (1, 2, 4)), ("__int128", "ti", (1, 2))) for n in sizes}
+SIZES = {"signed char": 1, "short": 2, "int": 4, "long": 8, "float": 4, "double": 8, "__int128": 16}
+
 SCALARS = ["char", "signed char", "unsigned char", "short", "unsigned short", "int", "unsigned", "long", "unsigned long",
            "long long", "float", "double", "long double", "_Bool", "void *", "__int128", "unsigned __int128", "enum small",
-           "_Complex float", "_Complex double", "_Complex long double", "_Complex int", "_Complex char", "_Complex long"]
-WEIGHTS = [3, 1, 2, 2, 2, 6, 2, 4, 2, 1, 5, 6, 2, 1, 2, 1, 1, 1, 2, 2, 1, 1, 1, 1]
+           "_Complex float", "_Complex double", "_Complex long double", "_Complex int", "_Complex char", "_Complex long"] + list(VECTORS)
+WEIGHTS = [6, 2, 4, 4, 4, 12, 4, 8, 4, 2, 10, 12, 4, 2, 4, 2, 2, 2, 4, 4, 2, 2, 2, 2] + [1] * len(VECTORS)
 WHOLE = {"signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16, "int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "long long": 64}
 
 
@@ -31,14 +36,16 @@ TELLING = [["double", ("int", 8), ("int", 8)], [("long", 33), "float"], ["float"
 
 
 class Maker:
-    def __init__(self, seed):
-        self.seed = seed
+    def __init__(self, seed, gcc=False):
+        self.seed, self.gcc = seed, gcc
         self.r = random.Random(seed)
         self.records = []           # (name, C text, size guess, members)
         self.lines = []
 
     def scalar(self):
-        return self.r.choices(SCALARS, WEIGHTS)[0]
+        t = self.r.choices(SCALARS, WEIGHTS)[0]
+        # And GCC 13 loses half of the bytes of a union with a vector of one __int128.
+        return "float" if t == "v1sf" and not self.gcc else "v2di" if t == "v1ti" and self.gcc else t
 
     def type(self, record_chance):
         if self.records and self.r.random() < record_chance:
@@ -61,6 +68,9 @@ class Maker:
                     self.fill(mt, "%s.%s" % (path, name), out, depth)
                 if t[1] == "union":
                     break
+        elif t in VECTORS:
+            for i in range(VECTORS[t][1]):
+                self.fill(VECTORS[t][0], "%s[%d]" % (path, i), out, depth)
         elif t.startswith("_Complex"):
             for part in ("__real__", "__imag__"):
                 self.fill(t[9:], "%s %s" % (part, path), out, depth)
@@ -89,6 +99,9 @@ class Maker:
                     self.show(mt, "%s.%s" % (path, name), out, depth)
                 if t[1] == "union":
                     break
+        elif t in VECTORS:
+            for i in range(VECTORS[t][1]):
+                self.show(VECTORS[t][0], "%s[%d]" % (path, i), out, depth)
         elif t.startswith("_Complex"):
             for part in ("__real__", "__imag__"):
                 self.show(t[9:], "%s %s" % (part, path), out, depth)
@@ -157,7 +170,7 @@ class Maker:
             self.lines.append("static void show_s%d(%s const *p) { %s }" % (i, t, " ".join(out)))
         out = []
         for t in self.records:
-            out.append('printf("%s %%zu %%zu", sizeof(%s), _Alignof(%s));' % (t[0], t[0], t[0]))
+            out.append('printf("%s %%zu %%zu", sizeof(%s), __alignof__(%s));' % (t[0], t[0], t[0]))
             for kind, mt, name, n in t[2]:
                 if kind != "bits":
                     out.append('printf(" %%zu", offsetof(%s, %s));' % (t[0], name))
@@ -182,6 +195,8 @@ class Maker:
                        "static unsigned long long state;",
                        "static unsigned long long next(void) { state = state * 6364136223846793005ULL + 1442695040888963407ULL; return state >> 11 ^ state << 40; }",
                        "#define NEXT next()"]
+        for v, (t, n) in VECTORS.items():
+            self.lines.append("typedef %s %s __attribute__((vector_size(%d)));" % (t, v, SIZES[t] * n))
         for k in range(3):
             members, text = [], []
             for i, t in enumerate(TELLING[(self.seed * 3 + k) % len(TELLING)]):
@@ -196,6 +211,10 @@ class Maker:
         header, callee, caller = self.lines, [], []
         for f in range(PER_FILE):
             ret = None if r.random() < 0.1 else self.type(0.55)
+            # Without AVX, GCC returns the large vectors in memory and Clang in several registers. A vector of
+            # one float is GCC's in memory and Clang's in a register: see scalar(). ncc does as GCC, both times.
+            if not self.gcc and isinstance(ret, str) and (ret == "v1df" or ret in VECTORS and SIZES[VECTORS[ret][0]] * VECTORS[ret][1] > 16):
+                ret = "v4si"
             params = [self.type(0.45) for _ in range(r.choices(range(12), [1, 4, 5, 5, 4, 3, 3, 2, 2, 2, 1, 1])[0])]
             rest = None
             if params and r.random() < 0.3:
@@ -250,7 +269,7 @@ class Maker:
 def check(seed, other, keep):
     folder = tempfile.mkdtemp(prefix="ncc-abi-")
     try:
-        a, b = Maker(seed).program()
+        a, b = Maker(seed, "gcc" in other).program()
         for name, text in (("a.c", a), ("b.c", b)):
             with open(os.path.join(folder, name), "w") as f:
                 f.write(text)

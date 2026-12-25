@@ -31,7 +31,7 @@ func:plain_machine = int64(Session->:s, QT:t) never fails {
         (TKind.Pointer) { pass M_PTR; },
         (TKind.Float) { pass M_F32; },
         (TKind.Double) { pass M_F64; },
-        (TKind.Array, TKind.Record, TKind.Function, TKind.LDouble, TKind.Complex, TKind.Void) { pass M_NONE; },
+        (TKind.Array, TKind.Record, TKind.Function, TKind.LDouble, TKind.Complex, TKind.Vector, TKind.Void) { pass M_NONE; },
         (*) { }
     }
     if ((raw is_integer(s, t)) && (d.size == 1i64 || d.size == 2i64 || d.size == 4i64 || d.size == 8i64 || d.size == 16i64)) { pass d.size * 8i64; }
@@ -60,7 +60,7 @@ func:parts_of = List<Part>(Session->:s, TypeDesc:d) never fails {
 };
 
 // Things of one type, one after the other.
-func:is_row = bool(TKind:k) pure never fails { pass k == TKind.Array || k == TKind.Complex; };
+func:is_row = bool(TKind:k) pure never fails { pass k == TKind.Array || k == TKind.Complex || k == TKind.Vector; };
 
 func:put_type = NIL(Session->:s, List<uint8>->:to, QT:t) never fails {
     TypeDesc:d = raw desc(s, t);

@@ -71,15 +71,18 @@ pub func:verify = NIL(Session->:s, DeclId:f) never fails {
                 },
                 (IOp.Clear, IOp.Offset, IOp.Index) { if (s.cir.ins[x.a].ty != M_PTR) { pass raw broken(s, f, i, "an address that isn't one"); } },
                 (IOp.Add, IOp.Sub, IOp.Mul, IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr) {
-                    if (!(raw is_int_m(x.ty)) || s.cir.ins[x.a].ty != x.ty || s.cir.ins[x.b].ty != x.ty) { pass raw broken(s, f, i, "whole numbers that don't go together"); }
+                    if (!(raw is_int_m(raw elem_m(x.ty))) || s.cir.ins[x.a].ty != x.ty || s.cir.ins[x.b].ty != x.ty) { pass raw broken(s, f, i, "whole numbers that don't go together"); }
                 },
                 (IOp.FAdd, IOp.FSub, IOp.FMul, IOp.FDiv) {
-                    if (!(raw is_float_m(x.ty)) || s.cir.ins[x.a].ty != x.ty || s.cir.ins[x.b].ty != x.ty) { pass raw broken(s, f, i, "floating-point numbers that don't go together"); }
+                    if (!(raw is_float_m(raw elem_m(x.ty))) || s.cir.ins[x.a].ty != x.ty || s.cir.ins[x.b].ty != x.ty) { pass raw broken(s, f, i, "floating-point numbers that don't go together"); }
                 },
                 (IOp.ICmp, IOp.FCmp) { if (!(raw same_types(s, x.a, x.b))) { pass raw broken(s, f, i, "a comparison of two kinds"); } },
                 (IOp.Choose) { if (s.cir.ins[x.a].ty != M_I1 || !(raw same_types(s, x.b, x.c))) { pass raw broken(s, f, i, "a choice between two kinds"); } },
-                (IOp.Trunc) { if (!(raw is_int_m(x.ty)) || s.cir.ins[x.a].ty <= x.ty) { pass raw broken(s, f, i, "a cut that isn't one"); } },
-                (IOp.ZExt, IOp.SExt) { if (!(raw is_int_m(s.cir.ins[x.a].ty)) || s.cir.ins[x.a].ty >= x.ty) { pass raw broken(s, f, i, "an extension that isn't one"); } },
+                (IOp.Trunc) { if (!(raw is_int_m(raw elem_m(x.ty))) || raw lanes_m(s.cir.ins[x.a].ty) != raw lanes_m(x.ty) || s.cir.ins[x.a].ty <= x.ty) { pass raw broken(s, f, i, "a cut that isn't one"); } },
+                (IOp.ZExt, IOp.SExt) { if (!(raw is_int_m(raw elem_m(s.cir.ins[x.a].ty))) || raw lanes_m(s.cir.ins[x.a].ty) != raw lanes_m(x.ty) || s.cir.ins[x.a].ty >= x.ty) { pass raw broken(s, f, i, "an extension that isn't one"); } },
+                (IOp.Bits) { if (s.cir.ins[x.a].ty == M_PTR || raw m_bytes(s.cir.ins[x.a].ty) != raw m_bytes(x.ty)) { pass raw broken(s, f, i, "the same bits, but more or fewer of them"); } },
+                (IOp.Splat) { if (raw lanes_m(x.ty) == 0i64 || raw elem_m(x.ty) != s.cir.ins[x.a].ty) { pass raw broken(s, f, i, "a vector of something else"); } },
+                (IOp.Shuffle) { if (raw lanes_m(x.ty) == 0i64 || !(raw same_types(s, x.a, x.b)) || raw elem_m(s.cir.ins[x.a].ty) != raw elem_m(x.ty)) { pass raw broken(s, f, i, "elements of something else"); } },
                 (IOp.CondBr) { if (s.cir.ins[x.a].ty != M_I1) { pass raw broken(s, f, i, "a condition that's neither true nor false"); } },
                 (IOp.Ret) { if (x.ty != s.cir.ret || x.ty2 != s.cir.ret2 || x.ty != M_NONE && s.cir.ins[x.a].ty != x.ty) { pass raw broken(s, f, i, "a return of the wrong kind"); } },
                 (*) { }

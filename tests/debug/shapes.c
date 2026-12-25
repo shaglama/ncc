@@ -32,6 +32,7 @@ static const double third = 1.0 / 3;
 extern int elsewhere;
 int elsewhere = 12;
 struct Tail *tail;
+int four __attribute__((vector_size(16))) = { 1, -2, 3 }; _Complex double turn = 1 - 2i;
 
 static int hiding(int x) {
     int r = x;

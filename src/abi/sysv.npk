@@ -19,6 +19,7 @@ pub func:machine = int64(Session->:s, QT:ty) never fails {
     TypeDesc:d = raw desc(s, ty);
     pick (d.kind) {
         (TKind.Void, TKind.None, TKind.Function, TKind.Record, TKind.Complex, TKind.Array) { pass M_NONE; },
+        (TKind.Vector) { pass raw vector_m(d.len, raw machine(s, d.elem)); },
         (TKind.Float) { pass M_F32; },
         (TKind.Double) { pass M_F64; },
         (TKind.LDouble) { pass M_F80; },
@@ -30,7 +31,7 @@ pub func:machine = int64(Session->:s, QT:ty) never fails {
 // --- classes -----------------------------------------------------------------------------------------
 
 #[derive(Copy)]
-pub enum:Class8 = { Nothing; Whole; Sse; X87; X87Up; Memory; };
+pub enum:Class8 = { Nothing; Whole; Sse; SseUp; X87; X87Up; Memory; };
 
 // Two things in the same eight bytes: 3.2.3p2, step 4.
 pub func:merged = Class8(Class8:a, Class8:b) pure never fails {
@@ -49,6 +50,8 @@ func:add_class = NIL(Halves->:h, int64:offset, Class8:c) never fails {
     if (offset < 8i64) { h.low = raw merged(h.low, c); } else { h.high = raw merged(h.high, c); }
     pass NIL;
 };
+
+func:lone_float = bool(Session->:s, QT:ty) never fails { pass (raw desc(s, ty)).len == 1i64 && raw is_float(s, raw elem_of(s, ty)); };
 
 // Every number in `ty`, which starts at `offset` in something of 16 bytes at most.
 func:classify_into = NIL(Session->:s, QT:ty, int64:offset, Halves->:h) never fails {
@@ -72,6 +75,7 @@ func:classify_into = NIL(Session->:s, QT:ty, int64:offset, Halves->:h) never fai
                 if (a > 0i64 && (offset + m.offset) % a != 0i64) { h.low = Class8.Memory; pass NIL; }
                 drop classify_into(s, m.ty, offset + m.offset, @own);
             }
+            if (own.high == Class8.SseUp && own.low != Class8.Sse) { own.high = Class8.Sse; }
             if (own.high == Class8.X87Up && own.low != Class8.X87) { own.low = Class8.Memory; }
             h.low = raw merged(h.low, own.low);
             h.high = raw merged(h.high, own.high);
@@ -85,6 +89,11 @@ func:classify_into = NIL(Session->:s, QT:ty, int64:offset, Halves->:h) never fai
         (TKind.Complex) {
             drop classify_into(s, d.elem, offset, h);
             drop classify_into(s, d.elem, offset + raw size_of(s, d.elem), h);
+        },
+        (TKind.Vector) {
+            // Those of 4 bytes or fewer go where whole numbers do. A lone float or double goes in memory, as GCC has it.
+            if (d.size == 16i64) { drop add_class(h, offset, Class8.Sse); drop add_class(h, offset + 8i64, Class8.SseUp); }
+            else { drop add_class(h, offset, is (raw lone_float(s, ty)) : Class8.Memory : (is (d.size == 8i64) : Class8.Sse : Class8.Whole)); }
         },
         (TKind.Float, TKind.Double) { drop add_class(h, offset, Class8.Sse); },
         (TKind.LDouble) { drop add_class(h, offset, Class8.X87); drop add_class(h, offset + 8i64, Class8.X87Up); },
@@ -129,6 +138,17 @@ func:piece = int64(Class8:c, int64:bytes) pure never fails {
 pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
     int64:m = raw machine(s, ty);
     How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 8i64, at1: 0i64, whole: 0i64, sse: 0i64, size: raw size_of(s, ty), align: raw align_of(s, ty), ext: 0i64 };
+    if (raw is_vector(s, ty)) {
+        // As one register, if it's one's. With no AVX, those with more than 16 bytes go in memory, as GCC has it.
+        if (h.size > 16i64 || raw lone_float(s, ty)) { h.way = Way.Memory; }
+        else if (h.size < 8i64) { h.t1 = h.size * 8i64; h.whole = 1i64; }
+        else {
+            h.sse = 1i64;
+            if (h.size == 8i64) { h.t1 = M_F64; }
+            else if (raw elem_m(m) == M_I128) { h.t1 = raw vector_m(2i64, M_I64); }
+        }
+        pass h;
+    }
     bool:cplx = raw is_complex(s, ty);
     if (!cplx && !(raw is_record(s, ty))) {
         if (raw is_void(s, ty)) { h.way = Way.Nothing; h.size = 0i64; pass h; }
@@ -168,6 +188,7 @@ pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
         pass h;
     }
     h.way = Way.Pieces;
+    if (c.low == Class8.Sse && c.high == Class8.SseUp) { h.t1 = raw vector_m(2i64, M_F64); h.sse = 1i64; pass h; }
     if (c.low != Class8.Nothing) { h.t1 = raw piece(c.low, is (h.size < 8i64) : h.size : 8i64); }
     if (c.high != Class8.Nothing) {
         int64:t = raw piece(c.high, h.size - 8i64);

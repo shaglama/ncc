@@ -7,7 +7,7 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 | 0 | the build, and the tables all parts share | done, but for `npkg`, which can't build ncc ([WORKSPACE.md](../WORKSPACE.md)) |
 | 1 | a whole compiler for programs of numbers, pointers and calls | done |
 | 2 | structs, unions, bit-fields, initializers, the calling rules, `va_arg`, inline assembly, labels as values | done |
-| 3 | conformance: c-testsuite, the torture tests, debug information, NIKOS | c-testsuite 220 of 220, torture tests 1,598 of 1,695, debug information compared with Clang's in gdb, and NIKOS's own tests on ncc's code |
+| 3 | conformance: c-testsuite, the torture tests, debug information, NIKOS | c-testsuite 220 of 220, torture tests 1,632 of 1,695, debug information compared with Clang's in gdb, and NIKOS's own tests on ncc's code |
 | 4 | scale: random programs, Lua, SQLite, chibicc, DOOM | Lua, SQLite, chibicc, DOOM and random programs done. Not yet: 10,000 random programs in one go, 100,000 damaged ones |
 | 5 | chibicc through ncc rebuilds itself, the `--elide` build, and the independent audit (WP-47), which is for another model family | the first is done. `--elide` needs `npkg` |
 
@@ -16,10 +16,10 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 1. Planted faults: mistakes put into ncc on purpose, to see that the tests notice.
 2. Proofs with Z3: the operators, bit-fields and conversions of constants are done. Not yet: adding, multiplying and dividing constants, and the calling rules.
 3. More random programs, more damaged ones.
-4. Vectors.
+4. `<emmintrin.h>`, on GNU's vectors.
 
 After that: a game inspired by DOOM, once in Nitpick and once in C, with the C built by ncc and by a standard compiler, and all of them compared.
 
 ## The contracts
 
-The plan freezes `src/contracts/` with a tag, `v0.1.0-ncc-contracts`. They've carried a whole compiler now, but vectors will still add to them, so nothing is frozen yet. Tags can't be pushed from where ncc is being built.
+The plan freezes `src/contracts/` with a tag, `v0.1.0-ncc-contracts`. They've carried a whole compiler now, but `<emmintrin.h>` can still add to them, so nothing is frozen yet. Tags can't be pushed from where ncc is being built.

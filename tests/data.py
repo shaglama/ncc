@@ -19,7 +19,7 @@ BITS = {"char": 8, "signed char": 8, "unsigned char": 8, "short": 16, "unsigned 
 class Maker:
     def __init__(self, seed):
         self.r = random.Random(seed)
-        self.out = ["enum Colour { RED, GREEN, BLUE };", "extern int other; extern char bytes[64]; int call(int); int other = 3;"]
+        self.out = ["enum Colour { RED, GREEN, BLUE };", *(f"typedef {t} v_{t.replace(chr(32), chr(95))}{n} __attribute__((vector_size({n})));" for t, n in (("int", 16), ("signed char", 8), ("float", 16), ("double", 32), ("short", 2), ("unsigned long", 16))), "extern int other; extern char bytes[64]; int call(int); int other = 3;"]
         self.records = []
 
     def scalar(self):
@@ -30,6 +30,8 @@ class Maker:
             return ("real", self.r.choice(["float", "double", "long double"]))
         if k < .82:
             return ("complex", self.r.choice(["_Complex float", "_Complex double", "_Complex long double", "_Complex int"]))
+        if k < .87:
+            return ("vector", *self.r.choice([("int", 16), ("signed char", 8), ("float", 16), ("double", 32), ("short", 2), ("unsigned long", 16)]))
         return ("pointer", self.r.choice(["char *", "int *", "const void *", "FN"]))
 
     def type(self, depth):
@@ -70,10 +72,17 @@ class Maker:
             return self.declare(t[1], f"{name}[{t[2] if t[2] >= 0 else ''}]")
         if t[0] == "pointer":
             return f"int (*{name})(int)" if t[1] == "FN" else f"{t[1]}{name}" if "[" not in name else f"{t[1]}{name}"
+        if t[0] == "vector":
+            return f"v_{t[1].replace(' ', '_')}{t[2]} {name}"
         return f"{t[1]} {name}"
 
     def value(self, t, bits=0):
         r = self.r
+        if t[0] == "vector":
+            real = t[1] in ("float", "double")
+            n = t[2] // (8 if t[1] == "double" else 4 if real else BITS[t[1]] // 8)
+            listed = "{ " + ", ".join(self.value(("real" if real else "int", t[1])) if t[1] != "unsigned long" else str(r.getrandbits(63)) + "ul" for _ in range(r.randint(1, n))) + " }"
+            return listed if r.random() < .7 else f"(v_{t[1].replace(' ', '_')}{t[2]}){listed}"
         if t[0] == "int":
             n = bits or BITS[t[1]]
             if t[1] == "_Bool":

@@ -1,0 +1,158 @@
+// GNU's vectors: rows of numbers that the operators work on all at once.
+//
+// Two vectors go together when they have the same number of elements, which are as wide and
+// both whole or both not. A number beside a vector becomes a vector of it, if each element
+// can hold it.
+
+mod:vector_ops;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "./convert.npk".*;
+use "./operators.npk".*;
+use "./softfloat.npk".*;
+use "./types.npk".*;
+
+pub fixed int64:MAX_VECTOR = 65536i64;
+
+// A `ty` with vector_size(`bytes`): the innermost type of it is what there are many of.
+pub func:vector_over = QT(Session->:s, QT:ty, int64:bytes, Loc:loc) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    pick (d.kind) {
+        (TKind.Bad) { pass ty; },
+        (TKind.Pointer) {
+            QT:p = raw pointer_to(s, raw vector_over(s, d.elem, bytes, loc));
+            pass QT{ t: p.t, q: ty.q };
+        },
+        (TKind.Array) { pass raw make_array(s, raw vector_over(s, d.elem, bytes, loc), d.len, d.vla); },
+        (TKind.Function) {
+            QT:ret = raw vector_over(s, d.elem, bytes, loc);
+            for (int64:i in 0i64...d.count) { QT:p = s.params[d.first + i]; drop list_push(@s.params, p); }
+            pass raw function_of(s, ret, d.proto, d.count);
+        },
+        (*) { }
+    }
+    QT:elem = raw unqual(is (d.kind == TKind.Enum) : d.elem : ty);
+    TKind:k = raw kind_of(s, elem);
+    if (raw has_q(ty, Q_ATOMIC) || !(raw is_integer(s, elem)) && k != TKind.Float && k != TKind.Double || k == TKind.Bool || k == TKind.BitInt) {
+        drop err(s, loc, TYP + 168i64, `ncc has no vector of "&{raw type_text(s, ty)}"`);
+        pass raw plain(T_BAD);
+    }
+    int64:size = raw size_of(s, elem);
+    int64:lanes = bytes / size;
+    if (bytes <= 0i64 || bytes > MAX_VECTOR || lanes * size != bytes || (lanes & (lanes - 1i64)) != 0i64) {
+        drop err(s, loc, TYP + 169i64, `a vector has a power of 2 of elements, and &{MAX_VECTOR} bytes at most`);
+        pass raw plain(T_BAD);
+    }
+    QT:v = raw vector_of(s, elem, lanes);
+    pass QT{ t: v.t, q: ty.q & ~Q_ALIGN };
+};
+
+// Do they only differ in how a number's sign is kept?
+func:go_together = bool(Session->:s, QT:a, QT:b) never fails {
+    TypeDesc:x = raw desc(s, a);
+    TypeDesc:y = raw desc(s, b);
+    pass x.len == y.len && x.size == y.size && (raw is_float(s, x.elem)) == (raw is_float(s, y.elem));
+};
+
+// The vector `e` as a `to`, when its bytes will do: Clang takes any that are as many, and GCC doesn't. None if they won't.
+pub func:vector_as = ExprId(Session->:s, ExprId:e, QT:to, Loc:loc) never fails {
+    QT:from = raw type_of(s, e);
+    if (raw size_of(s, from) != raw size_of(s, to)) { pass NO_EXPR; }
+    if (!(raw go_together(s, from, to))) { drop warn(s, loc, TYP + 170i64, `this takes the bytes of a "&{raw type_text(s, from)}" for a "&{raw type_text(s, to)}"`); }
+    pass raw cast_to(s, e, to);
+};
+
+// Can every value that `e` can have be an element of the type `to`?
+func:fits_element = bool(Session->:s, ExprId:e, QT:to) never fails {
+    QT:from = raw type_of(s, e);
+    if (raw is_constant(s, e)) {
+        ExprId:there = raw cast_to(s, e, to);
+        if (!(raw is_constant(s, there))) { pass false; }
+        if (raw is_float(s, to)) {
+            // Exactly the same number, or not at all.
+            QT:wide = raw plain(T_LDOUBLE);
+            pass s.exprs[(raw cast_to(s, there, wide)).i].v == s.exprs[(raw cast_to(s, e, wide)).i].v;
+        }
+        if (raw is_float(s, from)) { pass false; }
+        uint128:v = s.exprs[e.i].v;
+        int64:bits = raw bits_of(s, to);
+        pass raw extended(v, bits, true) == v || raw extended(v, bits, false) == v;
+    }
+    if (raw is_float(s, to)) {
+        if (raw is_float(s, from)) { pass raw size_of(s, from) <= raw size_of(s, to); }
+        int64:digits = is (to.t.i == T_FLOAT.i) : 24i64 : 53i64;
+        pass raw bits_of(s, from) - (is (raw is_unsigned(s, from)) : 0i64 : 1i64) <= digits;
+    }
+    pass raw is_integer(s, from) && raw bits_of(s, from) <= raw bits_of(s, to);
+};
+
+// A vector of the type `ty` whose elements are all `e`.
+pub func:spread = ExprId(Session->:s, ExprId:e, QT:ty, Loc:loc) never fails {
+    pass raw add_expr(s, raw node(EOp.Splat, raw unqual(ty), raw cast_to(s, e, raw elem_of(s, ty)), NO_EXPR, loc));
+};
+
+// `e` for work with a vector of the type `ty`: none if they don't go together, which has been said then.
+pub func:vector_side = ExprId(Session->:s, EOp:op, ExprId:e, QT:ty, Loc:loc) never fails {
+    QT:from = raw type_of(s, e);
+    if (raw is_vector(s, from)) {
+        bool:counts = op == EOp.Shl || op == EOp.Shr;
+        ExprId:v = is (counts && !(raw go_together(s, from, ty))) : NO_EXPR : raw vector_as(s, e, ty, loc);
+        if (v.i == 0i64) { drop err(s, loc, TYP + 171i64, `these vectors don't go together: "&{raw type_text(s, ty)}" and "&{raw type_text(s, from)}"`); }
+        pass v;
+    }
+    bool:shift = (op == EOp.Shl || op == EOp.Shr) && raw is_integer(s, from);       // by a number of any size
+    if (!(raw is_number(s, from)) || !shift && !(raw fits_element(s, e, raw elem_of(s, ty)))) {
+        drop err(s, loc, TYP + 172i64, `not every "&{raw type_text(s, from)}" is a "&{raw type_text(s, raw elem_of(s, ty))}", so this can't be spread over a "&{raw type_text(s, ty)}"`);
+        pass NO_EXPR;
+    }
+    pass raw spread(s, e, ty, loc);
+};
+
+pub func:takes_vector = bool(Session->:s, EOp:op, QT:ty) never fails {
+    pick (op) {
+        (EOp.Mul, EOp.Div, EOp.Add, EOp.Sub) { pass true; },
+        (EOp.Rem, EOp.BitAnd, EOp.BitXor, EOp.BitOr, EOp.Shl, EOp.Shr) { pass raw is_integer(s, raw elem_of(s, ty)); },
+        (*) { pass raw is_compare(op); }
+    }
+};
+
+// What a comparison gives: whole numbers as wide as the elements, 0 for no and -1 for yes.
+func:answer_type = QT(Session->:s, QT:ty) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    int64:size = d.size / d.len;
+    TypeId:t = is (size == 1i64) : T_SCHAR : (is (size == 2i64) : T_SHORT : (is (size == 4i64) : T_INT : (is (size == 8i64) : T_LONG : T_INT128)));
+    pass raw vector_of(s, raw plain(t), d.len);
+};
+
+// `a` op `b`, of which at least one is a vector.
+pub func:vector_binary = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
+    QT:ty = raw type_of(s, a);
+    if (!(raw is_vector(s, ty))) { ty = raw type_of(s, b); }
+    if (!(raw takes_vector(s, op, ty))) { pass raw wrong_pair(s, op, a, b, loc); }
+    ExprId:x = raw vector_side(s, op, a, ty, loc);
+    ExprId:y = is (x.i == 0i64) : NO_EXPR : raw vector_side(s, op, b, ty, loc);
+    if (y.i == 0i64) { pass raw bad_expr(s, loc); }
+    pass raw add_expr(s, raw node(op, is (raw is_compare(op)) : raw answer_type(s, ty) : ty, x, y, loc));
+};
+
+// The element `i` of the vector `a`: a thing, if `a` is one.
+pub func:element = ExprId(Session->:s, ExprId:a, ExprId:i, Loc:loc) never fails {
+    Expr:x = s.exprs[a.i];
+    ExprId:n = raw value_of(s, i);
+    if (raw is_bad_expr(s, n)) { pass n; }
+    if (!(raw is_integer(s, raw type_of(s, n)))) {
+        drop err(s, loc, TYP + 173i64, `a "&{raw type_text(s, raw type_of(s, n))}" is no place in a vector`);
+        pass raw bad_expr(s, loc);
+    }
+    QT:elem = raw qualified(s, raw elem_of(s, x.ty), x.ty.q & (Q_CONST | Q_VOLATILE));
+    ExprId:first = raw add_expr(s, raw node(EOp.AddrOf, raw pointer_to(s, elem), a, NO_EXPR, loc));
+    ExprId:there = raw target(s, raw binary(s, EOp.Add, first, n, loc), loc);
+    if (x.lval || raw is_bad_expr(s, there)) { pass there; }
+    pass raw add_expr(s, raw node(EOp.Load, raw unqual(elem), there, NO_EXPR, loc));
+};

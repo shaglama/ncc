@@ -14,6 +14,7 @@ use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
+use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./expression.npk".*;
@@ -65,6 +66,7 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "isunordered", Builtin.IsUnordered); drop name_it(s, "isnan", Builtin.IsNan); drop name_it(s, "isinf", Builtin.IsInf);
     drop name_it(s, "isfinite", Builtin.IsFinite); drop name_it(s, "isnormal", Builtin.IsNormal); drop name_it(s, "isinf_sign", Builtin.IsInfSign);
     drop name_it(s, "fpclassify", Builtin.FpClassify); drop name_it(s, "complex", Builtin.Complex);
+    drop name_it(s, "shuffle", Builtin.Shuffle); drop name_it(s, "shufflevector", Builtin.ShuffleVector);
     string[3]:size = [ "", "f", "l" ];
     for (int64:i in 0i64...3i64) {
         drop name_it(s, "creal" + size[i], Builtin.Creal);
@@ -478,6 +480,84 @@ func:classify = int64(Session->:s, QT:ty) never fails {
     pass -1i64;
 };
 
+// --- vectors ---------------------------------------------------------------------------------------------------
+
+func:no_shuffle = ExprId(Session->:s, string:why, Loc:loc) never fails {
+    drop err(s, loc, TYP + 174i64, why);
+    pass raw bad_expr(s, loc);
+};
+
+// Clang's: the elements of two vectors that the numbers after them say. -1 is one that doesn't matter.
+func:shuffle_vector = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
+    relay count_args(s, args, 3i64, 2i64 + MAX_VECTOR, loc);
+    QT:ty = raw type_of(s, (<-args)[0i64]);
+    if (!(raw is_vector(s, ty)) || (raw type_of(s, (<-args)[1i64])).t.i != ty.t.i) { pass raw no_shuffle(s, "this takes two vectors of the same type, and which of their elements to have", loc); }
+    int64:lanes = args.count - 2i64;
+    if ((lanes & (lanes - 1i64)) != 0i64) { pass raw no_shuffle(s, "a vector has a power of 2 of elements", loc); }
+    int64:most = (raw desc(s, ty)).len * 2i64;
+    for (int64:i in 2i64...args.count) {
+        ExprId:e = raw settled(s, (<-args)[i], false);
+        if (!(raw is_int(s, e)) || raw small_value(s, e) < -1i64 || raw small_value(s, e) >= most) { pass raw no_shuffle(s, `this has to be a number that's known now, from -1 to &{most - 1i64}`, s.exprs[(<-args)[i].i].loc); }
+        (<-args)[i] = raw cast_to(s, e, raw plain(T_INT));
+    }
+    pass raw call_builtin(s, Builtin.ShuffleVector, args, raw vector_of(s, raw elem_of(s, ty), lanes), ty.t, loc);
+};
+
+// The elements of a mask that's written out, on the end of `args`. No if it isn't.
+func:written_mask = bool(Session->:s, List<ExprId>->:args, ExprId:mask, int64:most, Loc:loc) never fails {
+    Expr:x = s.exprs[mask.i];
+    if (x.op != EOp.Load || s.exprs[x.a.i].op != EOp.Compound || s.decls[s.exprs[x.a.i].n].lasting) { pass false; }
+    int64:lanes = (raw desc(s, x.ty)).len;
+    int64:size = raw size_of(s, x.ty) / lanes;
+    List<int64>:which = raw list_init::<int64>(lanes);
+    for (int64:i in 0i64...lanes) { drop list_push(@which, 0i64); }
+    int64:i = s.exprs[x.a.i].count;
+    while (i > 0i64) unbounded {                // the chain ends
+        Item:it = s.items[i];
+        i = it.next;
+        if (raw is_void(s, it.ty) || !(raw is_int(s, it.e)) || it.offset % size != 0i64 || raw is_vector(s, it.ty)) { pass false; }
+        which[it.offset / size] = (s.exprs[it.e.i].v & ((most - 1i64) =>! uint128)) =>! int64;
+    }
+    for (int64:k in 0i64...lanes) { drop list_push(args, raw int_of(s, which[k], T_INT, loc)); }
+    pass true;
+};
+
+// GCC's: the elements of one vector or two that the last argument says, each modulo how many there are.
+func:shuffle = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
+    relay count_args(s, args, 2i64, 3i64, loc);
+    ExprId:mask = (<-args)[args.count - 1i64];
+    QT:ty = raw type_of(s, (<-args)[0i64]);
+    QT:m = raw type_of(s, mask);
+    if (!(raw is_vector(s, ty)) || !(raw is_vector(s, m)) || (raw type_of(s, (<-args)[args.count - 2i64])).t.i != ty.t.i) {
+        pass raw no_shuffle(s, "this takes one vector or two of the same type, and one that says which of their elements to have", loc);
+    }
+    TypeDesc:d = raw desc(s, m);
+    if (!(raw is_integer(s, d.elem)) || d.len != (raw desc(s, ty)).len || d.size != raw size_of(s, ty)) {
+        pass raw no_shuffle(s, `a "&{raw type_text(s, m)}" can't say which elements of a "&{raw type_text(s, ty)}" to have`, loc);
+    }
+    int64:most = d.len * (args.count - 1i64);
+    drop list_truncate(args, args.count - 1i64);
+    bool:lone = args.count == 1i64;
+    if (lone && raw is_quiet(s, (<-args)[0i64])) { ExprId:one = (<-args)[0i64]; drop list_push(args, one); }
+    if (args.count == 2i64 && raw written_mask(s, args, mask, most, loc)) { pass raw call_builtin(s, Builtin.ShuffleVector, args, ty, ty.t, loc); }
+    if (lone) { drop list_truncate(args, 1i64); }
+    drop list_push(args, mask);
+    pass raw call_builtin(s, Builtin.Shuffle, args, ty, ty.t, loc);
+};
+
+// Each element of `v` as an element of `ty`.
+pub func:converted_vector = ExprId(Session->:s, ExprId:v, QT:to, Loc:loc) never fails {
+    if (raw is_bad_expr(s, v) || raw is_bad(to)) { pass raw bad_expr(s, loc); }
+    QT:from = raw type_of(s, v);
+    if (!(raw is_vector(s, from)) || !(raw is_vector(s, to)) || (raw desc(s, from)).len != (raw desc(s, to)).len) {
+        drop err(s, loc, TYP + 175i64, `this takes a vector and the type of one with as many elements, and not a "&{raw type_text(s, from)}" and a "&{raw type_text(s, to)}"`);
+        pass raw bad_expr(s, loc);
+    }
+    List<ExprId>:args = raw list_init::<ExprId>(1i64);
+    drop list_push(@args, v);
+    pass raw call_builtin(s, Builtin.ConvertVector, @args, raw unqual(to), from.t, loc);
+};
+
 // Does it have a value that's known now, as __builtin_constant_p means it?
 func:is_known = bool(Session->:s, ExprId:e) never fails {
     if (raw is_constant(s, e)) { pass true; }
@@ -611,6 +691,8 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             if (raw is_bad_expr(s, z)) { pass z; }
             pass is (b == Builtin.Conj) : raw complex_negative(s, z, true, loc) : raw part_of(s, z, is (b == Builtin.Creal) : 0i64 : 1i64, loc);
         },
+        (Builtin.Shuffle) { pass relay shuffle(s, args, loc); },
+        (Builtin.ShuffleVector) { pass relay shuffle_vector(s, args, loc); },
         (Builtin.Complex) {
             relay count_args(s, args, 2i64, 2i64, loc);
             QT:part = raw joined_type(s, raw type_of(s, (<-args)[0i64]), raw type_of(s, (<-args)[1i64]));
@@ -667,7 +749,7 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             pass raw int_of(s, is (n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64) : 1i64 : 0i64, T_BOOL, loc);
         },
         (Builtin.Library) { pass raw call_with(s, raw function_node(s, raw library_function(s, name, loc), loc), args, loc); },
-        (Builtin.None) { fail Syntax; }
+        (Builtin.None, Builtin.ConvertVector) { fail Syntax; }
     }
     fail Syntax;
 };

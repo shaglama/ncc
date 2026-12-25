@@ -153,6 +153,16 @@ pub func:complex_of = QT(Session->:s, QT:elem) never fails {
     pass raw plain(raw find_type(s, d));
 };
 
+// GNU's: `len` numbers that are one value.
+pub func:vector_of = QT(Session->:s, QT:elem, int64:len) never fails {
+    TypeDesc:d = raw made_of(s, TKind.Vector, raw unqual(elem));
+    d.len = len;
+    d.size = s.types[elem.t.i].size * len;
+    d.align = d.size;
+    d.uns = s.types[elem.t.i].uns;
+    pass raw plain(raw find_type(s, d));
+};
+
 pub func:array_of = QT(Session->:s, QT:elem, int64:len) never fails { pass raw make_array(s, elem, len, NO_DECL); };
 
 // Its parameters are the last `count` of the session's `params`, and go again if there's one like it.
@@ -199,6 +209,7 @@ pub func:is_function = bool(Session->:s, QT:t) never fails { pass raw kind_of(s,
 pub func:is_array = bool(Session->:s, QT:t) never fails { pass raw kind_of(s, t) == TKind.Array; };
 pub func:is_record = bool(Session->:s, QT:t) never fails { pass raw kind_of(s, t) == TKind.Record; };
 pub func:is_complex = bool(Session->:s, QT:t) never fails { pass raw kind_of(s, t) == TKind.Complex; };
+pub func:is_vector = bool(Session->:s, QT:t) never fails { pass raw kind_of(s, t) == TKind.Vector; };
 pub func:is_arithmetic = bool(Session->:s, QT:t) never fails { pass raw is_number(s, t) || raw is_complex(s, t); };
 pub func:is_scalar = bool(Session->:s, QT:t) never fails {
     pass raw is_number(s, t) || raw is_pointer(s, t) || raw kind_of(s, t) == TKind.Nullptr;
@@ -236,8 +247,15 @@ pub func:size_of = int64(Session->:s, QT:t) never fails {
     pass d.size;
 };
 
+// A struct that a processor can read all at once.
+pub func:atomic_record = bool(Session->:s, QT:t) never fails {
+    int64:n = s.types[t.t.i].size;
+    pass raw is_record(s, t) && (n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64 || n == 16i64);
+};
+
 pub func:align_of = int64(Session->:s, QT:t) never fails {
     TypeDesc:d = s.types[t.t.i];
+    if (raw has_q(t, Q_ATOMIC) && d.size > d.align && raw atomic_record(s, t)) { pass d.size; }
     if (d.kind == TKind.Array) { pass raw align_of(s, d.elem); }
     int64:asked = (t.q & Q_ALIGN) / Q_ALIGN_1;
     if (asked > 0i64) { pass 1i64 << (asked - 1i64); }
@@ -395,6 +413,7 @@ func:text_around = string(Session->:s, QT:t, string:inner, int64:deep) never fai
             pass raw joined_text(`&{q}&{word} &{name}`, inner);
         },
         (TKind.Complex) { pass raw joined_text(`&{q}_Complex &{raw basic_name(s.types[d.elem.t.i].kind)}`, inner); },
+        (TKind.Vector) { pass raw joined_text(`&{q}__vector(&{d.len}) &{raw basic_name(s.types[d.elem.t.i].kind)}`, inner); },          // as GCC writes it
         (TKind.BitInt) { pass raw joined_text(`&{q}&{is (d.uns) : "unsigned " : ""}_BitInt(&{d.len})`, inner); },
         (*) { pass raw joined_text(q + raw basic_name(d.kind), inner); }
     }

@@ -40,6 +40,10 @@ print fixed_row
 whatis handler
 ptype handler
 print big
+whatis four
+print four
+print four[1]
+print turn
 print sc
 print elsewhere
 whatis loop.who

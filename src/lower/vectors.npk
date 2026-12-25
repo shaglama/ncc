@@ -1,0 +1,81 @@
+// Vectors as steps. One is a value, as a number is, and most operators need nothing of their own:
+// what's done to a number is done to every element.
+
+mod:vectors;
+
+use "../abi/sysv.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/types.npk".*;
+use "./build.npk".*;
+
+func:bounded = int64(int64:n) pure never fails { pass is (n > 16i64) : 16i64 : n; };
+
+// `v`, as what else its bits can be.
+pub func:same_bits = int64(Session->:s, int64:v, int64:to) never fails { pass is (raw type_m(s, v) == to) : v : raw op2(s, IOp.Bits, to, v, 0i64); };
+
+// Where `v` is, when it's a vector: somewhere new. Anything else is what it was.
+pub func:in_memory = int64(Session->:s, int64:v) never fails {
+    int64:m = raw type_m(s, v);
+    if (raw lanes_m(m) == 0i64) { pass v; }
+    int64:size = raw m_bytes(m);
+    int64:at = raw slot_address(s, raw new_slot(s, size, size, m, 0i64));
+    drop store_m(s, at, v, size, false);
+    pass at;
+};
+
+// `a` and `b` by the numbers that come after them.
+pub func:shuffled = int64(Session->:s, Expr:x, int64:a, int64:b) never fails {
+    string:list = `<&{x.count - 2i64} x i32> <`;
+    for (int64:i in 2i64...x.count) {
+        int64:k = raw small_value(s, s.elist[x.n + i]);
+        list = list + (is (i > 2i64) : ", i32 " : "i32 ") + (is (k < 0i64) : "poison" : `&{k}`);
+    }
+    Ins:i = raw step(IOp.Shuffle, raw machine(s, x.ty), a, b);
+    i.n = s.cir.texts.count;
+    drop list_push(@s.cir.texts, list + ">");
+    pass raw add(s, i);
+};
+
+// The same by a vector that's only known when the program runs. `b` is 0 when there's only one to pick from.
+pub func:picked = int64(Session->:s, int64:a, int64:b, int64:mask) never fails {
+    int64:m = raw type_m(s, a);
+    int64:which = raw type_m(s, mask);
+    int64:lanes = raw lanes_m(m);
+    int64:size = raw m_bytes(m);
+    int64:each = size / lanes;
+    int64:align = raw bounded(each);
+    int64:from = raw slot_address(s, raw new_slot(s, size * 2i64, size, 0i64, 0i64));
+    drop store_m(s, from, a, size, false);
+    if (b != 0i64) { drop store_m(s, raw offset_m(s, from, size), b, size, false); }
+    int64:numbers = raw in_memory(s, mask);
+    int64:to = raw slot_address(s, raw new_slot(s, size, size, m, 0i64));
+    int64:last = (is (b != 0i64) : lanes * 2i64 : lanes) - 1i64;
+    for (int64:i in 0i64...lanes) {
+        int64:k = raw load_m(s, raw elem_m(which), raw offset_m(s, numbers, i * each), align, false);
+        k = raw op2(s, IOp.And, M_I64, raw resized(s, k, M_I64, true), raw number_m(s, M_I64, last));
+        drop store_m(s, raw offset_m(s, to, i * each), raw load_m(s, raw elem_m(m), raw index_m(s, from, k, each), align, false), align, false);
+    }
+    pass raw load_m(s, m, to, size, false);
+};
+
+// Each element of `v` as its counterpart in `to`, by the same steps as a number.
+pub func:each_converted = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
+    int64:a = raw type_m(s, v);
+    int64:b = raw machine(s, to);
+    int64:lanes = raw lanes_m(a);
+    bool:from_float = raw is_float_m(raw elem_m(a));
+    bool:to_float = raw is_float_m(raw elem_m(b));
+    if (!from_float && !to_float) { pass raw resized(s, v, b, raw is_unsigned(s, from)); }
+    if (!from_float) { pass raw op2(s, is (raw is_unsigned(s, from)) : IOp.UToF : IOp.SToF, b, v, 0i64); }
+    if (to_float) { pass is (a == b) : v : raw op2(s, is (b < a) : IOp.FTrunc : IOp.FExt, b, v, 0i64); }
+    int64:bits = raw elem_m(b);
+    bool:uns = raw is_unsigned(s, to);
+    if (bits < 32i64) { pass raw resized(s, raw op2(s, IOp.FToS, raw vector_m(lanes, M_I32), v, 0i64), b, true); }
+    if (uns && bits == 32i64) { pass raw resized(s, raw op2(s, IOp.FToS, raw vector_m(lanes, M_I64), v, 0i64), b, true); }
+    pass raw op2(s, is (uns) : IOp.FToU : IOp.FToS, b, v, 0i64);
+};

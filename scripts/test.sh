@@ -33,6 +33,7 @@ step "floating constants, against Clang" tests/softfloat.py $(pick 20000 1000000
 step "structs and calls, against Clang" tests/abi.py $(pick 200 10000)
 step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other gcc
 step "sums with complex numbers, against Clang" tests/complex.py $(pick 2000 40000)
+step "work with vectors, against Clang" tests/vectors.py $(pick 2000 40000)
 step "how far things are promised to be aligned, against Clang" tests/aligned.py $(pick 2000 20000)
 step "what gdb sees, against Clang" tests/debug.py
 step "what variables hold, against Clang" tests/data.py $(pick 200 5000)

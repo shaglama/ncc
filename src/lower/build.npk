@@ -160,7 +160,7 @@ pub func:index_m = int64(Session->:s, int64:from, int64:by, int64:size) never fa
 
 pub func:compare_m = int64(Session->:s, Test:t, int64:a, int64:b) never fails {
     int64:m = raw type_m(s, a);
-    Ins:i = raw step(is (raw is_float_m(m)) : IOp.FCmp : IOp.ICmp, M_I1, a, b);
+    Ins:i = raw step(is (raw is_float_m(raw elem_m(m))) : IOp.FCmp : IOp.ICmp, raw vector_m(raw lanes_m(m), M_I1), a, b);
     i.test = t;
     pass raw add(s, i);
 };

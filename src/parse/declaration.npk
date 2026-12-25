@@ -12,6 +12,7 @@ use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/static_data.npk".*;
 use "../sema/types.npk".*;
+use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../lower/functions.npk".*;
@@ -27,12 +28,14 @@ use "./tokens.npk".*;
 
 // A declaration, as far as its words and its declarator say.
 func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
+    int64:lanes = a.vector;
     drop merge_attrs(a, @p.at);
     Decl:v = a.d;
     v.name = d.name;
     v.ty = d.ty;
     v.loc = d.loc;
     if (p.at.mode == 0i64 && a.mode != 0i64) { v.ty = raw of_mode(s, d.ty, a.mode); }
+    if (lanes != 0i64) { v.ty = raw vector_over(s, v.ty, lanes, d.loc); }
     v.kind = is (raw is_function(s, v.ty)) : DKind.Func : DKind.Var;
     if (p.storage == Storage.Typedef) { v.kind = DKind.Typedef; }
     v.tls = p.tls;

@@ -11,6 +11,7 @@ use "../contracts/session.npk".*;
 use "../source/diag.npk".*;
 use "./softfloat.npk".*;
 use "./types.npk".*;
+use "./vector_ops.npk".*;
 
 pub fixed int64:MAX_HEIGHT = 4000i64;
 
@@ -90,7 +91,15 @@ pub func:is_quiet = bool(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (raw has_q(x.ty, Q_VOLATILE)) { pass false; }
     pick (x.op) {
-        (EOp.Assign, EOp.AssignOp, EOp.PostOp, EOp.Call, EOp.StmtExpr, EOp.BuiltinCall, EOp.VaArg, EOp.Compound, EOp.Bad) { pass false; },
+        (EOp.Assign, EOp.AssignOp, EOp.PostOp, EOp.Call, EOp.StmtExpr, EOp.BuiltinCall, EOp.VaArg, EOp.Bad) { pass false; },
+        (EOp.Compound) {
+            int64:i = x.count;
+            while (i > 0i64) unbounded {        // the chain ends
+                if (!(raw is_quiet(s, s.items[i].e))) { pass false; }
+                i = s.items[i].next;
+            }
+            pass true;
+        },
         (*) { pass raw is_quiet(s, x.a) && raw is_quiet(s, x.b) && raw is_quiet(s, x.c); }
     }
 };
@@ -193,6 +202,7 @@ pub func:cast_to = ExprId(Session->:s, ExprId:e, QT:want) never fails {
         ExprId:c = raw cast_complex(s, e, ty);
         pass is (c.i != 0i64) : c : raw add_expr(s, raw node(EOp.Cast, ty, e, NO_EXPR, x.loc));
     }
+    if (raw is_vector(s, ty) || raw is_vector(s, x.ty)) { pass raw add_expr(s, raw node(EOp.Cast, ty, e, NO_EXPR, x.loc)); }       // the same bytes
     if (x.op == EOp.Int || x.op == EOp.Flt) {
         if (!(raw is_void(s, ty)) && !(raw is_record(s, ty))) {
             ExprId:c = raw cast_constant(s, e, ty);
@@ -329,6 +339,10 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
     if (raw is_bad(x.ty) || raw is_bad(to)) { pass e; }
     TKind:t = raw kind_of(s, to);
     if (raw is_arithmetic(s, x.ty) && raw is_arithmetic(s, to)) { pass raw cast_to(s, e, to); }
+    if (t == TKind.Vector && raw is_vector(s, x.ty)) {
+        ExprId:v = raw vector_as(s, e, to, x.loc);
+        if (v.i != 0i64) { pass v; }
+    }
     if (t == TKind.Record) {
         if (raw kind_of(s, x.ty) == TKind.Record && (raw desc(s, x.ty)).rec.i == (raw desc(s, to)).rec.i) { pass e; }
         drop err(s, x.loc, TYP + 2i64, `&{what} can't go &{raw both(s, x.ty, to)}`);

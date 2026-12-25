@@ -55,6 +55,7 @@ pub func:quoted = string(string:t) never fails {
 };
 
 pub func:machine_name = string(int64:m) never fails {
+    if (m > M_LANE) { pass `<&{raw lanes_m(m)} x &{raw machine_name(raw elem_m(m))}>`; }
     if (m == M_PTR) { pass "ptr"; }
     if (m == M_NONE) { pass "void"; }
     if (m == M_F32) { pass "float"; }
@@ -81,6 +82,7 @@ func:names = NIL(Session->:s, bool:is_str, int64:n) never fails {
 };
 
 pub func:constant_text = string(int64:m, uint128:v) never fails {
+    if (m > M_LANE) { pass is (v == 0u128) : "zeroinitializer" : `splat (&{raw machine_name(raw elem_m(m))} &{raw constant_text(raw elem_m(m), v)})`; }
     if (m == M_F32) { pass "0x" + raw hex(raw pack(raw unpack(v, FKind.Single), FKind.Double), 16i64); }
     if (m == M_F64) { pass "0x" + raw hex(v, 16i64); }
     if (m == M_F80) { pass "0xK" + raw hex(v & ((1u128 << 80u128) - 1u128), 20i64); }
@@ -177,7 +179,7 @@ func:two_name = string(IOp:op) never fails {
         (IOp.FAdd) { pass "fadd"; }, (IOp.FSub) { pass "fsub"; }, (IOp.FMul) { pass "fmul"; }, (IOp.FDiv) { pass "fdiv"; },
         (IOp.Trunc) { pass "trunc"; }, (IOp.ZExt) { pass "zext"; }, (IOp.SExt) { pass "sext"; }, (IOp.FTrunc) { pass "fptrunc"; }, (IOp.FExt) { pass "fpext"; },
         (IOp.SToF) { pass "sitofp"; }, (IOp.UToF) { pass "uitofp"; }, (IOp.FToS) { pass "fptosi"; }, (IOp.FToU) { pass "fptoui"; },
-        (IOp.PToI) { pass "ptrtoint"; }, (IOp.IToP) { pass "inttoptr"; },
+        (IOp.PToI) { pass "ptrtoint"; }, (IOp.IToP) { pass "inttoptr"; }, (IOp.Bits) { pass "bitcast"; },
         (*) { pass "unknown"; }
     }
 };
@@ -299,9 +301,15 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         (IOp.FNeg) { t = "fneg " + raw typed(s, x.a); },
         (IOp.ICmp) { t = `icmp &{raw test_name(x.test)} &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
         (IOp.FCmp) { t = `fcmp &{raw test_name(x.test)} &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
-        (IOp.Trunc, IOp.ZExt, IOp.SExt, IOp.FTrunc, IOp.FExt, IOp.SToF, IOp.UToF, IOp.FToS, IOp.FToU, IOp.PToI, IOp.IToP) {
+        (IOp.Trunc, IOp.ZExt, IOp.SExt, IOp.FTrunc, IOp.FExt, IOp.SToF, IOp.UToF, IOp.FToS, IOp.FToU, IOp.PToI, IOp.IToP, IOp.Bits) {
             t = `&{raw two_name(x.op)} &{raw typed(s, x.a)} to &{raw machine_name(x.ty)}`;
         },
+        (IOp.Splat) {
+            string:ty = raw machine_name(x.ty);
+            drop put(s, `  %w&{n} = insertelement &{ty} poison, &{raw typed(s, x.a)}, i64 0` + "\n");
+            t = `shufflevector &{ty} %w&{n}, &{ty} poison, <&{raw lanes_m(x.ty)} x i32> zeroinitializer`;
+        },
+        (IOp.Shuffle) { t = `shufflevector &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{s.cir.texts[x.n]}`; },
         (IOp.Offset) { t = `getelementptr i8, &{raw typed(s, x.a)}, i64 &{x.n}`; },
         (IOp.Index) { t = `getelementptr &{is (x.n == 1i64) : "i8" : `[&{x.n} x i8]`}, &{raw typed(s, x.a)}, &{raw typed(s, x.b)}`; },
         (IOp.Choose) { t = `select &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}`; },

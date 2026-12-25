@@ -149,8 +149,10 @@ func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first,
             for (int64:k in 0i64...n) { (<-b)[at + k] = s.bytes[lit.at + k]; }
             continue;
         }
-        if (raw is_record(s, it.ty)) {
-            // A compound literal of the same type is as good as what's in it.
+        if (raw is_record(s, it.ty) || raw is_vector(s, it.ty)) {
+            // A compound literal of the same type is as good as what's in it, and a vector as another.
+            int64:deep = e.height;
+            while (e.op == EOp.Cast && raw is_vector(s, s.exprs[e.a.i].ty) && deep > 0i64) decreases deep { deep -= 1i64; e = s.exprs[e.a.i]; }
             Expr:from = is (e.op == EOp.Load) : s.exprs[e.a.i] : e;
             if (from.op == EOp.Compound) { drop put_items(s, b, r, from.count, at); }
             else { drop not_constant(s, it.e); }

@@ -42,6 +42,7 @@ pub enum:EOp = {
     LogAnd; LogOr;
     Cond;               // `a` ? `b` : `c`
     Held;               // in the middle of a GNU `a ?: c`: the value that `a` had
+    Splat;              // a vector whose elements are all `a`
     Comma;
     Assign;
     AssignOp;           // `a` = `a` op2 `b`, worked out in the type `ty2`

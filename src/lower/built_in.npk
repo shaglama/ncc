@@ -16,6 +16,7 @@ use "../sema/types.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
 use "./values.npk".*;
+use "./vectors.npk".*;
 
 func:arg = int64(Session->:s, Expr:x, int64:i) never fails { pass raw value(s, s.elist[x.n + i]); };
 
@@ -161,16 +162,17 @@ func:order_of = Order(Session->:s, ExprId:e) never fails {
 // Atomic work is done on whole numbers: a float or a pointer goes as one.
 func:whole_type = int64(Session->:s, TypeId:ty) never fails { pass raw size_of(s, raw plain(ty)) * 8i64; };
 
-func:to_whole = int64(Session->:s, int64:v) never fails {
+pub func:to_whole = int64(Session->:s, int64:v) never fails {
     int64:m = raw type_m(s, v);
     if (raw is_int_m(m)) { pass v; }
     if (m == M_PTR) { pass raw op2(s, IOp.PToI, M_I64, v, 0i64); }
     int64:slot = raw scratch(s, m);
+    if (m == M_F80) { drop clear_bytes(s, slot, raw m_bytes(m), raw m_bytes(m), false); }          // it has 6 bytes more than it uses
     drop store_m(s, slot, v, raw m_bytes(m), false);
     pass raw load_m(s, raw m_bytes(m) * 8i64, slot, raw m_bytes(m), false);
 };
 
-func:from_whole = int64(Session->:s, int64:v, int64:m) never fails {
+pub func:from_whole = int64(Session->:s, int64:v, int64:m) never fails {
     if (raw type_m(s, v) == m) { pass v; }
     if (raw is_int_m(m)) { pass raw resized(s, v, m, true); }
     if (m == M_PTR) { pass raw op2(s, IOp.IToP, M_PTR, v, 0i64); }
@@ -367,6 +369,13 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
          Builtin.IsLess, Builtin.IsLessEqual, Builtin.IsLessGreater, Builtin.IsUnordered, Builtin.FpClassify) { pass raw float_question(s, x); },
         (Builtin.AddOverflow, Builtin.SubOverflow, Builtin.MulOverflow, Builtin.AddOverflows, Builtin.SubOverflows, Builtin.MulOverflows) { pass raw with_overflow(s, x); },
         (Builtin.ConstantP) { pass raw as_int(s, raw intrinsic(s, Intrin.IsConstant, M_I1, raw arg(s, x, 0i64), 0i64, 0i64), M_I32); },
+        (Builtin.ShuffleVector) { pass raw shuffled(s, x, raw arg(s, x, 0i64), raw arg(s, x, 1i64)); },
+        (Builtin.Shuffle) {
+            int64:a = raw arg(s, x, 0i64);
+            int64:b = is (x.count == 3i64) : raw arg(s, x, 1i64) : 0i64;
+            pass raw picked(s, a, b, raw arg(s, x, x.count - 1i64));
+        },
+        (Builtin.ConvertVector) { pass raw each_converted(s, raw arg(s, x, 0i64), raw plain(x.ty2), x.ty); },
         (Builtin.Setjmp) {
             // Five words: the frame, somewhere for the intrinsic, and the stack.
             int64:words = raw arg(s, x, 0i64);

@@ -64,7 +64,7 @@ x15;                            //~ error SYN-015
 int x16(...);
 int x17 __attribute__((mode(ABC))); //~ error TYP-051
 int x18 __attribute__((no_such_thing)); //~ warning TYP-052
-int x19 __attribute__((vector_size(16))); //~ error SYN-016
+int x19 __attribute__((vector_size(16)));
 _Static_assert(1 == 2, "one isn't two"); //~ error CEV-002
 _Static_assert(1 == 1, "one is one");
 _Static_assert(x1, "not known"); //~ error CEV-001

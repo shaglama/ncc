@@ -13,6 +13,7 @@ use "../sema/convert.npk".*;
 use "../sema/layout.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/types.npk".*;
+use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./attributes.npk".*;
@@ -138,11 +139,13 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
             asked: 0i64, packed: false, loc: d.loc };
         if (raw accept(s, Tok.Colon)) { relay bit_width(s, @f); }
         relay attributes(s, @a);
+        int64:lanes = a.vector;
         drop merge_attrs(@a, @p.at);
         f.asked = a.d.align;
         f.packed = a.packed;
         drop check_member(s, @f, false);
         if (a.mode != 0i64) { f.m.ty = raw of_mode(s, f.m.ty, a.mode); }
+        if (lanes != 0i64) { f.m.ty = raw vector_over(s, f.m.ty, lanes, d.loc); }
         if (d.name.i != 0i64 && raw has_name_in(s, fields, d.name)) {
             drop err(s, d.loc, TYP + 68i64, `there's a member called "&{raw name_of(s, d.name)}" already`);
         }
@@ -503,10 +506,14 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
         p.ty = raw plain(T_INT);
     }
     if (p.at.mode != 0i64) { p.ty = raw of_mode(s, p.ty, p.at.mode); }
+    if (p.at.vector != 0i64) { p.ty = raw vector_over(s, p.ty, p.at.vector, p.at.loc); }
     if (!storage && (p.storage != Storage.None || p.is_inline || p.tls)) {
         drop err(s, p.loc, SYN + 17i64, "only a type belongs here");
     }
     p.ty = raw qualified(s, p.ty, q);
+    if ((q & Q_ATOMIC) != 0i64 && !(raw is_scalar(s, p.ty)) && !(raw is_bad(p.ty)) && !(raw atomic_record(s, p.ty))) {
+        drop err(s, p.loc, SYN + 16i64, `ncc's _Atomic is for numbers, pointers, and structs of 1, 2, 4, 8 or 16 bytes. This is a "&{raw type_text(s, raw unqual(p.ty))}"`);
+    }
     pass p;
 };
 

@@ -16,6 +16,7 @@ use "./complex_ops.npk".*;
 use "./convert.npk".*;
 use "./softfloat.npk".*;
 use "./types.npk".*;
+use "./vector_ops.npk".*;
 
 func:op_text = string(EOp:op) never fails {
     pick (op) {
@@ -184,13 +185,14 @@ pub func:minus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
     if (raw is_bad_expr(s, a)) { pass a; }
     if (raw is_complex(s, raw type_of(s, a))) { pass raw complex_negative(s, a, false, loc); }
+    if (raw is_vector(s, raw type_of(s, a))) { pass raw add_expr(s, raw node(EOp.Neg, raw type_of(s, a), a, NO_EXPR, loc)); }
     if (!(raw is_number(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "-", a, loc); }
     pass raw negative(s, raw promoted(s, a), loc);
 };
 
 pub func:plus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
-    if (raw is_bad_expr(s, a) || raw is_complex(s, raw type_of(s, a))) { pass a; }
+    if (raw is_bad_expr(s, a) || raw is_complex(s, raw type_of(s, a)) || raw is_vector(s, raw type_of(s, a))) { pass a; }
     if (!(raw is_number(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "+", a, loc); }
     pass raw promoted(s, a);
 };
@@ -199,6 +201,7 @@ pub func:inverted = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
     if (raw is_bad_expr(s, a)) { pass a; }
     if (raw is_complex(s, raw type_of(s, a))) { pass raw complex_negative(s, a, true, loc); }         // GNU's: its conjugate
+    if (raw is_vector(s, raw type_of(s, a)) && raw is_integer(s, raw elem_of(s, raw type_of(s, a)))) { pass raw add_expr(s, raw node(EOp.BitNot, raw type_of(s, a), a, NO_EXPR, loc)); }
     if (!(raw is_integer(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "~", a, loc); }
     a = raw promoted(s, a);
     QT:ty = raw type_of(s, a);
@@ -347,6 +350,7 @@ pub func:binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never
         if (raw is_integer(s, q)) { pass raw moved(s, a, b, true, loc); }
         if (raw is_pointer(s, q)) { pass raw difference(s, a, b, loc); }
     }
+    if (raw is_vector(s, p) || raw is_vector(s, q)) { pass raw vector_binary(s, op, a, b, loc); }
     if (raw is_complex(s, p) || raw is_complex(s, q)) { pass raw complex_binary(s, op, a, b, false, loc); }
     bool:compares = raw is_compare(op);
     if (compares && !(raw is_number(s, p) && raw is_number(s, q))) {
@@ -437,6 +441,7 @@ pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) nev
     else if (raw is_arithmetic(s, p) && raw is_arithmetic(s, q)) { ty = raw complex_common(s, a, b); }
     else if (raw is_void(s, p) || raw is_void(s, q)) { ty = raw plain(T_VOID); }
     else if (raw is_record(s, p) && p.t.i == q.t.i) { ty = raw unqual(p); }
+    else if (raw is_vector(s, p) && raw is_vector(s, q) && raw size_of(s, p) == raw size_of(s, q)) { ty = raw unqual(p); b = raw vector_as(s, b, ty, loc); }
     else if (raw kind_of(s, p) == TKind.Nullptr && raw kind_of(s, q) == TKind.Nullptr) { ty = p; }
     else { ty = raw pointer_choice(s, a, b, loc); }
     if (ty.t.i == 0i64) {
@@ -516,6 +521,13 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
     }
     // The left side's type once it's a value is what counts.
     ExprId:was = raw value_of(s, a);
+    if (raw is_vector(s, ty)) {
+        if (!(raw takes_vector(s, op, ty))) { pass raw wrong_pair(s, op, was, b, loc); }
+        e.b = raw vector_side(s, op, b, ty, loc);
+        if (e.b.i == 0i64) { pass raw bad_expr(s, loc); }
+        e.ty2 = ty.t;
+        pass raw add_expr(s, e);
+    }
     if (raw is_complex(s, ty) || raw is_complex(s, raw type_of(s, b))) {
         if (!(raw takes_complex(s, op, was, b))) { pass raw wrong_pair(s, op, was, b, loc); }
         QT:both = raw complex_common(s, was, b);
@@ -623,6 +635,12 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
             QT:m = raw unqual(s.members[r.first + i].ty);
             if (raw compatible(s, m, raw unqual(from))) { pass raw made_union(s, a, ty, m, loc); }
         }
+    }
+    if (raw is_vector(s, ty) || raw is_vector(s, from)) {
+        bool:whole = raw is_integer(s, ty) || raw is_integer(s, from) || raw is_vector(s, ty) && raw is_vector(s, from);
+        if (whole && raw size_of(s, ty) == raw size_of(s, from)) { pass raw cast_to(s, a, ty); }
+        drop err(s, loc, TYP + 31i64, `there's no cast &{raw both(s, from, ty)}`);
+        pass raw bad_expr(s, loc);
     }
     bool:numbers = raw is_arithmetic(s, ty) && raw is_arithmetic(s, from);
     if (!numbers && (!(raw is_scalar(s, ty)) || !(raw is_scalar(s, from))) || raw is_pointer(s, ty) && raw is_float(s, from) || raw is_pointer(s, from) && raw is_float(s, ty)) {

@@ -23,6 +23,7 @@ use "./calls.npk".*;
 use "./built_in.npk".*;
 use "./halves.npk".*;
 use "./statements.npk".*;
+use "./vectors.npk".*;
 
 // Where a thing is.
 #[derive(Copy)]
@@ -152,7 +153,7 @@ pub func:place_of = Place(Session->:s, ExprId:e) never fails {
 // The place of a struct, which can be a value and then is somewhere all the same.
 func:thing = Place(Session->:s, ExprId:e) never fails {
     if (s.exprs[e.i].lval) { pass raw place_of(s, e); }
-    int64:at = raw value(s, e);
+    int64:at = raw in_memory(s, raw value(s, e));
     QT:ty = s.exprs[e.i].ty;
     pass Place{ at: at, ty: ty, align: raw align_of(s, ty), width: 0i64, bit: 0i64 };
 };
@@ -181,6 +182,15 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
     if (m == M_NONE) {
         // What stands for a struct is where it is, unless that can't be told from how others are aligned.
         int64:align = raw plain_align(s, p.ty);
+        if (raw has_q(p.ty, Q_ATOMIC)) {
+            // All of it at once, as a number.
+            int64:n = raw size_of(s, p.ty);
+            int64:here = raw slot_address(s, raw new_slot(s, n, n, 0i64, 0i64));
+            int64:all = raw load_m(s, n * 8i64, p.at, p.align, is_volatile);
+            drop atomic_order(s);
+            drop store_m(s, here, all, n, false);
+            pass here;
+        }
         if (is_volatile && raw is_complex(s, p.ty)) { pass raw kept_parts(s, raw parts_of(s, p.at, p.ty, p.align, true), raw unqual(p.ty)); }
         int64:size = is (raw is_record(s, p.ty) || raw is_complex(s, p.ty)) : raw size_of(s, p.ty) : 0i64;
         if (p.align >= align || size == 0i64) { pass p.at; }
@@ -201,6 +211,7 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
         v = raw op2(s, IOp.AShr, n, v, raw number_m(s, n, n - p.width));
         pass raw resized(s, v, m, false);
     }
+    if (m == M_F80 && raw has_q(p.ty, Q_ATOMIC)) { pass raw from_whole(s, raw atomic_load(s, p.at, M_I128, Order.SeqCst), m); }
     int64:v = raw load_m(s, m, p.at, p.align, is_volatile);
     if (raw has_q(p.ty, Q_ATOMIC)) { drop atomic_order(s); }
     pass v;
@@ -212,6 +223,12 @@ pub func:write_place = int64(Session->:s, Place:p, int64:v) never fails {
     bool:is_volatile = raw has_q(p.ty, Q_VOLATILE);
     if (m == M_NONE) {
         int64:size = raw size_of(s, p.ty);
+        if (raw has_q(p.ty, Q_ATOMIC)) {
+            int64:all = raw load_m(s, size * 8i64, v, raw plain_align(s, p.ty), false);
+            drop store_m(s, p.at, all, p.align, is_volatile);
+            drop atomic_order(s);
+            pass v;
+        }
         if (is_volatile && raw is_complex(s, p.ty)) { drop write_parts(s, p.at, raw read_parts(s, v, p.ty), p.ty, p.align, true); pass v; }
         drop copy_bytes(s, p.at, v, size, p.align, is_volatile);
         pass p.at;
@@ -232,6 +249,7 @@ pub func:write_place = int64(Session->:s, Place:p, int64:v) never fails {
         int64:by = raw number_m(s, m, m - p.width);
         pass raw op2(s, is (raw is_unsigned(s, p.ty)) : IOp.LShr : IOp.AShr, m, raw op2(s, IOp.Shl, m, v, by), by);
     }
+    if (m == M_F80 && raw has_q(p.ty, Q_ATOMIC)) { drop atomic_store(s, p.at, raw to_whole(s, v), Order.SeqCst); pass v; }
     drop store_m(s, p.at, v, p.align, is_volatile);
     if (raw has_q(p.ty, Q_ATOMIC)) { drop atomic_order(s); }
     pass v;
@@ -262,6 +280,7 @@ pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
     int64:b = raw machine(s, to);
     if (raw is_complex(s, from) || raw is_complex(s, to)) { pass raw complex_converted(s, v, from, to); }
     if (b == M_NONE) { pass v; }
+    if (raw lanes_m(a) > 0i64 || raw lanes_m(b) > 0i64) { pass raw same_bits(s, v, b); }
     if (t == TKind.Bool) {
         if (raw number_kind(s, from) == TKind.Bool) { pass v; }
         pass raw as_int(s, raw truth(s, v), M_I8);
@@ -308,7 +327,7 @@ func:test_for = Test(EOp:op, int64:m, bool:uns) pure never fails {
 // `a` op `b`, both already of the type `ty`.
 pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fails {
     int64:m = raw type_m(s, a);
-    if (raw is_float_m(m)) {
+    if (raw is_float_m(raw elem_m(m))) {
         pick (op) {
             (EOp.Add) { pass raw op2(s, IOp.FAdd, m, a, b); },
             (EOp.Sub) { pass raw op2(s, IOp.FSub, m, a, b); },
@@ -327,7 +346,7 @@ pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never 
     int64:c = b;
     if (op == EOp.Shl || op == EOp.Shr) { c = raw resized(s, b, m, true); }
     Ins:x = raw step(i, m, a, c);
-    x.wraps = uns || s.opt.wrapv || raw kind_of(s, ty) == TKind.BitInt || op == EOp.Shl;
+    x.wraps = uns || s.opt.wrapv || raw kind_of(s, ty) == TKind.BitInt || op == EOp.Shl || raw lanes_m(m) > 0i64;
     pass raw fit_bits(s, raw add(s, x), ty);
 };
 
@@ -466,7 +485,7 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
         (EOp.Neg) {
             if (m == M_NONE) { pass raw complex_value(s, x); }
             int64:v = raw value(s, x.a);
-            if (raw is_float_m(m)) { pass raw op2(s, IOp.FNeg, m, v, 0i64); }
+            if (raw is_float_m(raw elem_m(m))) { pass raw op2(s, IOp.FNeg, m, v, 0i64); }
             pass raw worked_out(s, EOp.Sub, raw number_m(s, m, 0i64), v, x.ty);
         },
         (EOp.BitNot) {
@@ -489,7 +508,8 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
             int64:a = raw value(s, x.a);
             int64:b = raw value(s, x.b);
             QT:of = s.exprs[x.a.i].ty;
-            pass raw as_int(s, raw compare_m(s, raw test_for(x.op, raw type_m(s, a), raw is_unsigned(s, of)), a, b), M_I32);
+            int64:yes = raw compare_m(s, raw test_for(x.op, raw elem_m(raw type_m(s, a)), raw is_unsigned(s, of)), a, b);
+            pass is (raw lanes_m(m) > 0i64) : raw resized(s, yes, m, false) : raw as_int(s, yes, M_I32);
         },
         (EOp.PtrAdd) {
             int64:p = raw value(s, x.a);
@@ -500,6 +520,10 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
         (EOp.LogAnd, EOp.LogOr) { pass raw logic(s, e); },
         (EOp.Cond) { pass raw chosen(s, x); },
         (EOp.Held) { pass s.cir.held; },
+        (EOp.Splat) {
+            int64:v = raw value(s, x.a);
+            pass is (s.cir.ins[v].op == IOp.Const) : raw const_m(s, m, s.cir.ins[v].v) : raw op2(s, IOp.Splat, m, v, 0i64);
+        },
         (EOp.Comma) { discard(raw value(s, x.a)); pass raw value(s, x.b); },
         (EOp.Assign) {
             int64:v = raw value(s, x.b);

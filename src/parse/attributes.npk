@@ -123,8 +123,9 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
             pass relay expect(s, Tok.RParen, `")"`);
         },
         (Word.VectorSize) {
-            drop err(s, s.tok.loc, SYN + 16i64, "ncc has no vector types");
-            a.vector = relay number_argument(s, 0i64);
+            a.loc = s.tok.loc;
+            a.vector = relay number_argument(s, 16i64);
+            if (a.vector == 0i64) { a.vector = -1i64; }          // which is no more a size
             pass NIL;
         },
         (Word.Common, Word.MayAlias, Word.TlsModel, Word.Const, Word.Fallthrough, Word.Deprecated, Word.Nodiscard, Word.Artificial, Word.KnownAttribute) { },
@@ -213,7 +214,7 @@ pub func:merge_attrs = NIL(Attrs->:to, Attrs->:from) never fails {
     to.packed = to.packed || from.packed;
     to.transparent = to.transparent || from.transparent;
     if (from.mode != 0i64) { to.mode = from.mode; }
-    if (from.vector != 0i64) { to.vector = from.vector; }
+    if (from.vector != 0i64) { to.vector = from.vector; to.loc = from.loc; }
     if (from.cleanup.i != 0i64) { to.cleanup = from.cleanup; }
     pass NIL;
 };

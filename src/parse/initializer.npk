@@ -18,6 +18,7 @@ use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/static_data.npk".*;
 use "../sema/types.npk".*;
+use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./expression.npk".*;
@@ -47,7 +48,7 @@ struct:Spot = { QT:ty; int64:offset; int64:bit; int64:width; };
 
 fixed int64:NO_END = 4611686018427387904i64;
 
-func:is_aggregate = bool(Session->:s, QT:ty) never fails { pass raw is_array(s, ty) || raw is_record(s, ty); };
+func:is_aggregate = bool(Session->:s, QT:ty) never fails { pass raw is_array(s, ty) || raw is_record(s, ty) || raw is_vector(s, ty); };
 
 // Members that a value can go to: not a bit-field without a name.
 func:past_unnamed = NIL(Session->:s, Step->:p) never fails {
@@ -60,7 +61,7 @@ func:past_unnamed = NIL(Session->:s, Step->:p) never fails {
 func:step_into = Step(Session->:s, QT:ty, int64:offset) never fails {
     Step:p = Step{ ty: ty, offset: offset, next: 0i64, count: 0i64 };
     TypeDesc:d = raw desc(s, ty);
-    if (d.kind == TKind.Array) { p.count = is (d.len == UNKNOWN_LEN) : NO_END : d.len; }
+    if (d.kind != TKind.Record) { p.count = is (d.len == UNKNOWN_LEN) : NO_END : d.len; }
     else { p.count = s.records[d.rec.i].count; }
     drop past_unnamed(s, @p);
     pass p;
@@ -68,7 +69,7 @@ func:step_into = Step(Session->:s, QT:ty, int64:offset) never fails {
 
 func:spot_of = Spot(Session->:s, Step:p) never fails {
     TypeDesc:d = raw desc(s, p.ty);
-    if (d.kind == TKind.Array) { pass Spot{ ty: d.elem, offset: p.offset + p.next * raw size_of(s, d.elem), bit: 0i64, width: 0i64 }; }
+    if (d.kind != TKind.Record) { pass Spot{ ty: d.elem, offset: p.offset + p.next * raw size_of(s, d.elem), bit: 0i64, width: 0i64 }; }
     Member:m = s.members[s.records[d.rec.i].first + p.next];
     pass Spot{ ty: m.ty, offset: p.offset + m.offset, bit: m.bit, width: is (m.is_bits) : m.width : 0i64 };
 };
@@ -172,6 +173,7 @@ func:put_value = NIL(Session->:s, Fill->:f, List<Step>->:steps, Spot:first, Expr
         if (is_string && raw string_for(s, at.ty, e)) { pass raw put_string(s, f, @at, e); }
         if (!(raw is_aggregate(s, at.ty))) { break; }
         if (raw is_record(s, at.ty) && at.ty.t.i == s.exprs[e.i].ty.t.i) { pass raw put_item(s, f, @at, raw value_of(s, e)); }
+        if (raw is_vector(s, at.ty) && raw is_vector(s, s.exprs[e.i].ty)) { break; }
         Step:into = raw step_into(s, at.ty, at.offset);
         if (into.next >= into.count) {
             if (raw is_record(s, raw type_of(s, e)) || true) { drop warn(s, s.exprs[e.i].loc, TYP + 121i64, "there's no place for this value"); }

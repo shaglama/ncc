@@ -192,7 +192,7 @@ pub func:fill_keywords = NIL(Session->:s) never fails {
     drop key(s, "__int128_t", Tok.KwInt128); drop key(s, "__label__", Tok.KwLabel); drop key(s, "__auto_type", Tok.KwAutoType);
     drop key(s, "__func__", Tok.KwFuncName); drop key(s, "__FUNCTION__", Tok.KwFuncName); drop key(s, "__PRETTY_FUNCTION__", Tok.KwFuncName);
     drop key(s, "__complex__", Tok.KwComplex); drop key(s, "__complex", Tok.KwComplex);
-    drop key(s, "__real__", Tok.KwReal); drop key(s, "__real", Tok.KwReal); drop key(s, "__imag__", Tok.KwImag); drop key(s, "__imag", Tok.KwImag); drop key(s, "__builtin_va_arg", Tok.KwBuiltinVaArg);
+    drop key(s, "__builtin_convertvector", Tok.KwBuiltinConvertVector); drop key(s, "__real__", Tok.KwReal); drop key(s, "__real", Tok.KwReal); drop key(s, "__imag__", Tok.KwImag); drop key(s, "__imag", Tok.KwImag); drop key(s, "__builtin_va_arg", Tok.KwBuiltinVaArg);
     drop key(s, "__builtin_offsetof", Tok.KwBuiltinOffsetof); drop key(s, "__builtin_types_compatible_p", Tok.KwBuiltinTypesCompatible);
     drop key(s, "__builtin_choose_expr", Tok.KwBuiltinChooseExpr);
     if (s.opt.gnu || s.opt.std >= 23i64) { drop key(s, "typeof", Tok.KwTypeof); }
