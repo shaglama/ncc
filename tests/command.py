@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""The `ncc` command: which files it makes, what it says to make, and what it links.
+
+The rules for make are compared with Clang's; the rest is what gcc and clang do.
+"""
+import os, re, shutil, subprocess, sys, tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NCC = ROOT + "/build/ncc"
+bad = []
+count = 0
+FILES = {
+    "a.c": '#include <stdio.h>\n#include "b h.h"\n#include "sub/c.h"\n#include "sub/c.h"\nint other(void);\nint main(void) { return printf("%d\\n", X + other()) < 0; }\n',
+    "b h.h": '#include "sub/c.h"\n#define X 1\n', "sub/c.h": "#pragma once\n", "o.c": "int other(void) { return 41; }\n",
+    "lib.c": "int other(void) { return 6; }\n", "wrong.c": "int f(void) { return x; }\n",
+    "start.S": "#define FORTY 41\n# this isn't a directive\n.globl other\nother: mov $FORTY, %eax\n ret\n.section .note.GNU-stack\n",
+    "old.i": "int other(void) { return 3; }\n",
+    "threads.c": "#include <pthread.h>\n#include <math.h>\n#include <stdio.h>\nstatic void *f(void *p) { *(double *)p = sqrt(*(double *)p); return p; }\n"
+                 "int main(void) { pthread_t t; double d = 16; pthread_create(&t, 0, f, &d); pthread_join(t, 0); printf(\"%g\\n\", d); return 0; }\n"}
+
+
+def run(folder, *words):
+    r = subprocess.run(words, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout, r.stderr
+
+
+def fresh():
+    folder = tempfile.mkdtemp(prefix="ncc-command-")
+    os.mkdir(folder + "/sub")
+    for name, text in FILES.items():
+        with open(folder + "/" + name, "w") as f:
+            f.write(text)
+    return folder
+
+
+def files_in(folder):
+    return sorted(os.path.relpath(os.path.join(d, f), folder) for d, _, fs in os.walk(folder) for f in fs if os.path.relpath(os.path.join(d, f), folder) not in FILES)
+
+
+def check(what, fine, more=""):
+    global count
+    count += 1
+    if not fine:
+        bad.append(f"{what}: {more}")
+
+
+def rules(text):
+    """The rules in it, as make sees them; of the system's headers only that there are some."""
+    found = {}
+    for line in text.replace("\\\n", " ").split("\n"):
+        if ":" in line:
+            target, rest = line.split(":", 1)
+            words = [w for w in re.split(r"(?<!\\)\s+", rest) if w]
+            own = [w for w in words if not w.startswith("/")]
+            if not target.startswith("/"):
+                found[target.strip()] = (own, len(own) != len(words))
+    return found
+
+
+# What it's made from: the same files with the same rules in them.
+for options in ("-M", "-MM", "-MM -MP", "-M -MF x.d", "-MD -c", "-MMD -c", "-MMD -MP -c -o sub/a.o", "-MMD -MF z.d -MT foo -MQ a$b -c", "-MM -MT all", "-MMD -c -MT x.o -MT y.o", "-MD -S", "-MM -o list"):
+    told = []
+    for compiler in (NCC, "clang-20"):
+        folder = fresh()
+        code, out, err = run(folder, compiler, *options.split(), "a.c")
+        told.append((code, rules(out), {f: rules(open(folder + "/" + f).read()) if f.endswith(".d") or f == "list" else "" for f in files_in(folder)}))
+        shutil.rmtree(folder)
+    check(options, told[0] == told[1], f"\n  ncc   {told[0]}\n  Clang {told[1]}")
+
+# What's made, what it's called, and what the program says.
+MADE = [
+    ("-c a.c o.c", 0, ["a.o", "o.o"], None), ("-S a.c", 0, ["a.s"], None), ("a.c o.c", 0, ["a.out"], "42"), ("a.c o.c -o p", 0, ["p"], "42"),
+    ("-S -emit-llvm o.c", 0, ["o.ll"], None), ("-c -emit-llvm o.c", 0, ["o.bc"], None), ("-c a.c o.c -o x.o", 1, [], None), ("-c wrong.c o.c", 1, ["o.o"], None),
+    ("a.c wrong.c", 1, [], None), ("a.c start.S -o p", 0, ["p"], "42"), ("a.c old.i -o p", 0, ["p"], "4"), ("nothing.c", 1, [], None), ("a.c", 1, [], None),
+    ("-fsyntax-only a.c", 0, [], None), ("-fsyntax-only wrong.c", 1, [], None), ("-static a.c o.c -o p", 0, ["p"], "42"), ("-no-pie -O2 a.c o.c -o p", 0, ["p"], "42"),
+    ("-pthread threads.c -lm -o p", 0, ["p"], "4"), ("-xc old.i a.c -o p", 0, ["p"], "4"), ("--what a.c", 1, [], None), ("-nostdinc -c a.c", 1, [], None),
+]
+if os.path.exists("/usr/lib/x86_64-linux-musl/crti.o"):
+    MADE += [("--target=x86_64-linux-musl a.c o.c -o p", 0, ["p"], "42"), ("--target=x86_64-linux-musl -static -O2 threads.c -lm -o p", 0, ["p"], "4")]
+for options, code, files, says in MADE:
+    folder = fresh()
+    got, out, err = run(folder, NCC, *options.split())
+    made = files_in(folder)
+    check(options, bool(got) == bool(code) and made == files and (not got or err), f"status {got}, made {made}: {err[:200]}")
+    if says is not None and made == files:
+        got, out, err = run(folder, "./" + files[0])
+        check(options + ", run", (got, out.strip()) == (0, says), f"{got} {out!r}")
+    shutil.rmtree(folder)
+
+# A library, and a program that needs it.
+folder = fresh()
+for words in ([NCC, "-shared", "-fPIC", "lib.c", "-o", "libother.so"], [NCC, "a.c", "-L.", "-lother", "-Wl,-rpath," + folder, "-o", "p"]):
+    code, out, err = run(folder, *words)
+    check(" ".join(words[1:]), code == 0, err[:300])
+check("a program with a library", run(folder, "./p")[1] == "7\n")
+code, out, err = run(folder, NCC, "-E", "-P", "b h.h", "a.c")
+check("-E", code == 0 and "printf" in out and "#" not in out, err[:200])
+with open(folder + "/s.S", "w") as f:
+    f.write('.section .note.GNU-stack,"",@progbits\n a.b.c x..y 1.2 .5.e a.1\n#define M .foo\n#define N(x) -x+x 1.x x.x\n M.x -M N(+) N(-)\n')
+code, out, err = run(folder, NCC, "-E", "-P", "s.S")
+theirs = run(folder, "clang-20", "-E", "-P", "s.S")[1]
+check("-E of assembly", out.split() == theirs.split(), f"{out!r}, and Clang {theirs!r}")
+check("--version", run(folder, NCC, "--version")[1].startswith("ncc"))
+check("-dumpmachine", run(folder, NCC, "-dumpmachine")[1] == "x86_64-linux-gnu\n")
+shutil.rmtree(folder)
+
+for b in bad:
+    print(b)
+print(f"{count} checks of the command, {len(bad)} wrong")
+sys.exit(len(bad) > 0)

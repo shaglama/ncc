@@ -13,7 +13,7 @@ use "../.nitpick/lib/nproc.npk".*;
 error:Failed;                       // it has been said why
 
 fixed string:VERSION = "ncc 0.1 (experimental), a C compiler written in Nitpick\nTarget: x86_64-linux-gnu";
-fixed string:USAGE = "usage: ncc [options] file...\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
+fixed string:USAGE = "usage: ncc [options] file...\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  -MD -MMD -M -MM -MF FILE -MT NAME -MP   what the file is made from, for make\n  --target=x86_64-linux-musl   with musl's headers and library\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
 
 // --- text ------------------------------------------------------------------------------------------
 
@@ -74,6 +74,14 @@ struct:Work = {
     string:language;                // -x
     string:entry;                   // where NIKOS starts
     string:sarif;
+    bool:deps;                      // -MD, or what -M and -MM ask for
+    bool:deps_only;
+    bool:deps_own;                  // -MMD and -MM
+    bool:deps_phony;                // -MP
+    string:deps_file;               // -MF
+    string:deps_for;                // -MT and -MQ
+    bool:musl;
+    bool:no_headers;                // -nostdinc
     List<string>:core;              // options for ncc_core
     List<string>:files;
     List<string>:kinds;             // what -x said of each, or nothing
@@ -179,6 +187,22 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("--nikos-verify")) { w.stage = Stage.Verify; w.level = "0"; w.llvm_text = true; drop list_push(@w.core, "-g"); }
         else if (raw a.eq("--nikos-entry")) { w.entry = relay next_word(argv, @i, a); }
         else if (raw a.eq("--sarif")) { w.sarif = relay next_word(argv, @i, a); }
+        else if (raw a.eq("-MD") || raw a.eq("-MMD")) { w.deps = true; w.deps_own = raw a.eq("-MMD"); }
+        else if (raw a.eq("-M") || raw a.eq("-MM")) { w.deps = true; w.deps_only = true; w.deps_own = raw a.eq("-MM"); w.stage = Stage.Preprocess; }
+        else if (raw a.eq("-MP")) { w.deps_phony = true; }
+        else if (raw a.eq("-MF")) { w.deps_file = relay next_word(argv, @i, a); }
+        else if (raw a.eq("-MT") || raw a.eq("-MQ")) {
+            string:name = relay next_word(argv, @i, a);
+            if (raw a.eq("-MQ")) { name = raw for_make(name); }
+            if (w.deps_for.len > 0i64) { w.deps_for = w.deps_for + " "; }
+            w.deps_for = w.deps_for + name;
+        }
+        else if (raw starts(a, "--target=")) {
+            string:t = raw part(a, 9i64, a.len);
+            w.musl = raw stops(t, "-musl");
+            if (!(raw starts(t, "x86_64-")) || !(raw stops(t, "-linux-gnu") || raw stops(t, "-linux-musl"))) { drop say(`ncc: it's only for x86_64-linux-gnu and x86_64-linux-musl, and not "&{t}"`); fail Failed; }
+        }
+        else if (raw a.eq("-nostdinc")) { w.no_headers = true; }
         else if (raw a.eq("-shared")) { w.shared = true; }
         else if (raw a.eq("-static")) { w.is_static = true; w.pie = false; }
         else if (raw a.eq("-pie")) { w.pie = true; }
@@ -256,13 +280,26 @@ func:between = string(Work->:w, string:path, string:ending) never fails {
 };
 
 func:include_words = NIL(Work->:w, List<string>->:words) never fails {
+    if (w.no_headers) { pass NIL; }
     string[5]:folders = [ w.home + "/../include/ncc", w.home + "/include/ncc", "/usr/local/include", "/usr/include/x86_64-linux-gnu", "/usr/include" ];
-    for (int64:i in 0i64...5i64) {
+    if (w.musl) { folders[2] = "/usr/include/x86_64-linux-musl"; }
+    for (int64:i in 0i64...(is (w.musl) : 3i64 : 5i64)) {
         if (i < 2i64 && !(raw exists(folders[i] + "/stddef.h"))) { continue; }
         drop list_push(words, "-isystem");
         drop list_push(words, folders[i] + "");
     }
     pass NIL;
+};
+
+// A name as make reads it.
+func:for_make = string(string:t) never fails {
+    string:r = "";
+    for (int64:i in 0i64...t.len) {
+        if (t.ptr[i] == 32u8 || t.ptr[i] == 35u8 || t.ptr[i] == 9u8) { r = r + "\\"; }
+        if (t.ptr[i] == 36u8) { r = r + "$"; }
+        r = r + raw part(t, i, i + 1i64);
+    }
+    pass r;
 };
 
 // ncc_core on one file.
@@ -271,6 +308,23 @@ async func:front = NIL(Work->:w, string:path, string:to) {
     for (int64:i in 0i64...w.core.count) { drop list_push(@words, w.core[i] + ""); }
     drop list_push(@words, "-fdebug-compilation-dir=" + raw setting(w, "PWD"));
     drop include_words(w, @words);
+    if (w.deps) {
+        // The rule is for what comes of the file, and it goes beside that.
+        string:made = raw named_after(path, ".o");
+        bool:named = w.output.len > 0i64 && !w.deps_only && w.files.count == 1i64;
+        if (named) { made = w.output + ""; }
+        string:rule = w.deps_file + "";
+        if (rule.len == 0i64) {
+            if (w.deps_only) { rule = is (w.output.len > 0i64) : w.output + "" : "-"; }
+            else if (named) { rule = raw folder_of(made) + "/" + raw named_after(made, ".d"); }
+            else { rule = raw named_after(path, ".d"); }
+        }
+        drop list_push(@words, "--deps=" + rule);
+        drop list_push(@words, "--deps-for=" + (is (w.deps_for.len > 0i64) : w.deps_for + "" : raw for_make(made)));
+        if (w.deps_own) { drop list_push(@words, "--deps-own"); }
+        if (w.deps_phony) { drop list_push(@words, "--deps-phony"); }
+        if (w.deps_only) { drop list_push(@words, "--deps-only"); }
+    }
     if (w.shared && !w.pic) { drop list_push(@words, "-fPIC"); }
     if (!w.pie && !w.pic && !w.shared) { drop list_push(@words, "-fno-pic"); }
     if (to.len > 0i64) { drop list_push(@words, "-o"); drop list_push(@words, to + ""); }
@@ -326,7 +380,10 @@ async func:compile = string(Work->:w, string:path, string:said) {
     if (raw kind.eq("link")) { pass path + ""; }
     if (w.stage == Stage.Preprocess || w.stage == Stage.Check) {
         if (!(raw kind.eq("c") || raw kind.eq("i") || raw kind.eq("S"))) { pass ""; }
+        bool:for_assembler = raw kind.eq("S");
+        if (for_assembler) { drop list_push(@w.core, "-D__ASSEMBLER__"); drop list_push(@w.core, "-xassembler-with-cpp"); }
         relay await front(w, path, w.output);
+        if (for_assembler) { drop list_truncate(@w.core, w.core.count - 2i64); }
         pass "";
     }
     string:object = is (w.stage == Stage.Object) : raw result_name(w, path, is (w.llvm_text) : ".bc" : ".o") : raw between(w, path, ".o");
@@ -338,8 +395,9 @@ async func:compile = string(Work->:w, string:path, string:said) {
             drop list_push(@w.core, "-E");
             drop list_push(@w.core, "-P");
             drop list_push(@w.core, "-D__ASSEMBLER__");
+            drop list_push(@w.core, "-xassembler-with-cpp");
             relay await front(w, path, from);
-            for (int64:i in 0i64...3i64) { drop list_truncate(@w.core, w.core.count - 1i64); }
+            drop list_truncate(@w.core, w.core.count - 4i64);
         }
         relay await assemble(w, from, object);
         pass object;
@@ -370,7 +428,8 @@ async func:link = NIL(Work->:w, List<string>->:made) {
     string:lld = relay llvm_program(w, "ld.lld");
     string:gcc = raw gcc_folder();
     if (gcc.len == 0i64 && !(w.no_libraries && w.no_start)) { drop say("ncc: the C library's start-up files aren't here (they come with gcc or libgcc-dev, and libc6-dev)"); fail Failed; }
-    string:lib = "/usr/lib/x86_64-linux-gnu/";
+    string:lib = is (w.musl) : "/usr/lib/x86_64-linux-musl/" : "/usr/lib/x86_64-linux-gnu/";
+    if (w.musl && !(raw exists(lib + "crti.o"))) { drop say("ncc: musl isn't on this machine (musl-tools has it)"); fail Failed; }
     List<string>:words = raw list_init::<string>(32i64);
     string[4]:always = [ "--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64" ];
     for (int64:i in 0i64...4i64) { drop list_push(@words, always[i] + ""); }
@@ -379,7 +438,7 @@ async func:link = NIL(Work->:w, List<string>->:made) {
     else {
         if (w.pie) { drop list_push(@words, "-pie"); }
         drop list_push(@words, "-dynamic-linker");
-        drop list_push(@words, "/lib64/ld-linux-x86-64.so.2");
+        drop list_push(@words, is (w.musl) : "/lib/ld-musl-x86_64.so.1" : "/lib64/ld-linux-x86-64.so.2");
     }
     drop list_push(@words, "-o");
     drop list_push(@words, is (w.output.len > 0i64) : w.output + "" : "a.out");
@@ -389,8 +448,8 @@ async func:link = NIL(Work->:w, List<string>->:made) {
         drop list_push(@words, gcc + (is (w.is_static) : "/crtbeginT.o" : (is (w.pie || w.shared) : "/crtbeginS.o" : "/crtbegin.o")));
     }
     drop list_push(@words, "-L" + gcc);
-    drop list_push(@words, "-L/usr/lib/x86_64-linux-gnu");
-    drop list_push(@words, "-L/lib/x86_64-linux-gnu");
+    if (w.musl) { drop list_push(@words, "-L/usr/lib/x86_64-linux-musl"); }
+    else { drop list_push(@words, "-L/usr/lib/x86_64-linux-gnu"); drop list_push(@words, "-L/lib/x86_64-linux-gnu"); }
     // Everything in the order it was given in: a library is looked in for what came before it.
     int64:next = 0i64;
     for (int64:i in 0i64...w.link.count) {
@@ -401,7 +460,7 @@ async func:link = NIL(Work->:w, List<string>->:made) {
         string[7]:group = [ "--start-group", "-lgcc", "-lgcc_eh", "-lc", "--end-group", "", "" ];
         string[7]:plain = [ "-lgcc", "--as-needed", "-lgcc_s", "--no-as-needed", "-lc", "-lgcc", "" ];
         for (int64:i in 0i64...7i64) {
-            string:one = is (w.is_static) : group[i] + "" : plain[i] + "";
+            string:one = is (w.is_static || w.musl) : group[i] + "" : plain[i] + "";
             if (one.len > 0i64) { drop list_push(@words, move(one)); }
         }
     }
@@ -532,7 +591,7 @@ async func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "", entry: "main", sarif: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "", entry: "main", sarif: "", deps: false, deps_only: false, deps_own: false, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

@@ -703,7 +703,8 @@ func:directive = Token(Session->:s, Token:hash) never fails {
         },
         (Word.Ident) { drop finish_line(s); },
         (*) {
-            if (t.kind == Tok.Number) { drop line(s, t); }
+            if (s.opt.assembly) { drop finish_line(s); }
+            else if (t.kind == Tok.Number) { drop line(s, t); }
             else if (t.kind != Tok.Newline) {
                 drop err(s, t.loc, PP + 29i64, `there's no directive "#&{raw spelling(s, t)}"`);
                 drop finish_line(s);

@@ -17,7 +17,7 @@ build/ncc -O2 hello.c -o hello
 
 The first build fetches and builds the pinned Nitpick compiler, about a minute. After that both take a few seconds.
 
-`ncc` takes the options that `gcc` and `clang` have for the same things: `-c -S -E -o -O0 … -O3 -I -D -U -L -l -std= -shared -static -fPIC -pthread` and more. So `make CC=/path/to/build/ncc` works for many programs.
+`ncc` takes the options that `gcc` and `clang` have for the same things: `-c -S -E -o -O0 … -O3 -g -I -D -U -L -l -MMD -std= -shared -static -fPIC -pthread` and more. So `make CC=/path/to/build/ncc` works for many programs. With `--target=x86_64-linux-musl` it uses musl's headers and library in place of glibc's.
 
 ## What it does today
 
@@ -40,7 +40,6 @@ Programs built by ncc run as fast as Clang's and GCC's at `-O2` ([tests/speed.py
 ## What it doesn't do
 
 - Complex numbers, vector types (so no `<emmintrin.h>`), `asm goto`, functions inside functions, decimal floating point.
-- The options that write dependencies (`-MD` and its like).
 - With `-g`, a debugger sees `unsigned int` where the program says `uint32_t`: names from `typedef` are only kept where a type has no other.
 - `_BitInt` with more than 64 bits.
 - Anything but x86-64 Linux.

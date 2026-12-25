@@ -13,12 +13,11 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 
 ## Next
 
-1. `-MD` and the other options that build systems use.
-2. Planted faults: mistakes put into ncc on purpose, to see that the tests notice.
-3. Proofs with Z3 for the parts that are arithmetic: the calling rules, layout, constants, softfloat.
-4. More random programs, more damaged ones.
-5. DOOM (doomgeneric), drawn into files and compared with Clang's.
-6. Vectors and complex numbers.
+1. Planted faults: mistakes put into ncc on purpose, to see that the tests notice.
+2. Proofs with Z3 for the parts that are arithmetic: the calling rules, layout, constants, softfloat.
+3. More random programs, more damaged ones.
+4. DOOM (doomgeneric), drawn into files and compared with Clang's.
+5. Vectors and complex numbers.
 
 After that: a game inspired by DOOM, once in Nitpick and once in C, with the C built by ncc and by a standard compiler, and all of them compared.
 

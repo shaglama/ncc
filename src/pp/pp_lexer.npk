@@ -73,7 +73,7 @@ func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
     int64:p = at;
     while (true) unbounded {                    // the text ends with a newline
         uint8:c = s.text[p];
-        if (raw in_name(c)) { h = raw hash_byte(h, c); p += 1i64; continue; }
+        if (raw in_name(c) && !(c == 36u8 && s.opt.assembly)) { h = raw hash_byte(h, c); p += 1i64; continue; }
         if (c != 92u8) { break; }
         int64:n = raw universal(s, p);
         if (n == 0i64) { break; }
@@ -219,6 +219,7 @@ pub func:lex = Token(Session->:s) never fails {
         pass Token{ kind: is (s.in_directive) : Tok.Newline : Tok.Eof, flags: b.flags, sym: NO_SYM, at: p, len: 0i64, loc: raw here(s, p) };
     }
     uint8:c = s.text[p];
+    if (c == 36u8 && s.opt.assembly) { pass raw made(s, Tok.Other, b.flags, NO_SYM, p, 1i64); }
     if (raw starts_name(c)) { pass raw name_token(s, b.flags, p); }
     if (raw is_digit(c) || c == 46u8 && raw is_digit(s.text[p + 1i64])) { pass raw number_token(s, b.flags, p); }
     if (c == 34u8 || c == 39u8) { pass raw quoted(s, b.flags, p, p); }

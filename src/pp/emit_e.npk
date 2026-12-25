@@ -19,9 +19,10 @@ func:mark_line = NIL(Session->:s, NioW->:out, Place:p) {
 // Would these two be read as something else with nothing between them?
 func:would_join = bool(Session->:s, Token:a, Token:b) never fails {
     if (a.len == 0i64 || b.len == 0i64) { pass false; }
+    if (a.at + a.len == b.at) { pass false; }               // that's how they were written, and they're two
     uint8:x = s.text[a.at + a.len - 1i64];
     uint8:y = s.text[b.at];
-    if (raw in_name(x) || a.kind == Tok.Number) { pass raw in_name(y) || y == 46u8 || y == 39u8 || y == 34u8 || (y == 43u8 || y == 45u8) && a.kind == Tok.Number; }
+    if (raw in_name(x) || a.kind == Tok.Number) { pass raw in_name(y) || y == 39u8 || y == 34u8 || (y == 46u8 || y == 43u8 || y == 45u8) && a.kind == Tok.Number; }
     if (x == 46u8) { pass y == 46u8 || raw is_digit(y); }
     // Two punctuators, one after the other.
     bool:px = x == 43u8 || x == 45u8 || x == 38u8 || x == 124u8 || x == 60u8 || x == 62u8 || x == 61u8 || x == 35u8 || x == 47u8 || x == 37u8

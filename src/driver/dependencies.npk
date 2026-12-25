@@ -1,0 +1,48 @@
+// What a file was made from, as a rule for make: -MD and its like.
+
+mod:dependencies;
+
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/intern.npk".*;
+
+// A name as make reads it.
+func:for_make = string(string:t) never fails {
+    string:r = "";
+    for (int64:i in 0i64...t.len) {
+        uint8:c = t.ptr[i];
+        if (c == 32u8 || c == 35u8 || c == 9u8) { r = r + "\\"; }
+        if (c == 36u8) { r = r + "$"; }
+        r = r + (string_slice(t, i, i + 1i64) ?| "");
+    }
+    pass r;
+};
+
+// `target` is written as it is. With `own`, the system's headers are left out. With `phony`,
+// each header has a rule of its own with nothing in it, so that make doesn't stop when one is
+// deleted.
+pub func:dependencies = string(Session->:s, string:target, bool:own, bool:phony) never fails {
+    string:t = target + ":";
+    string:rest = "";
+    int64:column = t.len;
+    List<int64>:seen = raw list_init::<int64>(16i64);
+    int64:main = s.files[s.main_file.i].path.i;
+    for (int64:k in -1i64...s.files.count) {
+        // The file itself comes first, whatever `-include` put before it.
+        int64:i = is (k < 0i64) : s.main_file.i : k;
+        if (i == 0i64 || own && s.files[i].system) { continue; }
+        int64:path = s.files[i].path.i;
+        string:name = raw name_of(s, s.files[i].path);
+        if (raw name.eq("<built-in>") || raw name.eq("<command line>")) { continue; }
+        bool:again = false;
+        for (int64:j in 0i64...seen.count) { if (seen[j] == path) { again = true; } }
+        if (again) { continue; }
+        drop list_push(@seen, path);
+        string:word = raw for_make(name);
+        if (column + word.len > 76i64) { t = t + " \\\n "; column = 1i64; }
+        t = t + " " + word;
+        column += word.len + 1i64;
+        if (phony && path != main) { rest = rest + "\n" + word + ":\n"; }
+    }
+    pass t + "\n" + rest;
+};

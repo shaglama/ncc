@@ -8,6 +8,7 @@ use "./contracts/diag_catalog.npk".*;
 use "./contracts/handles.npk".*;
 use "./contracts/session.npk".*;
 use "./contracts/source.npk".*;
+use "./driver/dependencies.npk".*;
 use "./driver/predefined.npk".*;
 use "./emit/module_text.npk".*;
 use "./parse/builtins.npk".*;
@@ -30,6 +31,11 @@ struct:Job = {
     bool:marks;                 // -E says where lines come from
     string:input;
     string:output;
+    string:deps;                // the file that says what this one is made from, or nothing
+    string:deps_for;            // and what it says that of
+    bool:deps_own;              // without the system's headers
+    bool:deps_phony;
+    bool:deps_only;             // and nothing else is wanted
     string:setup;               // -D and -U, as directives
     List<string>:before;        // -include
 };
@@ -127,11 +133,16 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
                 (4i64) { job.setup = job.setup + raw definition(value); },
                 (5i64) { job.setup = job.setup + `#undef &{value}` + "\n"; },
                 (6i64) { job.output = move(value); },
-                (*) { }             // -x c
+                (*) { s.opt.assembly = raw value.eq("assembler-with-cpp"); }
             }
             continue;
         }
         if (raw a.eq("-E")) { job.only_pp = true; }
+        else if (raw starts(a, "--deps=")) { job.deps = raw part(a, 7i64, a.len); }
+        else if (raw starts(a, "--deps-for=")) { job.deps_for = raw part(a, 11i64, a.len); }
+        else if (raw a.eq("--deps-own")) { job.deps_own = true; }
+        else if (raw a.eq("--deps-phony")) { job.deps_phony = true; }
+        else if (raw a.eq("--deps-only")) { job.deps_only = true; job.only_pp = true; }
         else if (raw a.eq("-P")) { job.marks = false; }
         else if (raw a.eq("-fsyntax-only")) { job.only_check = true; }
         else if (raw a.eq("-w")) { s.opt.quiet = true; }
@@ -186,7 +197,7 @@ func:start = NIL(Session->:s, Job->:job) never fails {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_check: false, marks: true, input: "", output: "", setup: "", before: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_check: false, marks: true, input: "", output: "", deps: "", deps_for: "", deps_own: false, deps_phony: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.input.len == 0i64) {
         nio_line(@s.err, USAGE) ?! CannotWrite;
@@ -219,10 +230,16 @@ func:main = int32(cstring[]:argv) {
     }
     if (job.only_pp || !job.only_check && s.errors == 0i64) {
         // Only now: a file with a mistake in it leaves no output behind.
+        if (job.deps_only) { job.output = "/dev/null"; }
         NioW:out = is (job.output.len == 0i64 || raw job.output.eq("-")) : raw nio_stdout() : nio_create(to_cstring(job.output) ?! CannotWrite, NioEnding.Lf) ?! CannotWrite;
         out.mode = NioMode.Full;
         if (job.only_pp) { emit_preprocessed(@s, @out, job.marks) ?! CannotWrite; } else { write_module(@s, @out) ?! CannotWrite; }
         nio_end(@out) ?! CannotWrite;
+    }
+    if (job.deps.len > 0i64 && s.errors == 0i64) {
+        NioW:to = is (raw job.deps.eq("-")) : raw nio_stdout() : nio_create(to_cstring(job.deps) ?! CannotWrite, NioEnding.Lf) ?! CannotWrite;
+        nio_put(@to, raw dependencies(@s, job.deps_for, job.deps_own, job.deps_phony)) ?! CannotWrite;
+        nio_end(@to) ?! CannotWrite;
     }
     nio_end(@s.err) ?! CannotWrite;
     exit is (s.defect) : EXIT_DEFECT : is (s.errors > 0i64) : EXIT_SOURCE : EXIT_OK;
