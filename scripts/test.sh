@@ -10,19 +10,27 @@ cd "$(dirname "$0")/.."
 long=no
 [ "${1:-}" = --long ] && long=yes
 [ -d build/suites ] || { echo "run scripts/suites.sh first"; exit 2; }
+out=$(mktemp -d)
 bad=0
+steps=0
+# Three at a time, and what each says is shown when it ends.
 step() {
-    local name=$1; shift
+    while [ "$(jobs -rp | wc -l)" -ge 3 ]; do wait -n; done
+    steps=$((steps + 1))
+    alone "$@" &
+}
+alone() {
+    local name=$1 said=$out/$steps; shift
     local from=$SECONDS
-    echo "== $name"
-    "$@" || { bad=1; echo "== $name FAILS"; }
-    echo "   $((SECONDS - from)) s"
+    { echo "== $name"; "$@" || { touch "$out/bad"; echo "== $name FAILS"; }; echo "   $((SECONDS - from)) s"; } > "$said" 2>&1
+    cat "$said"
 }
 pick() { [ $long = yes ] && echo $2 || echo $1; }
 
-step "build" scripts/build.sh src/ncc_core.npk &&
-step "build the command" scripts/build.sh src/ncc.npk &&
-step "build the number tests" scripts/build.sh tests/tools/softfloat_bits.npk || exit 1
+alone "build" scripts/build.sh src/ncc_core.npk
+alone "build the command" scripts/build.sh src/ncc.npk
+alone "build the number tests" scripts/build.sh tests/tools/softfloat_bits.npk
+[ -e "$out/bad" ] && { rm -r "$out"; exit 1; }
 step "ncc's own programs" tests/programs.py tests/run/*.c
 step "the command" tests/command.py
 step "mistakes in C" tests/errors.py
@@ -50,5 +58,8 @@ if [ $long = yes ]; then
     step "programs by Csmith" tests/csmith.py 200
     step "GCC's torture tests" tests/torture.py
 fi
+wait
+[ -e "$out/bad" ] && bad=1
+rm -r "$out"
 [ $bad = 0 ] && echo "All of them pass." || echo "Something FAILS."
 exit $bad
