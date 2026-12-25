@@ -177,8 +177,11 @@ pub func:fill_static = NIL(Session->:s, DeclId:d, int64:first) never fails {
     List<Reloc>:r = raw list_init::<Reloc>(4i64);
     drop put_items(s, @b, @r, first, 0i64);
     Init:in_it = Init{ at: s.bytes.count, len: 0i64, first: s.relocs.count, count: r.count };
+    // What a flexible member has is a part of the variable, zeros or not.
+    int64:least = is (raw is_record(s, s.decls[d.i].ty) && s.extent > raw size_of(s, s.decls[d.i].ty)) : s.extent : 0i64;
+    drop room_for(@b, least);
     int64:len = b.count;
-    while (len > 0i64 && b[len - 1i64] == 0u8) decreases len { len -= 1i64; }       // zeros at the end needn't be kept
+    while (len > least && b[len - 1i64] == 0u8) decreases len { len -= 1i64; }       // zeros at the end needn't be kept
     for (int64:i in 0i64...len) { drop list_push(@s.bytes, b[i]); }
     in_it.len = len;
     // In the order they stand in: most are already.

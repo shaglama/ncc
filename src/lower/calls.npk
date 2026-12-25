@@ -10,6 +10,7 @@ use "../contracts/cir.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/types.npk".*;
+use "../source/intern.npk".*;
 use "./build.npk".*;
 use "./statements.npk".*;
 use "./values.npk".*;
@@ -54,6 +55,19 @@ func:push_argument = NIL(Session->:s, List<Pass>->:to, int64:v, How:h) never fai
     pass NIL;
 };
 
+// memcpy, memmove and memset are the library's, and LLVM has words of its own for what they
+// do. It knows more about those, and so do the tools that read its code.
+func:known_copy = IOp(Session->:s, int64:f, Pass[]:args) never fails {
+    if (s.opt.no_builtin || s.cir.ins[f].op != IOp.Global || args.len != 3i64) { pass IOp.Call; }
+    Decl:d = s.decls[s.cir.ins[f].n];
+    if (d.linkage != Linkage.External || d.link_name.i != 0i64 && d.link_name.i != d.name.i) { pass IOp.Call; }
+    if (args[0i64].ty != M_PTR || args[2i64].ty != M_I64) { pass IOp.Call; }
+    if (args[1i64].ty == M_I32 && raw sym_reads(s, d.name, "memset")) { pass IOp.LibFill; }
+    if (args[1i64].ty == M_PTR && raw sym_reads(s, d.name, "memcpy")) { pass IOp.LibCopy; }
+    if (args[1i64].ty == M_PTR && raw sym_reads(s, d.name, "memmove")) { pass IOp.LibMove; }
+    pass IOp.Call;
+};
+
 pub func:call = int64(Session->:s, Expr:x) never fails {
     QT:fty = raw elem_of(s, s.exprs[x.a.i].ty);
     TypeDesc:d = raw desc(s, fty);
@@ -86,6 +100,17 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     if (s.cir.ins[f].op == IOp.Global) {
         c.sig.noreturn = s.decls[s.cir.ins[f].n].noreturn;
         c.sig.returns_twice = s.decls[s.cir.ins[f].n].returns_twice;
+    }
+    if (args.count == 3i64 && back.way == Way.Plain && back.t1 == M_PTR) {
+        IOp:how = raw known_copy(s, f, args[0i64...3i64]);
+        if (how != IOp.Call) {
+            Ins:k = raw step(how, M_NONE, args[0i64].val, args[1i64].val);
+            if (how == IOp.LibFill) { k.b = raw op2(s, IOp.Trunc, M_I8, k.b, 0i64); }
+            k.c = args[2i64].val;
+            k.loc = x.loc;
+            discard(raw add(s, k));
+            pass args[0i64].val;
+        }
     }
     if (back.way == Way.Memory || back.way == Way.Nothing) { c.ty = M_NONE; }
     c.ty2 = is (back.way == Way.Pieces) : back.t2 : M_NONE;

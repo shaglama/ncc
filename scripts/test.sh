@@ -31,10 +31,13 @@ step "floating constants, against Clang" tests/softfloat.py $(pick 20000 1000000
 step "structs and calls, against Clang" tests/abi.py $(pick 200 10000)
 step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other gcc
 step "what gdb sees, against Clang" tests/debug.py
+step "what variables hold, against Clang" tests/data.py $(pick 200 5000)
 step "random programs" tests/random_c.py $(pick 100 3000)
 step "a compiler that builds itself" tests/bootstrap.sh
 if [ $long = yes ]; then
     step "real programs" tests/projects.sh
+    [ -e build/nikos/bin/ikos-analyzer ] && step "NIKOS on ncc's code" tests/nikos.py
+    step "programs by Csmith" tests/csmith.py 200
     step "GCC's torture tests" tests/torture.py
 fi
 [ $bad = 0 ] && echo "All of them pass." || echo "Something FAILS."

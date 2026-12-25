@@ -30,6 +30,9 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |
 | Structs, calls and `...` | 10,000 random functions, called between ncc's code and Clang's in both directions: no difference |
 | Random programs | 3,000, each run as ncc, Clang and GCC build it. They found one mistake in ncc, now corrected |
+| What variables hold | 72,000 with random types and values: the same bytes in the object file as Clang's, after three mistakes were corrected |
+| Debugging | gdb says the same of ncc's programs as of Clang's, word for word, in [two long talks](tests/debug) about lines, scopes, variables and types |
+| [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads ncc's code. Its own 436 tests in C have the right answers, but for two where [ncc's code says more or less than Clang's](tests/nikos.py) |
 | Broken C | 295 mistakes get the right message on the right line, and of 55,000 files damaged at random, 4 made ncc itself fail. Both causes are corrected |
 
 Programs built by ncc run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. ncc itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
@@ -37,11 +40,21 @@ Programs built by ncc run as fast as Clang's and GCC's at `-O2` ([tests/speed.py
 ## What it doesn't do
 
 - Complex numbers, vector types (so no `<emmintrin.h>`), `asm goto`, functions inside functions, decimal floating point.
-- Debug information: `-g` is taken and does nothing. Neither do the options that write dependencies (`-MD` and its like) exist yet.
+- The options that write dependencies (`-MD` and its like).
+- With `-g`, a debugger sees `unsigned int` where the program says `uint32_t`: names from `typedef` are only kept where a type has no other.
 - `_BitInt` with more than 64 bits.
 - Anything but x86-64 Linux.
 
 It says so when a program needs one of these: it doesn't guess.
+
+## Finding faults without running anything
+
+```sh
+scripts/nikos.sh                               # builds NIKOS, once: 20 minutes
+PATH=$PWD/build/nikos/bin:$PATH build/ncc --nikos-verify program.c
+```
+
+That compiles the program and has NIKOS look for reads past the end, null pointers, divisions by zero, overflows, memory used after it's freed and more. `--sarif FILE` writes what it finds as SARIF.
 
 ## The tests
 

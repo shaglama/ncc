@@ -65,6 +65,10 @@ pub func:verify = NIL(Session->:s, DeclId:f) never fails {
                 (IOp.Load) { if (s.cir.ins[x.a].ty != M_PTR) { pass raw broken(s, f, i, "a load from what's no address"); } },
                 (IOp.Store) { if (s.cir.ins[x.a].ty != M_PTR || s.cir.ins[x.b].ty == M_NONE) { pass raw broken(s, f, i, "a store to what's no address, or of nothing"); } },
                 (IOp.Copy) { if (s.cir.ins[x.a].ty != M_PTR || s.cir.ins[x.b].ty != M_PTR) { pass raw broken(s, f, i, "a copy to or from what's no address"); } },
+                (IOp.LibCopy, IOp.LibMove, IOp.LibFill) {
+                    int64:what = is (x.op == IOp.LibFill) : M_I8 : M_PTR;
+                    if (s.cir.ins[x.a].ty != M_PTR || s.cir.ins[x.b].ty != what || s.cir.ins[x.c].ty != M_I64) { pass raw broken(s, f, i, "bytes to copy or fill that aren't where they should be"); }
+                },
                 (IOp.Clear, IOp.Offset, IOp.Index) { if (s.cir.ins[x.a].ty != M_PTR) { pass raw broken(s, f, i, "an address that isn't one"); } },
                 (IOp.Add, IOp.Sub, IOp.Mul, IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr) {
                     if (!(raw is_int_m(x.ty)) || s.cir.ins[x.a].ty != x.ty || s.cir.ins[x.b].ty != x.ty) { pass raw broken(s, f, i, "whole numbers that don't go together"); }

@@ -31,6 +31,7 @@ struct:Chosen = { int64:offset; TypeId:ty; int64:member; };
 struct:Fill = {
     List<Item>:items;
     List<Chosen>:chosen;
+    int64:extent;           // where the last value ends: a flexible member makes that more than the type's size
     bool:jumped;            // there was a designator, so a value can take another's place
 };
 
@@ -137,6 +138,10 @@ func:choose = NIL(Session->:s, Fill->:f, Step->:p) never fails {
 
 func:put_item = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
     drop clear_spot(s, f, at);
+    int64:len = is (raw is_complete(s, at.ty)) : raw size_of(s, at.ty) : 0i64;
+    if (s.exprs[e.i].op == EOp.Str && len == 0i64) { len = raw size_of(s, raw type_of(s, e)); }
+    if (at.width > 0i64) { len = (at.bit + at.width + 7i64) / 8i64; }
+    if (at.offset + len > f.extent) { f.extent = at.offset + len; }
     drop list_push(@f.items, Item{ offset: at.offset, ty: at.ty, bit: at.bit, width: at.width, e: e, next: 0i64 });
     pass NIL;
 };
@@ -325,7 +330,11 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
             int64:from = f.items.count;
             if (raw at(s, Tok.LBrace)) {
                 drop clear_spot(s, f, @spot);
-                discard(relay braced(s, f, spot.ty, @spot));
+                int64:n = relay braced(s, f, spot.ty, @spot);
+                if ((raw desc(s, spot.ty)).len == UNKNOWN_LEN && raw is_array(s, spot.ty)) {
+                    int64:stop = spot.offset + n * raw size_of(s, raw elem_of(s, spot.ty));
+                    if (stop > f.extent) { f.extent = stop; }
+                }
             }
             else {
                 ExprId:e = relay assignment(s);
@@ -375,7 +384,7 @@ func:keep_items = int64(Session->:s, Fill->:f) never fails {
 // What comes after the `=`, for a variable of type `ty`, whose length it can settle. The
 // answer is the first of its items, or 0 when there are none.
 pub func:initializer = int64(Session->:s, QT->:ty) {
-    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), jumped: false };
+    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, jumped: false };
     Spot:whole = Spot{ ty: <-ty, offset: 0i64, bit: 0i64, width: 0i64 };
     TypeDesc:d = raw desc(s, whole.ty);
     int64:count = 0i64;
@@ -403,6 +412,7 @@ pub func:initializer = int64(Session->:s, QT->:ty) {
         }
     }
     if (d.kind == TKind.Array && d.len == UNKNOWN_LEN) { <-ty = raw array_of(s, d.elem, count); }
+    s.extent = f.extent;
     pass raw keep_items(s, @f);
 };
 

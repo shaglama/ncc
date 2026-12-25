@@ -4,6 +4,7 @@
 mod:function_text;
 
 use "../abi/sysv.npk".*;
+use "./data_text.npk".*;
 use "./debug.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
@@ -284,6 +285,10 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         },
         (IOp.Copy) { t = `call void @llvm.memcpy.p0.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, ptr align &{x.m} &{raw operand(s, x.b)}, i64 &{x.n}, i1 &{x.is_volatile})`; },
         (IOp.Clear) { t = `call void @llvm.memset.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, i8 0, i64 &{is (x.b != 0i64) : raw operand(s, x.b) : `&{x.n}`}, i1 &{x.is_volatile})`; },
+        (IOp.LibCopy, IOp.LibMove) {
+            t = `call void @llvm.&{is (x.op == IOp.LibCopy) : "memcpy" : "memmove"}.p0.p0.i64(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i1 false)`;
+        },
+        (IOp.LibFill) { t = `call void @llvm.memset.p0.i64(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i1 false)`; },
         (IOp.Alloca) { t = `alloca i8, &{raw typed(s, x.a)}, align &{x.n}`; },
         (IOp.StackSave) { t = "call ptr @llvm.stacksave.p0()"; },
         (IOp.StackRestore) { t = `call void @llvm.stackrestore.p0(&{raw typed(s, x.a)})`; },
@@ -338,6 +343,15 @@ func:place_words = string(Session->:s, Decl:d) never fails {
 };
 
 // Everything after `define` and its linkage.
+func:slot_type = string(Session->:s, Slot:o) never fails {
+    if (o.ty != M_NONE) { pass raw machine_name(o.ty); }
+    if (o.decl != 0i64) {
+        QT:t = s.decls[o.decl].ty;
+        if (raw is_complete(s, t) && !(raw is_variable(s, t)) && raw size_of(s, t) == o.size) { pass raw type_words(s, t); }
+    }
+    pass `[&{o.size} x i8]`;
+};
+
 // ", !dbg !N" after each instruction of the text from `from` on.
 func:mark_lines = NIL(Session->:s, int64:from, string:words) never fails {
     List<uint8>:t = raw list_init::<uint8>(256i64);
@@ -375,7 +389,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
         if (k == 0i64) {
             for (int64:i in 1i64...s.cir.slots.count) {
                 Slot:o = s.cir.slots[i];
-                drop put(s, `  %s&{i} = alloca &{is (o.ty != M_NONE) : raw machine_name(o.ty) : `[&{o.size} x i8]`}, align &{o.align}` + "\n");
+                drop put(s, `  %s&{i} = alloca &{raw slot_type(s, o)}, align &{o.align}` + "\n");
             }
             for (int64:i in 1i64...s.cir.slots.count) {
                 int64:v = s.cir.slots[i].decl;

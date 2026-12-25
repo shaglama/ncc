@@ -31,8 +31,21 @@ func:shared = NIL(Session->:s, int64:n, string:t) never fails { pass raw put_in(
 func:own = NIL(Session->:s, int64:n, string:t) never fails { pass raw put_in(@s.dbg.own, `!&{n} = &{t}` + "\n"); };
 
 // For a type: one that has a variable in it belongs to the function that the variable is in.
+func:has_length = bool(Session->:s, QT:t) never fails {
+    TypeDesc:d = s.types[t.t.i];
+    pick (d.kind) {
+        (TKind.Array) { pass d.len == VLA_LEN || raw has_length(s, d.elem); },
+        (TKind.Pointer) { pass raw has_length(s, d.elem); },
+        (TKind.Function) {
+            for (int64:i in 0i64...d.count) { if (raw has_length(s, s.params[d.first + i])) { pass true; } }
+            pass raw has_length(s, d.elem);
+        },
+        (*) { pass false; }
+    }
+};
+
 func:for_type = NIL(Session->:s, QT:t, int64:n, string:words) never fails {
-    if (raw is_modified(s, t)) { drop own(s, n, words); } else { drop shared(s, n, words); }
+    if (raw has_length(s, t)) { drop own(s, n, words); } else { drop shared(s, n, words); }
     pass NIL;
 };
 
@@ -184,12 +197,12 @@ func:array_text = string(Session->:s, QT:t) never fails {
     pass `!DICompositeType(tag: DW_TAG_array_type, baseType: &{raw node(raw type_node(s, e))}&{size}, elements: !&{all})`;
 };
 
-func:function_type_text = string(Session->:s, TypeDesc:d) never fails {
+func:function_type_text = string(Session->:s, TypeDesc:d, QT:t) never fails {
     string:list = raw node(raw type_node(s, d.elem));
     for (int64:i in 0i64...d.count) { list = list + ", " + raw node(raw type_node(s, s.params[d.first + i])); }
     if (d.proto != Proto.Fixed) { list = list + ", null"; }
     int64:all = raw new_node(s);
-    drop for_type(s, d.elem, all, `!{&{list}}`);
+    drop for_type(s, t, all, `!{&{list}}`);
     pass `!DISubroutineType(types: !&{all})`;
 };
 
@@ -219,23 +232,36 @@ func:type_node = int64(Session->:s, QT:t) never fails {
     pick (d.kind) {
         (TKind.Pointer) { text = `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: &{raw node(raw type_node(s, d.elem))}, size: 64)`; },
         (TKind.Array) { text = raw array_text(s, raw unqual(t)); },
-        (TKind.Function) { text = raw function_type_text(s, d); },
+        (TKind.Function) { text = raw function_type_text(s, d, t); },
         (TKind.Record, TKind.Enum) {
-            SymId:known = s.records[d.rec.i].known_as;
-            if (s.records[d.rec.i].tag.i == 0i64 && known.i != 0i64) {
-                // It has no name but a typedef's.
-                int64:body = raw new_node(s);
-                drop shared(s, body, is (d.kind == TKind.Enum) : raw enum_text(s, d) : raw record_text(s, d, body));
-                text = `!DIDerivedType(tag: DW_TAG_typedef, &{raw name_word(s, known)}baseType: !&{body}&{raw at_words(s, s.records[d.rec.i].loc)})`;
-            }
-            else { text = is (d.kind == TKind.Enum) : raw enum_text(s, d) : raw record_text(s, d, n); }
-            // One that isn't written out yet can be later.
-            if (!d.complete) { s.dbg.types[t.t.i] = 0i64; }
+            // Its members' types can be structs too, in chains of any length, and it can be written
+            // out later than this. So it's done at the end.
+            drop list_push(@s.dbg.waiting, TypeNode{ ty: raw unqual(t), node: n });
+            pass n;
         },
         (*) { text = raw basic_words(s, d, raw unqual(t)); }
     }
     drop for_type(s, t, n, text);
     pass n;
+};
+
+func:finish_types = NIL(Session->:s) never fails {
+    int64:i = 0i64;
+    while (i < s.dbg.waiting.count) unbounded {         // each turn takes one, and there are only so many types
+        QT:t = s.dbg.waiting[i].ty;
+        int64:n = s.dbg.waiting[i].node;
+        i += 1i64;
+        TypeDesc:d = raw desc(s, t);
+        SymId:known = s.records[d.rec.i].known_as;
+        if (s.records[d.rec.i].tag.i == 0i64 && known.i != 0i64) {
+            // It has no name but a typedef's.
+            int64:body = raw new_node(s);
+            drop shared(s, n, `!DIDerivedType(tag: DW_TAG_typedef, &{raw name_word(s, known)}baseType: !&{body}&{raw at_words(s, s.records[d.rec.i].loc)})`);
+            n = body;
+        }
+        drop shared(s, n, is (d.kind == TKind.Enum) : raw enum_text(s, d) : raw record_text(s, d, n));
+    }
+    pass NIL;
 };
 
 // --- functions and what's in them ------------------------------------------------------------------------
@@ -304,6 +330,7 @@ pub func:lasting_words = string(Session->:s, int64:d) never fails {
 
 // At the end: what the rest hangs from.
 pub func:unit_text = string(Session->:s) never fails {
+    drop finish_types(s);
     SymId:main = s.files[s.main_file.i].name;
     int64:file = raw file_node(s, main);
     string:t = `!llvm.dbg.cu = !{!&{UNIT}}` + "\n" + `!&{UNIT} = distinct !DICompileUnit(language: DW_LANG_C11, file: !&{file}, producer: "ncc", isOptimized: &{is (s.opt.optimize) : "true" : "false"}, runtimeVersion: 0, emissionKind: FullDebug, globals: !&{VARIABLES}, splitDebugInlining: false, nameTableKind: None)` + "\n";

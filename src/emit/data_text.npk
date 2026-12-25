@@ -1,0 +1,329 @@
+// What a variable holds, as LLVM's text.
+//
+// `int a[3]` is `[3 x i32]`, and a struct has its members, with bytes for what's between
+// them: that way another tool that reads the text knows what it's looking at. A struct is
+// always a packed one, so LLVM's own rules for the gaps don't come into it. Bit-fields,
+// unions and long doubles are bytes. When what's in a variable doesn't fit its type like
+// that, or is mostly zeros, all of it is written as runs of bytes instead.
+
+mod:data_text;
+
+use "../../.nitpick/lib/nio.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "./function_text.npk".*;
+
+// --- types --------------------------------------------------------------------------------------------------------
+
+func:put_text = NIL(List<uint8>->:to, string:t) never fails {
+    for (int64:i in 0i64...t.len) { drop list_push(to, t.ptr[i]); }
+    pass NIL;
+};
+
+// How LLVM has one value of a type, or M_NONE when it's bytes.
+func:plain_machine = int64(Session->:s, QT:t) never fails {
+    TypeDesc:d = raw desc(s, t);
+    pick (d.kind) {
+        (TKind.Pointer) { pass M_PTR; },
+        (TKind.Float) { pass M_F32; },
+        (TKind.Double) { pass M_F64; },
+        (TKind.Array, TKind.Record, TKind.Function, TKind.LDouble, TKind.Void) { pass M_NONE; },
+        (*) { }
+    }
+    if ((raw is_integer(s, t)) && (d.size == 1i64 || d.size == 2i64 || d.size == 4i64 || d.size == 8i64 || d.size == 16i64)) { pass d.size * 8i64; }
+    pass M_NONE;
+};
+
+// The parts of a struct in order: its members, but for bit-fields, and the bytes between them.
+#[derive(Copy)]
+struct:Part = { int64:from; int64:len; bool:is_bytes; QT:ty; };
+
+func:parts_of = List<Part>(Session->:s, TypeDesc:d) never fails {
+    List<Part>:p = raw list_init::<Part>(8i64);
+    Record:r = s.records[d.rec.i];
+    int64:at = 0i64;
+    for (int64:i in 0i64...r.count) {
+        Member:m = s.members[r.first + i];
+        if (m.is_bits || !(raw is_complete(s, m.ty))) { continue; }
+        int64:size = raw size_of(s, m.ty);
+        if (size == 0i64 || m.offset < at) { continue; }
+        if (m.offset > at) { drop list_push(@p, Part{ from: at, len: m.offset - at, is_bytes: true, ty: NO_QT }); }
+        drop list_push(@p, Part{ from: m.offset, len: size, is_bytes: false, ty: m.ty });
+        at = m.offset + size;
+    }
+    if (d.size > at) { drop list_push(@p, Part{ from: at, len: d.size - at, is_bytes: true, ty: NO_QT }); }
+    pass p;
+};
+
+func:put_type = NIL(Session->:s, List<uint8>->:to, QT:t) never fails {
+    TypeDesc:d = raw desc(s, t);
+    int64:m = raw plain_machine(s, t);
+    if (m != M_NONE) { pass raw put_text(to, raw machine_name(m)); }
+    if (d.kind == TKind.Array && d.len >= 0i64) {
+        drop put_text(to, `[&{d.len} x `);
+        drop put_type(s, to, d.elem);
+        pass raw put_text(to, "]");
+    }
+    if (d.kind == TKind.Record && !s.records[d.rec.i].is_union) {
+        List<Part>:p = raw parts_of(s, d);
+        drop put_text(to, "<{");
+        for (int64:i in 0i64...p.count) {
+            drop put_text(to, is (i > 0i64) : ", " : " ");
+            if (p[i].is_bytes) { drop put_text(to, `[&{p[i].len} x i8]`); } else { drop put_type(s, to, p[i].ty); }
+        }
+        pass raw put_text(to, " }>");
+    }
+    pass raw put_text(to, `[&{raw size_of(s, t)} x i8]`);
+};
+
+pub func:type_words = string(Session->:s, QT:t) never fails {
+    List<uint8>:to = raw list_init::<uint8>(32i64);
+    drop put_type(s, @to, t);
+    uint8[]:view = to[0i64...to.count];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    pass lent + "";
+};
+
+// --- values of a type ----------------------------------------------------------------------------------------------
+
+// Is there one value of `size` bytes at `offset` in a `t`, that an address can be?
+func:takes_address = bool(Session->:s, QT:t, int64:offset, int64:size) never fails {
+    int64:m = raw plain_machine(s, t);
+    if (m != M_NONE) { pass offset == 0i64 && (m == M_PTR && size == 8i64 || m == size * 8i64); }
+    TypeDesc:d = raw desc(s, t);
+    if (d.kind == TKind.Array && d.len > 0i64) {
+        int64:each = raw size_of(s, d.elem);
+        pass each > 0i64 && raw takes_address(s, d.elem, offset % each, size);
+    }
+    if (d.kind != TKind.Record || s.records[d.rec.i].is_union) { pass false; }
+    List<Part>:p = raw parts_of(s, d);
+    for (int64:i in 0i64...p.count) {
+        if (offset >= p[i].from && offset < p[i].from + p[i].len) { pass !p[i].is_bytes && raw takes_address(s, p[i].ty, offset - p[i].from, size); }
+    }
+    pass false;
+};
+
+// Can `d`'s value be said with its type?
+func:fits_type = bool(Session->:s, Decl:d) never fails {
+    int64:size = raw size_of(s, d.ty);
+    Init:v = s.inits[d.init];
+    if (size == 0i64 || v.len > size) { pass false; }
+    // A few values and then thousands of zeros are shorter as bytes.
+    if (v.len > 0i64 && size > 4096i64 && v.len < size / 2i64) { pass false; }
+    int64:at = 0i64;
+    for (int64:i in 0i64...v.count) {
+        Reloc:r = s.relocs[v.first + i];
+        if (r.offset < at || !(raw takes_address(s, d.ty, r.offset, r.size))) { pass false; }
+        at = r.offset + r.size;
+    }
+    pass true;
+};
+
+func:byte_at = uint8(Session->:s, Init:v, int64:at) never fails { pass is (at < v.len) : s.bytes[v.at + at] : 0u8; };
+
+func:all_zeros = bool(Session->:s, Init:v, int64:next, int64:from, int64:len) never fails {
+    if (next < v.count && s.relocs[v.first + next].offset < from + len) { pass false; }
+    int64:stop = is (v.len < from + len) : v.len : from + len;
+    for (int64:i in from...stop) { if (s.bytes[v.at + i] != 0u8) { pass false; } }
+    pass true;
+};
+
+func:put_bytes = NIL(Session->:s, List<uint8>->:to, Init:v, int64:from, int64:len) never fails {
+    drop put_text(to, "c\"");
+    for (int64:i in 0i64...len) { drop quote_byte(to, raw byte_at(s, v, from + i)); }
+    pass raw put_text(to, "\"");
+};
+
+func:put_scalar = NIL(Session->:s, List<uint8>->:to, Init:v, int64->:next, int64:from, int64:m) never fails {
+    if ((<-next) < v.count && s.relocs[v.first + (<-next)].offset == from) {
+        Reloc:r = s.relocs[v.first + (<-next)];
+        <-next = (<-next) + 1i64;
+        string:a = raw address_text(s, r);
+        if (m == M_PTR || r.minus != 0i64) { pass raw put_text(to, a); }
+        pass raw put_text(to, `ptrtoint (ptr &{a} to i&{m})`);
+    }
+    uint128:bits = 0u128;
+    int64:i = raw machine_size(m);
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        bits = (bits << 8u128) | ((raw byte_at(s, v, from + i)) => uint128);
+    }
+    if (m == M_PTR && bits != 0u128) { pass raw put_text(to, `inttoptr (i64 &{raw constant_text(64i64, bits)} to ptr)`); }
+    if (m == M_F32 && (bits & 2139095040u128) == 2139095040u128) {
+        // An infinity or NaN: LLVM wants it as a double with the same bits.
+        uint128:wide = ((bits >> 31u128) << 63u128) | (2047u128 << 52u128) | ((bits & 8388607u128) << 29u128);
+        pass raw put_text(to, "0x" + raw hex(wide, 16i64));
+    }
+    pass raw put_text(to, raw constant_text(m, bits));
+};
+
+func:machine_size = int64(int64:m) pure never fails {
+    if (m == M_F32) { pass 4i64; }
+    if (m == M_F64 || m == M_PTR) { pass 8i64; }
+    pass m / 8i64;
+};
+
+// The value at `from`, of type `t`, without the type. `next` is the next address that hasn't been written.
+func:put_value = NIL(Session->:s, List<uint8>->:to, Init:v, int64->:next, int64:from, QT:t) never fails {
+    int64:m = raw plain_machine(s, t);
+    if (m != M_NONE) { pass raw put_scalar(s, to, v, next, from, m); }
+    TypeDesc:d = raw desc(s, t);
+    int64:size = raw size_of(s, t);
+    if (raw all_zeros(s, v, <-next, from, size)) { pass raw put_text(to, "zeroinitializer"); }
+    if (d.kind == TKind.Array && raw plain_machine(s, d.elem) != 8i64) {
+        string:each = raw type_words(s, d.elem);
+        int64:step = raw size_of(s, d.elem);
+        drop put_text(to, "[");
+        for (int64:i in 0i64...d.len) {
+            drop put_text(to, (is (i > 0i64) : ", " : "") + each + " ");
+            drop put_value(s, to, v, next, from + i * step, d.elem);
+        }
+        pass raw put_text(to, "]");
+    }
+    if (d.kind == TKind.Record && !s.records[d.rec.i].is_union) {
+        List<Part>:p = raw parts_of(s, d);
+        drop put_text(to, "<{ ");
+        for (int64:i in 0i64...p.count) {
+            if (i > 0i64) { drop put_text(to, ", "); }
+            if (p[i].is_bytes) {
+                drop put_text(to, `[&{p[i].len} x i8] `);
+                if (raw all_zeros(s, v, <-next, from + p[i].from, p[i].len)) { drop put_text(to, "zeroinitializer"); }
+                else { drop put_bytes(s, to, v, from + p[i].from, p[i].len); }
+            }
+            else {
+                drop put_type(s, to, p[i].ty);
+                drop put_text(to, " ");
+                drop put_value(s, to, v, next, from + p[i].from, p[i].ty);
+            }
+        }
+        pass raw put_text(to, " }>");
+    }
+    pass raw put_bytes(s, to, v, from, size);
+};
+
+pub func:write_data = NIL(Session->:s, NioW->:out, Decl:d) {
+    if (raw fits_type(s, d)) {
+        List<uint8>:to = raw list_init::<uint8>(64i64);
+        int64:next = 0i64;
+        drop put_type(s, @to, d.ty);
+        drop put_text(@to, " ");
+        drop put_value(s, @to, s.inits[d.init], @next, 0i64, d.ty);
+        pass relay put_list(out, @to);
+    }
+    List<Piece>:p = raw variable_pieces(s, d);
+    if (p.count == 0i64) { pass relay nio_put(out, "[0 x i8] zeroinitializer"); }
+    if (p.count == 1i64) { pass relay write_piece(s, out, s.inits[d.init], p[0i64]); }
+    relay nio_put(out, "<{ ");
+    for (int64:i in 0i64...p.count) { relay nio_put(out, (is (i > 0i64) : ", " : "") + raw piece_type(s, p[i])); }
+    relay nio_put(out, " }> <{ ");
+    for (int64:i in 0i64...p.count) {
+        if (i > 0i64) { relay nio_put(out, ", "); }
+        relay write_piece(s, out, s.inits[d.init], p[i]);
+    }
+    pass relay nio_put(out, " }>");
+};
+
+// --- values as bytes ----------------------------------------------------------------------------------------------
+
+// A value in pieces: runs of bytes, zeros, and addresses between them.
+#[derive(Copy)]
+struct:Piece = { int64:from; int64:len; bool:zeros; int64:reloc; };
+
+// Bytes from `from` to `to` of what `v` has in it. Zeros at the end are said shortly.
+func:add_run = NIL(Session->:s, List<Piece>->:p, Init:v, int64:from, int64:to) never fails {
+    if (to <= from) { pass NIL; }
+    int64:stop = is (v.len < to) : v.len : to;
+    while (stop > from && s.bytes[v.at + stop - 1i64] == 0u8) decreases stop { stop -= 1i64; }
+    if (stop < from) { stop = from; }
+    if (to - stop < 16i64) { stop = is (stop == from) : from : to; }
+    if (stop > from) { drop list_push(p, Piece{ from: from, len: stop - from, zeros: false, reloc: -1i64 }); }
+    if (to > stop) { drop list_push(p, Piece{ from: stop, len: to - stop, zeros: true, reloc: -1i64 }); }
+    pass NIL;
+};
+
+func:piece_type = string(Session->:s, Piece:p) never fails {
+    if (p.reloc < 0i64) { pass `[&{p.len} x i8]`; }
+    pass is (s.relocs[p.reloc].minus != 0i64) : `i&{p.len * 8i64}` : "ptr";
+};
+
+pub func:write_bytes = NIL(Session->:s, NioW->:out, int64:at, int64:len) {
+    List<uint8>:t = raw list_init::<uint8>(4096i64);
+    for (int64:i in 0i64...len) {
+        drop quote_byte(@t, s.bytes[at + i]);
+        if (t.count > 4000i64 || i == len - 1i64) { relay put_list(out, @t); drop list_clear(@t); }
+    }
+    pass NIL;
+};
+
+pub func:put_list = NIL(NioW->:out, List<uint8>->:t) {
+    uint8[]:view = (<-t)[0i64...t.count];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    pass relay nio_put(out, lent);
+};
+
+func:write_piece = NIL(Session->:s, NioW->:out, Init:v, Piece:p) {
+    relay nio_put(out, raw piece_type(s, p) + " ");
+    if (p.zeros) { pass relay nio_put(out, "zeroinitializer"); }
+    if (p.reloc >= 0i64) { pass relay nio_put(out, raw address_text(s, s.relocs[p.reloc])); }
+    relay nio_put(out, "c\"");
+    int64:there = is (v.len < p.from + p.len) : v.len - p.from : p.len;
+    relay write_bytes(s, out, v.at + p.from, there);
+    for (int64:i in there...p.len) { relay nio_put(out, "\\00"); }
+    pass relay nio_put(out, "\"");
+};
+
+func:block_name = string(Session->:s, Reloc:r, int64:block) never fails { pass `blockaddress(&{raw global_name(s, r.fun.i)}, %b&{block})`; };
+
+func:address_text = string(Session->:s, Reloc:r) never fails {
+    string:base = "null";
+    pick (r.base) {
+        (Base.Decl) { base = raw global_name(s, r.n); },
+        (Base.Str) { base = `@.str.&{r.n}`; },
+        (Base.Label) { base = raw block_name(s, r, r.n); },
+        (Base.Nothing) { }
+    }
+    if (r.minus != 0i64) {
+        string:apart = `i64 sub (i64 ptrtoint (ptr &{base} to i64), i64 ptrtoint (ptr &{raw block_name(s, r, r.minus)} to i64))`;
+        if (r.add != 0i64) { apart = `i64 add (&{apart}, i64 &{r.add})`; }
+        if (r.size == 8i64) { pass raw after_type(apart); }
+        pass `trunc (&{apart} to i&{r.size * 8i64})`;
+    }
+    if (r.add == 0i64) { pass base; }
+    pass `getelementptr (i8, ptr &{base}, i64 &{r.add})`;
+};
+
+func:after_type = string(string:t) never fails { pass (string_slice(t, 4i64, t.len) ?| "") + ""; };
+
+func:variable_pieces = List<Piece>(Session->:s, Decl:d) never fails {
+    List<Piece>:p = raw list_init::<Piece>(4i64);
+    int64:size = raw size_of(s, d.ty);
+    Init:v = s.inits[d.init];
+    int64:at = 0i64;
+    for (int64:i in 0i64...v.count) {
+        Reloc:r = s.relocs[v.first + i];
+        // A union's member can lie over an address that was written before it: the last wins.
+        if (r.offset < at) { continue; }
+        drop add_run(s, @p, v, at, r.offset);
+        drop list_push(@p, Piece{ from: r.offset, len: r.size, zeros: false, reloc: v.first + i });
+        at = r.offset + r.size;
+    }
+    // A flexible member at the end can be longer than the type is.
+    int64:stop = is (v.len > size) : v.len : size;
+    if (at > stop) { stop = at; }
+    drop add_run(s, @p, v, at, stop);
+    pass p;
+};
+
+pub func:is_fixed = bool(Session->:s, QT:ty) never fails {
+    QT:t = ty;
+    while (raw is_array(s, t)) unbounded {              // a type is no deeper than it was written
+        if (raw has_q(t, Q_VOLATILE)) { pass false; }
+        if (raw has_q(t, Q_CONST)) { pass true; }
+        t = raw elem_of(s, t);
+    }
+    pass raw has_q(t, Q_CONST) && !(raw has_q(t, Q_VOLATILE));
+};

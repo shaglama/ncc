@@ -492,12 +492,16 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
 
 // Puts the items from `first` in a place, which is cleared before.
 pub func:fill_place = NIL(Session->:s, Place:p, int64:first) never fails {
-    if (first == 0i64 || first == -1i64) { pass raw clear_bytes(s, p.at, raw size_of(s, p.ty), p.align); }
+    // What's volatile is from its first value on.
+    QT:inner = p.ty;
+    while (raw is_array(s, inner) && !(raw has_q(inner, Q_VOLATILE))) unbounded { inner = raw elem_of(s, inner); }     // a type is no deeper than it was written
+    bool:watched = raw has_q(inner, Q_VOLATILE);
+    if (first == 0i64 || first == -1i64) { pass raw clear_bytes(s, p.at, raw size_of(s, p.ty), p.align, watched); }
     // One value for all of it, or a string that fills it, needs no clearing.
     Item:one = s.items[first];
     bool:covers = one.next == 0i64 && one.offset == 0i64 && one.width == 0i64 && !(raw is_void(s, one.ty))
         && raw size_of(s, one.ty) == raw size_of(s, p.ty) && s.exprs[one.e.i].op != EOp.Str;
-    if (!covers) { drop clear_bytes(s, p.at, raw size_of(s, p.ty), p.align); }
+    if (!covers) { drop clear_bytes(s, p.at, raw size_of(s, p.ty), p.align, watched); }
     int64:i = first;
     while (i > 0i64) unbounded {                // the chain ends
         Item:it = s.items[i];
@@ -505,12 +509,12 @@ pub func:fill_place = NIL(Session->:s, Place:p, int64:first) never fails {
         Expr:e = s.exprs[it.e.i];
         if (raw is_void(s, it.ty)) { discard(raw value(s, it.e)); continue; }
         Place:to = Place{
-            at: 0i64, ty: raw unqual(it.ty), align: raw lowest_bit(p.align | it.offset | 1073741824i64), width: it.width, bit: it.bit };
+            at: 0i64, ty: QT{ t: it.ty.t, q: is (watched || raw has_q(it.ty, Q_VOLATILE)) : Q_VOLATILE : 0i64 }, align: raw lowest_bit(p.align | it.offset | 1073741824i64), width: it.width, bit: it.bit };
         if (e.op == EOp.Str) {
             int64:n = s.strs[e.n].len;
             if (raw is_complete(s, it.ty) && raw size_of(s, it.ty) < n) { n = raw size_of(s, it.ty); }
             int64:from = (raw place_of(s, it.e)).at;
-            drop copy_bytes(s, raw offset_m(s, p.at, it.offset), from, n, 1i64, false);
+            drop copy_bytes(s, raw offset_m(s, p.at, it.offset), from, n, 1i64, watched);
             continue;
         }
         // Zeros are there already.

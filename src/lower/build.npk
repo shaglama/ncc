@@ -130,11 +130,12 @@ pub func:copy_bytes = NIL(Session->:s, int64:to, int64:from, int64:size, int64:a
     pass NIL;
 };
 
-pub func:clear_bytes = NIL(Session->:s, int64:at, int64:size, int64:align) never fails {
+pub func:clear_bytes = NIL(Session->:s, int64:at, int64:size, int64:align, bool:is_volatile) never fails {
     if (size <= 0i64) { pass NIL; }
     Ins:i = raw step(IOp.Clear, M_NONE, at, 0i64);
     i.n = size;
     i.m = align;
+    i.is_volatile = is_volatile;
     discard(raw add(s, i));
     pass NIL;
 };

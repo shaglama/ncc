@@ -58,6 +58,8 @@ pub enum:IOp = {
     Store;              // `b` to `a`
     Copy;               // `n` bytes from `b` to `a`; `m` is the alignment of both
     Clear;              // `n` bytes at `a`, or `b` if there is one; `m` is the alignment
+    LibCopy; LibMove;   // what memcpy and memmove do: `c` bytes from `b` to `a`
+    LibFill;            // and memset: `c` bytes at `a`, each `b`
     Alloca;             // `a` bytes; `n` is the alignment
     StackSave; StackRestore;        // `a`
     // arithmetic

@@ -13,7 +13,7 @@ use "../.nitpick/lib/nproc.npk".*;
 error:Failed;                       // it has been said why
 
 fixed string:VERSION = "ncc 0.1 (experimental), a C compiler written in Nitpick\nTarget: x86_64-linux-gnu";
-fixed string:USAGE = "usage: ncc [options] file...\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  -v               show the commands\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
+fixed string:USAGE = "usage: ncc [options] file...\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
 
 // --- text ------------------------------------------------------------------------------------------
 
@@ -56,7 +56,7 @@ func:named_after = string(string:path, string:ending) never fails {
 
 // --- what was asked for ------------------------------------------------------------------------------
 
-enum:Stage = { Preprocess; Check; Assembly; Object; Program; };
+enum:Stage = { Preprocess; Check; Assembly; Object; Program; Verify; };
 
 struct:Work = {
     Stage:stage;
@@ -72,6 +72,8 @@ struct:Work = {
     string:level;                   // 0, 1, 2, 3, s or z
     string:keep;
     string:language;                // -x
+    string:entry;                   // where NIKOS starts
+    string:sarif;
     List<string>:core;              // options for ncc_core
     List<string>:files;
     List<string>:kinds;             // what -x said of each, or nothing
@@ -174,6 +176,9 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("-x")) { w.language = relay next_word(argv, @i, a); }
         else if (raw starts(a, "-x")) { w.language = raw part(a, 2i64, a.len); }
         else if (raw a.eq("--keep")) { w.keep = relay next_word(argv, @i, a); }
+        else if (raw a.eq("--nikos-verify")) { w.stage = Stage.Verify; w.level = "0"; w.llvm_text = true; drop list_push(@w.core, "-g"); }
+        else if (raw a.eq("--nikos-entry")) { w.entry = relay next_word(argv, @i, a); }
+        else if (raw a.eq("--sarif")) { w.sarif = relay next_word(argv, @i, a); }
         else if (raw a.eq("-shared")) { w.shared = true; }
         else if (raw a.eq("-static")) { w.is_static = true; w.pie = false; }
         else if (raw a.eq("-pie")) { w.pie = true; }
@@ -460,9 +465,57 @@ func:read_settings = NIL(Work->:w, cstring[]:argv) never fails {
     pass NIL;
 };
 
+func:nikos_program = string(Work->:w, string:name) {
+    string:a = raw find_program(w, name);
+    if (a.len > 0i64) { pass a; }
+    drop say(`ncc: NIKOS's "&{name}" isn't on this machine's PATH`);
+    fail Failed;
+};
+
+// NIKOS reads LLVM's code and gets the types from what's there for a debugger. ncc's own code has
+// the bytes of a struct where Clang's has its members, so it has to be told not to mind that.
+async func:verify = NIL(Work->:w, List<string>->:made) {
+    string:whole = raw between(w, "whole", ".bc");
+    List<string>:join = raw list_init::<string>(8i64);
+    for (int64:i in 0i64...made.count) { drop list_push(@join, (<-made)[i] + ""); }
+    drop list_push(@join, "-o");
+    drop list_push(@join, whole + "");
+    string:linker = relay llvm_program(w, "llvm-link");
+    relay await run(w, linker, @join);
+    string:ready = raw between(w, "whole", ".pp.bc");
+    List<string>:first = raw list_init::<string>(8i64);
+    drop list_push(@first, "-opt=basic");
+    drop list_push(@first, "-entry-points=" + w.entry);
+    drop list_push(@first, move(whole));
+    drop list_push(@first, "-o");
+    drop list_push(@first, ready + "");
+    string:pp = relay nikos_program(w, "ikos-pp");
+    relay await run(w, pp, @first);
+    string:found = is (w.output.len > 0i64) : w.output + "" : raw between(w, "whole", ".db");
+    List<string>:second = raw list_init::<string>(8i64);
+    drop list_push(@second, "-allow-dbg-mismatch");
+    drop list_push(@second, "-a=boa,dbz,nullity,prover,uva,sio,shc,pcmp,sound,fca,dca,dfa,uaf");
+    drop list_push(@second, "-d=interval");
+    drop list_push(@second, "-entry-points=" + w.entry);
+    drop list_push(@second, move(ready));
+    drop list_push(@second, "-o");
+    drop list_push(@second, found + "");
+    string:analyzer = relay nikos_program(w, "ikos-analyzer");
+    relay await run(w, analyzer, @second);
+    List<string>:third = raw list_init::<string>(8i64);
+    if (w.sarif.len > 0i64) {
+        drop list_push(@third, "--format=sarif");
+        drop list_push(@third, "--report-file=" + w.sarif);
+    }
+    else { drop list_push(@third, "--summary=short"); }
+    drop list_push(@third, move(found));
+    string:report = relay nikos_program(w, "ikos-report");
+    pass relay await run(w, report, @third);
+};
+
 async func:all_of_it = NIL(Work->:w) {
     if (w.files.count == 0i64) { drop say("ncc: which file?"); fail Failed; }
-    if (w.output.len > 0i64 && w.files.count > 1i64 && w.stage != Stage.Program) { drop say("ncc: there's one name for what comes of several files"); fail Failed; }
+    if (w.output.len > 0i64 && w.files.count > 1i64 && w.stage != Stage.Program && w.stage != Stage.Verify) { drop say("ncc: there's one name for what comes of several files"); fail Failed; }
     List<string>:made = raw list_init::<string>(8i64);
     bool:fine = true;
     for (int64:i in 0i64...w.files.count) {
@@ -471,14 +524,15 @@ async func:all_of_it = NIL(Work->:w) {
         if (r.is_error) { fine = false; drop list_push(@made, ""); } else { drop list_push(@made, move(r.value)); }
     }
     if (!fine) { fail Failed; }
-    if (w.stage != Stage.Program) { pass NIL; }
+    if (w.stage != Stage.Program && w.stage != Stage.Verify) { pass NIL; }
+    if (w.stage == Stage.Verify) { pass relay await verify(w, @made); }
     pass relay await link(w, @made);
 };
 
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "", entry: "main", sarif: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }
