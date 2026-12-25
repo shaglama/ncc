@@ -26,6 +26,7 @@ step "build the number tests" scripts/build.sh tests/tools/softfloat_bits.npk ||
 step "ncc's own programs" tests/programs.py tests/run/*.c
 step "the command" tests/command.py
 step "mistakes in C" tests/errors.py
+step "limits" tests/limits.py
 step "damaged C" tests/malformed.py $(pick 1000 20000)
 step "c-testsuite" tests/programs.py build/suites/c-testsuite/tests/single-exec/*.c
 step "floating constants, against Clang" tests/softfloat.py $(pick 20000 1000000)
