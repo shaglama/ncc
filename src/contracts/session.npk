@@ -1,0 +1,125 @@
+// Everything ncc knows while it compiles one file. One of these is made in `main`, and
+// a pointer to it goes down to every function.
+//
+// ALL TEXT IS IN ONE POOL. Source files, pasted tokens and macros from the command line
+// are appended to `text` and never taken out, and everything else says where in it its
+// spelling is. So reading a token copies nothing, and nothing holds a view of a list
+// that can grow.
+
+mod:session;
+
+use "../../.nitpick/lib/nio.npk".*;
+use "./handles.npk".*;
+use "./c_tokens.npk".*;
+use "./source.npk".*;
+use "./words.npk".*;
+use "./builtin_list.npk".*;
+
+pub struct:Options = {
+    int64:std;                  // 17 or 23
+    bool:gnu;                   // gnu17 rather than c17
+    bool:trigraphs;
+    bool:freestanding;
+    bool:show_columns;
+    bool:quiet;                 // no warnings
+    bool:strict;                // a warning is an error
+    bool:keep_pragmas;          // -E passes them on
+    int64:max_errors;
+    int64:max_steps;            // how many macros may be expanded
+    string:date;                // what __DATE__ and __TIME__ say
+    string:time;
+};
+
+pub struct:Session = {
+    Options:opt;
+    NioW:err;
+    int64:errors;
+    int64:warnings;
+    bool:said;                  // the last warning was shown
+    bool:stopped;               // there were too many errors, or one that nothing can follow
+    bool:broken_output;         // a message couldn't be written
+
+    // text and names
+    List<uint8>:text;
+    List<Symbol>:syms;
+    List<int32>:sym_slots;      // the hash table over them, a power of two long
+    List<SourceFile>:files;
+    List<int64>:lines;          // offsets in a file at which its lines start
+    List<LineNote>:notes;
+    List<Root>:roots;
+
+    // reading
+    FileId:main_file;
+    Input:now;
+    List<Input>:outer;         // the readers that are waiting for this one
+    List<Cond>:conds;
+    bool:in_directive;          // the end of the line is a token
+    bool:keep_unknown;          // a lone quote is no error: this text may be skipped
+
+    // macros
+    List<Macro>:macros;
+    List<SymId>:macro_params;
+    List<Token>:macro_body;
+    List<PushedMacro>:pushed;
+    List<Expansion>:exps;
+    List<Context>:contexts;
+    List<Token>:pool;           // arguments and expanded bodies, until nothing refers to them
+    List<Token>:out;            // tokens being put together: a stack
+    List<Arg>:args;             // the arguments of the macros being expanded: a stack
+    bool:has_unread;
+    Token:unread;
+    int64:hold;                 // more than 0: something refers to `pool`
+    int64:collecting;           // more than 0: a file's end is not passed
+    int64:carry;                // the spacing left by a macro that came to nothing
+    int64:depth;                // of arguments in arguments
+    int64:steps;
+    Loc:outer_end;              // the last token of the outermost macro's call
+    int64:counter;
+    List<Blob>:blobs;
+
+    // what #pragma pack says now, 0 for nothing
+    int64:pack;
+    List<int64>:pack_stack;
+};
+
+pub func:new_options = Options() never fails {
+    pass Options{
+        std: 17i64, gnu: true, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
+        max_errors: 20i64, max_steps: 50000000i64, date: "Jan  1 1970", time: "00:00:00"
+    };
+};
+
+pub fixed Token:NO_TOKEN = Token{ kind: Tok.Eof, flags: 0i64, sym: NO_SYM, at: 0i64, len: 0i64, loc: NO_LOC };
+
+pub func:new_session = Session(move Options:opt) never fails {
+    Session:s = Session{
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, broken_output: false,
+        text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
+        sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64),
+        lines: raw list_init::<int64>(16384i64), notes: raw list_init::<LineNote>(16i64),
+        roots: raw list_init::<Root>(8i64),
+        main_file: NO_FILE,
+        now: Input{ file: NO_FILE, pos: 0i64, stop: 0i64, start: 0i64, bol: true, conds: 0i64, guard: Fence.No, guard_name: NO_SYM, guard_cond: 0i64 },
+        outer: raw list_init::<Input>(16i64), conds: raw list_init::<Cond>(16i64), in_directive: false, keep_unknown: false,
+        macros: raw list_init::<Macro>(1024i64), macro_params: raw list_init::<SymId>(1024i64),
+        macro_body: raw list_init::<Token>(4096i64), pushed: raw list_init::<PushedMacro>(8i64),
+        exps: raw list_init::<Expansion>(1024i64), contexts: raw list_init::<Context>(32i64),
+        pool: raw list_init::<Token>(256i64), out: raw list_init::<Token>(256i64), args: raw list_init::<Arg>(32i64),
+        has_unread: false, unread: NO_TOKEN, hold: 0i64, collecting: 0i64, carry: 0i64, depth: 0i64, steps: 0i64,
+        outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64),
+        pack: 0i64, pack_stack: raw list_init::<int64>(4i64)
+    };
+    // Slot 0 of each table that a handle points into is nobody's.
+    drop list_push(@s.text, 0u8);
+    drop list_push(@s.syms, Symbol{
+        at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD });
+    drop list_push(@s.files, SourceFile{
+        name: NO_SYM, path: NO_SYM, folder: NO_SYM, root: -1i64, at: 0i64, len: 0i64, first_line: 0i64, line_count: 0i64,
+        guard: NO_SYM, once: false, system: false, has_notes: false, included_at: NO_LOC });
+    drop list_push(@s.macros, Macro{
+        name: NO_SYM, is_function: false, variadic: false, gnu_rest: false, params: 0i64, first_param: 0i64, first: 0i64, count: 0i64,
+        plain: true, active: false, special: Special.Ordinary, loc: NO_LOC });
+    drop list_push(@s.exps, Expansion{ which: NO_MACRO, loc: NO_LOC });
+    for (int64:i in 0i64...8192i64) { drop list_push(@s.sym_slots, 0i32); }
+    pass s;
+};

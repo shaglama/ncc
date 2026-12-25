@@ -1,0 +1,206 @@
+// Text and names: putting them in the session, and getting them out again.
+
+mod:intern;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../contracts/words.npk".*;
+
+pub fixed uint64:HASH_START = (3421674724u64 << 32u64) + 2216829733u64;     // FNV-1a's
+pub fixed uint64:HASH_STEP = 1099511628211u64;
+
+pub func:hash_byte = uint64(uint64:h, uint8:b) pure never fails { pass (h ^ (b => uint64)) *% HASH_STEP; };
+
+// The table of names doubles when it's three quarters full.
+func:grow = NIL(Session->:s) never fails {
+    int64:n = s.sym_slots.count * 2i64;
+    drop list_clear(@s.sym_slots);
+    for (int64:i in 0i64...n) { drop list_push(@s.sym_slots, 0i32); }
+    uint64:mask = (n - 1i64) =>! uint64;
+    for (int64:i in 1i64...s.syms.count) {
+        uint64:slot = s.syms[i].hash & mask;
+        while (s.sym_slots[slot =>! int64] != 0i32) unbounded { slot = (slot + 1u64) & mask; }  // a slot in four is free
+        s.sym_slots[slot =>! int64] = i =>! int32;
+    }
+    pass NIL;
+};
+
+func:same_text = bool(Session->:s, int64:a, int64:b, int64:len) never fails {
+    for (int64:i in 0i64...len) { if (s.text[a + i] != s.text[b + i]) { pass false; } }
+    pass true;
+};
+
+// The name spelled by `len` bytes of the text from `at`, whose hash is `hash`.
+pub func:intern_hashed = SymId(Session->:s, int64:at, int64:len, uint64:hash) never fails {
+    uint64:mask = (s.sym_slots.count - 1i64) =>! uint64;
+    uint64:slot = hash & mask;
+    while (true) unbounded {                    // a slot in four is free
+        int64:i = s.sym_slots[slot =>! int64] => int64;
+        if (i == 0i64) { break; }
+        if (s.syms[i].hash == hash && s.syms[i].len == len && raw same_text(s, s.syms[i].at, at, len)) { pass SymId{ i: i }; }
+        slot = (slot + 1u64) & mask;
+    }
+    int64:n = s.syms.count;
+    s.sym_slots[slot =>! int64] = n =>! int32;
+    drop list_push(@s.syms, Symbol{
+        at: at, len: len, hash: hash, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD });
+    if (n * 4i64 > s.sym_slots.count * 3i64) { drop grow(s); }
+    pass SymId{ i: n };
+};
+
+pub func:intern_at = SymId(Session->:s, int64:at, int64:len) never fails {
+    uint64:h = HASH_START;
+    for (int64:i in 0i64...len) { h = raw hash_byte(h, s.text[at + i]); }
+    pass raw intern_hashed(s, at, len, h);
+};
+
+pub func:add_text = NIL(Session->:s, string:what) never fails {
+    for (int64:i in 0i64...what.len) { drop list_push(@s.text, what.ptr[i]); }
+    pass NIL;
+};
+
+pub func:intern = SymId(Session->:s, string:name) never fails {
+    int64:at = s.text.count;
+    drop add_text(s, name);
+    SymId:sym = raw intern_at(s, at, name.len);
+    // It was there already: take the text out again.
+    if (s.syms[sym.i].at != at) { drop list_truncate(@s.text, at); }
+    pass sym;
+};
+
+pub func:text_of = string(Session->:s, int64:at, int64:len) never fails {
+    if (len <= 0i64) { pass ""; }
+    uint8[]:view = s.text[at...at + len];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    pass lent + "";
+};
+
+pub func:name_of = string(Session->:s, SymId:sym) never fails {
+    pass raw text_of(s, s.syms[sym.i].at, s.syms[sym.i].len);
+};
+
+pub func:spelling = string(Session->:s, Token:t) never fails {
+    if (t.kind == Tok.Eof) { pass "the end of the file"; }
+    if (t.kind == Tok.Newline) { pass "the end of the line"; }
+    pass raw text_of(s, t.at, t.len);
+};
+
+pub func:sym_reads = bool(Session->:s, SymId:sym, string:what) never fails {
+    if (s.syms[sym.i].len != what.len) { pass false; }
+    int64:at = s.syms[sym.i].at;
+    for (int64:i in 0i64...what.len) { if (s.text[at + i] != what.ptr[i]) { pass false; } }
+    pass true;
+};
+
+func:word = NIL(Session->:s, string:name, Word:w) never fails {
+    SymId:sym = raw intern(s, name);
+    s.syms[sym.i].word = w;
+    pass NIL;
+};
+
+// An attribute's or a pragma's name, which can be written with __ on both sides.
+func:word_both = NIL(Session->:s, string:name, Word:w) never fails {
+    drop word(s, name, w);
+    drop word(s, `__&{name}__`, w);
+    pass NIL;
+};
+
+func:known = NIL(Session->:s, string:name) never fails {
+    // `error` and `warning` are directives, whose words they keep.
+    if (s.syms[(raw intern(s, name)).i].word == Word.Plain) { drop word(s, name, Word.KnownAttribute); }
+    pass raw word(s, `__&{name}__`, Word.KnownAttribute);
+};
+
+func:key = NIL(Session->:s, string:name, Tok:k) never fails {
+    SymId:sym = raw intern(s, name);
+    s.syms[sym.i].tok = k;
+    pass NIL;
+};
+
+pub func:fill_words = NIL(Session->:s) never fails {
+    drop word(s, "define", Word.Define); drop word(s, "undef", Word.Undef); drop word(s, "include", Word.Include);
+    drop word(s, "include_next", Word.IncludeNext); drop word(s, "if", Word.If); drop word(s, "ifdef", Word.Ifdef);
+    drop word(s, "ifndef", Word.Ifndef); drop word(s, "elif", Word.Elif); drop word(s, "elifdef", Word.Elifdef);
+    drop word(s, "elifndef", Word.Elifndef); drop word(s, "else", Word.Else); drop word(s, "endif", Word.Endif);
+    drop word(s, "line", Word.Line); drop word(s, "error", Word.Err); drop word(s, "warning", Word.Warn);
+    drop word(s, "pragma", Word.Pragma); drop word(s, "embed", Word.Embed); drop word(s, "ident", Word.Ident);
+    drop word(s, "defined", Word.Defined); drop word(s, "__has_include", Word.HasInclude);
+    drop word(s, "__has_include_next", Word.HasIncludeNext); drop word(s, "__has_embed", Word.HasEmbed);
+    drop word(s, "__has_c_attribute", Word.HasCAttribute); drop word(s, "__has_attribute", Word.HasAttribute);
+    drop word(s, "__has_builtin", Word.HasBuiltin); drop word(s, "__has_feature", Word.HasFeature);
+    drop word(s, "__has_extension", Word.HasFeature);
+    drop word(s, "__VA_ARGS__", Word.VaArgs); drop word(s, "__VA_OPT__", Word.VaOpt); drop word(s, "_Pragma", Word.PragmaOp);
+    drop word(s, "__pragma", Word.Plain); drop word(s, "true", Word.True); drop word(s, "false", Word.False);
+    drop word(s, "once", Word.Once); drop word(s, "pack", Word.Pack); drop word(s, "push", Word.Push); drop word(s, "pop", Word.Pop);
+    drop word(s, "show", Word.Show); drop word(s, "push_macro", Word.PushMacro); drop word(s, "pop_macro", Word.PopMacro);
+    drop word(s, "GCC", Word.Gcc); drop word(s, "system_header", Word.SystemHeader); drop word(s, "poison", Word.Poison);
+    drop word_both(s, "weak", Word.Weak); drop word(s, "weak_import", Word.WeakImport);
+    drop word_both(s, "limit", Word.LimitWord); drop word_both(s, "prefix", Word.Prefix); drop word_both(s, "suffix", Word.Suffix);
+    drop word_both(s, "if_empty", Word.IfEmpty);
+    drop word_both(s, "packed", Word.Packed); drop word_both(s, "aligned", Word.Aligned); drop word_both(s, "noreturn", Word.Noreturn);
+    drop word(s, "_Noreturn", Word.Noreturn);
+    drop word_both(s, "unused", Word.Unused); drop word_both(s, "used", Word.Used); drop word_both(s, "section", Word.Section);
+    drop word_both(s, "alias", Word.Alias); drop word_both(s, "visibility", Word.Visibility);
+    drop word_both(s, "constructor", Word.Constructor); drop word_both(s, "destructor", Word.Destructor);
+    drop word_both(s, "returns_twice", Word.ReturnsTwice); drop word_both(s, "cleanup", Word.Cleanup);
+    drop word_both(s, "vector_size", Word.VectorSize); drop word_both(s, "mode", Word.Mode); drop word_both(s, "common", Word.Common);
+    drop word_both(s, "nocommon", Word.NoCommon); drop word_both(s, "always_inline", Word.AlwaysInline);
+    drop word_both(s, "noinline", Word.NoInline); drop word_both(s, "gnu_inline", Word.GnuInline);
+    drop word_both(s, "transparent_union", Word.TransparentUnion); drop word_both(s, "may_alias", Word.MayAlias);
+    drop word_both(s, "tls_model", Word.TlsModel); drop word_both(s, "fallthrough", Word.Fallthrough);
+    drop word_both(s, "deprecated", Word.Deprecated); drop word_both(s, "nodiscard", Word.Nodiscard);
+    drop word_both(s, "maybe_unused", Word.MaybeUnused); drop word_both(s, "artificial", Word.Artificial);
+    drop known(s, "cold"); drop known(s, "hot"); drop known(s, "nothrow"); drop known(s, "leaf"); drop known(s, "pure");
+    drop known(s, "malloc"); drop known(s, "format"); drop known(s, "format_arg"); drop known(s, "nonnull");
+    drop known(s, "warn_unused_result"); drop known(s, "sentinel"); drop known(s, "alloc_size"); drop known(s, "alloc_align");
+    drop known(s, "assume_aligned"); drop known(s, "returns_nonnull"); drop known(s, "no_instrument_function");
+    drop known(s, "no_sanitize"); drop known(s, "no_sanitize_address"); drop known(s, "unavailable"); drop known(s, "flatten");
+    drop known(s, "bounded"); drop known(s, "nonstring"); drop known(s, "error"); drop known(s, "warning");
+    drop known(s, "no_stack_protector"); drop known(s, "ms_abi"); drop known(s, "sysv_abi"); drop known(s, "externally_visible");
+    drop known(s, "unsequenced"); drop known(s, "reproducible"); drop known(s, "no_reorder"); drop known(s, "target");
+    drop word(s, "memory", Word.Memory); drop word(s, "cc", Word.Cc);
+    pass NIL;
+};
+
+pub func:fill_keywords = NIL(Session->:s) never fails {
+    drop key(s, "auto", Tok.KwAuto); drop key(s, "break", Tok.KwBreak); drop key(s, "case", Tok.KwCase); drop key(s, "char", Tok.KwChar);
+    drop key(s, "const", Tok.KwConst); drop key(s, "continue", Tok.KwContinue); drop key(s, "default", Tok.KwDefault);
+    drop key(s, "do", Tok.KwDo); drop key(s, "double", Tok.KwDouble); drop key(s, "else", Tok.KwElse); drop key(s, "enum", Tok.KwEnum);
+    drop key(s, "extern", Tok.KwExtern); drop key(s, "float", Tok.KwFloat); drop key(s, "for", Tok.KwFor); drop key(s, "goto", Tok.KwGoto);
+    drop key(s, "if", Tok.KwIf); drop key(s, "inline", Tok.KwInline); drop key(s, "int", Tok.KwInt); drop key(s, "long", Tok.KwLong);
+    drop key(s, "register", Tok.KwRegister); drop key(s, "restrict", Tok.KwRestrict); drop key(s, "return", Tok.KwReturn);
+    drop key(s, "short", Tok.KwShort); drop key(s, "signed", Tok.KwSigned); drop key(s, "sizeof", Tok.KwSizeof);
+    drop key(s, "static", Tok.KwStatic); drop key(s, "struct", Tok.KwStruct); drop key(s, "switch", Tok.KwSwitch);
+    drop key(s, "typedef", Tok.KwTypedef); drop key(s, "union", Tok.KwUnion); drop key(s, "unsigned", Tok.KwUnsigned);
+    drop key(s, "void", Tok.KwVoid); drop key(s, "volatile", Tok.KwVolatile); drop key(s, "while", Tok.KwWhile);
+    drop key(s, "_Alignas", Tok.KwAlignas); drop key(s, "_Alignof", Tok.KwAlignof); drop key(s, "_Atomic", Tok.KwAtomic);
+    drop key(s, "_Bool", Tok.KwBool); drop key(s, "_Complex", Tok.KwComplex); drop key(s, "_Generic", Tok.KwGeneric);
+    drop key(s, "_Imaginary", Tok.KwImaginary); drop key(s, "_Noreturn", Tok.KwNoreturn);
+    drop key(s, "_Static_assert", Tok.KwStaticAssert); drop key(s, "_Thread_local", Tok.KwThreadLocal); drop key(s, "_BitInt", Tok.KwBitInt);
+    // GNU's, which are there in every mode
+    drop key(s, "__const", Tok.KwConst); drop key(s, "__const__", Tok.KwConst); drop key(s, "__volatile", Tok.KwVolatile);
+    drop key(s, "__volatile__", Tok.KwVolatile); drop key(s, "__restrict", Tok.KwRestrict); drop key(s, "__restrict__", Tok.KwRestrict);
+    drop key(s, "__inline", Tok.KwInline); drop key(s, "__inline__", Tok.KwInline); drop key(s, "__signed", Tok.KwSigned);
+    drop key(s, "__signed__", Tok.KwSigned); drop key(s, "__typeof", Tok.KwTypeof); drop key(s, "__typeof__", Tok.KwTypeof);
+    drop key(s, "__typeof_unqual", Tok.KwTypeofUnqual); drop key(s, "__typeof_unqual__", Tok.KwTypeofUnqual);
+    drop key(s, "__alignof", Tok.KwAlignof); drop key(s, "__alignof__", Tok.KwAlignof); drop key(s, "__asm", Tok.KwAsm);
+    drop key(s, "__asm__", Tok.KwAsm); drop key(s, "__attribute", Tok.KwAttribute); drop key(s, "__attribute__", Tok.KwAttribute);
+    drop key(s, "__extension__", Tok.KwExtension); drop key(s, "__thread", Tok.KwThreadLocal); drop key(s, "__int128", Tok.KwInt128);
+    drop key(s, "__int128_t", Tok.KwInt128); drop key(s, "__label__", Tok.KwLabel); drop key(s, "__auto_type", Tok.KwAutoType);
+    drop key(s, "__func__", Tok.KwFuncName); drop key(s, "__FUNCTION__", Tok.KwFuncName); drop key(s, "__PRETTY_FUNCTION__", Tok.KwFuncName);
+    drop key(s, "__complex__", Tok.KwComplex); drop key(s, "__builtin_va_arg", Tok.KwBuiltinVaArg);
+    drop key(s, "__builtin_offsetof", Tok.KwBuiltinOffsetof); drop key(s, "__builtin_types_compatible_p", Tok.KwBuiltinTypesCompatible);
+    drop key(s, "__builtin_choose_expr", Tok.KwBuiltinChooseExpr);
+    if (s.opt.gnu || s.opt.std >= 23i64) { drop key(s, "typeof", Tok.KwTypeof); }
+    if (s.opt.gnu) { drop key(s, "asm", Tok.KwAsm); }
+    if (s.opt.std >= 23i64) {
+        drop key(s, "typeof_unqual", Tok.KwTypeofUnqual); drop key(s, "alignas", Tok.KwAlignas); drop key(s, "alignof", Tok.KwAlignof);
+        drop key(s, "bool", Tok.KwBool); drop key(s, "constexpr", Tok.KwConstexpr); drop key(s, "false", Tok.KwFalse);
+        drop key(s, "true", Tok.KwTrue); drop key(s, "nullptr", Tok.KwNullptr); drop key(s, "static_assert", Tok.KwStaticAssert);
+        drop key(s, "thread_local", Tok.KwThreadLocal);
+    }
+    pass NIL;
+};

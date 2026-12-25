@@ -1,0 +1,73 @@
+// What -E writes: the preprocessed text, with lines that say where it's from.
+
+mod:emit_e;
+
+use "../../.nitpick/lib/nio.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "./macro_expand.npk".*;
+use "./pp_lexer.npk".*;
+
+func:mark_line = NIL(Session->:s, NioW->:out, Place:p) {
+    string:system = is (s.files[p.file.i].system) : " 3" : "";
+    pass relay nio_put(out, `# &{p.line} "&{raw name_of(s, p.name)}"&{system}` + "\n");
+};
+
+// Would these two be read as something else with nothing between them?
+func:would_join = bool(Session->:s, Token:a, Token:b) never fails {
+    if (a.len == 0i64 || b.len == 0i64) { pass false; }
+    uint8:x = s.text[a.at + a.len - 1i64];
+    uint8:y = s.text[b.at];
+    if (raw in_name(x) || a.kind == Tok.Number) { pass raw in_name(y) || y == 46u8 || y == 39u8 || y == 34u8 || (y == 43u8 || y == 45u8) && a.kind == Tok.Number; }
+    if (x == 46u8) { pass y == 46u8 || raw is_digit(y); }
+    // Two punctuators, one after the other.
+    bool:px = x == 43u8 || x == 45u8 || x == 38u8 || x == 124u8 || x == 60u8 || x == 62u8 || x == 61u8 || x == 35u8 || x == 47u8 || x == 37u8
+        || x == 58u8 || x == 42u8 || x == 33u8 || x == 94u8;
+    bool:py = y == x || y == 61u8 || y == 62u8 || y == 58u8 || y == 37u8 || y == 42u8;
+    pass px && py;
+};
+
+pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
+    int64:line = 0i64;
+    FileId:file = NO_FILE;
+    bool:fresh = true;              // nothing is on this line yet
+    Token:last = NO_TOKEN;
+    while (true) unbounded {                    // each turn writes a token
+        Token:t = raw pp_next(s);
+        if (t.kind == Tok.Eof) { break; }
+        if ((t.flags & AT_BOL) != 0i64 || t.kind == Tok.PragmaLine) {
+            Place:p = raw place_of(s, t.loc);
+            if (!fresh) { relay nio_put(out, "\n"); line += 1i64; }
+            if (p.file.i != file.i || p.physical < line || p.physical > line + 8i64) {
+                if (marks) { relay mark_line(s, out, p); }
+                line = p.physical;
+                file = p.file;
+            }
+            while (line < p.physical) decreases p.physical - line { relay nio_put(out, "\n"); line += 1i64; }
+            fresh = true;
+            if (t.kind != Tok.PragmaLine) { for (int64:i in 1i64...p.column) { relay nio_put(out, " "); } }
+        }
+        else if ((t.flags & AFTER_WS) != 0i64 || !fresh && raw would_join(s, last, t)) { relay nio_put(out, " "); }
+        if (t.kind == Tok.PragmaLine) {
+            relay nio_put(out, `#pragma &{raw text_of(s, t.at, t.len)}` + "\n");
+            line += 1i64;
+            fresh = true;
+            continue;
+        }
+        if (t.kind == Tok.Blob) {
+            int64:at = s.blobs[t.at].at;
+            for (int64:i in 0i64...s.blobs[t.at].len) {
+                if (i > 0i64) { relay nio_put(out, ","); }
+                relay nio_put(out, `&{s.text[at + i]}`);
+            }
+        }
+        else { relay nio_put(out, raw text_of(s, t.at, t.len)); }
+        fresh = false;
+        last = t;
+    }
+    if (!fresh) { relay nio_put(out, "\n"); }
+    pass NIL;
+};

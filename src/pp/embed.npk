@@ -1,0 +1,122 @@
+// C23's #embed: the bytes of a file, as the numbers of an initializer.
+
+mod:embed;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../contracts/words.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./directives.npk".*;
+use "./if_eval.npk".*;
+use "./macro_expand.npk".*;
+use "./pp_lexer.npk".*;
+
+struct:Wanted = {
+    bool:fine;
+    bool:limited;
+    uint64:most;
+    // The tokens of prefix(), suffix() and if_empty(), in the session's `out`.
+    int64:prefix; int64:prefix_count;
+    int64:suffix; int64:suffix_count;
+    int64:empty; int64:empty_count;
+};
+
+// The tokens in a parameter's brackets go onto `out`. How many, or -1 when they don't end.
+func:in_brackets = int64(Session->:s) never fails {
+    int64:from = s.out.count;
+    int64:deep = 1i64;
+    while (true) unbounded {                    // to the end of the line at most
+        Token:t = raw next_plain(s);
+        if (t.kind == Tok.Newline || t.kind == Tok.Eof) { pass -1i64; }
+        if (t.kind == Tok.LParen || t.kind == Tok.LBracket || t.kind == Tok.LBrace) { deep += 1i64; }
+        if (t.kind == Tok.RParen || t.kind == Tok.RBracket || t.kind == Tok.RBrace) { deep -= 1i64; }
+        if (deep == 0i64) { pass s.out.count - from; }
+        drop list_push(@s.out, t);
+    }
+    pass -1i64;
+};
+
+// The parameters after the file's name, up to `last`.
+func:parameters = Wanted(Session->:s, Tok:last) never fails {
+    Wanted:w = Wanted{ fine: true, limited: false, most: 0u64, prefix: 0i64, prefix_count: 0i64, suffix: 0i64, suffix_count: 0i64, empty: 0i64, empty_count: 0i64 };
+    while (true) unbounded {                    // to the end of the line at most
+        Token:t = raw next_plain(s);
+        if (t.kind == last) { pass w; }
+        Word:which = is (t.kind == Tok.Ident) : s.syms[t.sym.i].word : Word.Plain;
+        bool:known = which == Word.LimitWord || which == Word.Prefix || which == Word.Suffix || which == Word.IfEmpty;
+        if (!known || (raw next_plain(s)).kind != Tok.LParen) {
+            drop err(s, t.loc, PP + 60i64, `"&{raw spelling(s, t)}" isn't a parameter of #embed that ncc knows`);
+            w.fine = false;
+            pass w;
+        }
+        if (which == Word.LimitWord) {
+            uint64?:n = raw bracketed_number(s);
+            if (n == NIL) { w.fine = false; pass w; }
+            w.limited = true;
+            w.most = n ?? 0u64;
+            continue;
+        }
+        int64:from = s.out.count;
+        int64:n = raw in_brackets(s);
+        if (n < 0i64) { drop err(s, t.loc, PP + 61i64, "there's no ) to end this"); w.fine = false; pass w; }
+        if (which == Word.Prefix) { w.prefix = from; w.prefix_count = n; }
+        if (which == Word.Suffix) { w.suffix = from; w.suffix_count = n; }
+        if (which == Word.IfEmpty) { w.empty = from; w.empty_count = n; }
+    }
+    pass w;
+};
+
+// #embed: gives the first of its tokens, and leaves the others to be read next.
+pub func:embed = Token(Session->:s, Token:hash) never fails {
+    Token:none = raw nothing_more(hash.loc);
+    int64:out = s.out.count;
+    HeaderName:h = raw header_name(s, raw lex_header(s));
+    if (!h.fine) { drop err(s, hash.loc, PP + 62i64, "#embed needs a \"file\" or a <file>"); drop finish_embed(s); pass none; }
+    Wanted:w = raw parameters(s, Tok.Newline);
+    if (!w.fine) { drop finish_embed(s); drop list_truncate(@s.out, out); pass none; }
+    FoundFile:f = raw find_header(s, h.name, h.quoted, false);
+    if (!f.found) {
+        drop fatal(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`);
+        pass none;
+    }
+    int64:len = f.content.len;
+    if (w.limited && w.most < (len =>! uint64)) { len = w.most =>! int64; }
+    if (s.text.count + len > MAX_TEXT) { drop fatal(s, hash.loc, SRC + 1i64, "this is more source text than ncc can hold: 1 GiB"); pass none; }
+    int64:first = s.pool.count;
+    if (len == 0i64) { for (int64:i in w.empty...w.empty + w.empty_count) { drop list_push(@s.pool, s.out[i]); } }
+    else {
+        int64:at = s.text.count;
+        for (int64:i in 0i64...len) { drop list_push(@s.text, f.content.ptr[i]); }
+        drop list_push(@s.blobs, Blob{ at: at, len: len });
+        for (int64:i in w.prefix...w.prefix + w.prefix_count) { drop list_push(@s.pool, s.out[i]); }
+        drop list_push(@s.pool, Token{ kind: Tok.Blob, flags: AFTER_WS, sym: NO_SYM, at: s.blobs.count - 1i64, len: 0i64, loc: hash.loc });
+        for (int64:i in w.suffix...w.suffix + w.suffix_count) { drop list_push(@s.pool, s.out[i]); }
+    }
+    drop list_truncate(@s.out, out);
+    if (s.pool.count == first) { pass none; }
+    Token:t = s.pool[first];
+    drop list_push(@s.contexts, Context{
+        which: NO_MACRO, from_body: false, wall: false, first: first, pos: first + 1i64, stop: s.pool.count, spacing: 0i64, exp: 0i64 });
+    pass t;
+};
+
+func:finish_embed = NIL(Session->:s) never fails {
+    s.has_unread = false;
+    while ((raw lex(s)).kind != Tok.Newline) unbounded { }      // each turn reads a token of the line
+    pass NIL;
+};
+
+// __has_embed, after the file's name: 0 when it isn't there, 1 when it is, 2 when it's empty.
+pub func:look_for_embed = int64(Session->:s, string:name, bool:quoted) never fails {
+    int64:out = s.out.count;
+    Wanted:w = raw parameters(s, Tok.RParen);
+    drop list_truncate(@s.out, out);
+    if (!w.fine) { pass 0i64; }
+    FoundFile:f = raw find_header(s, name, quoted, false);
+    if (!f.found) { pass 0i64; }
+    pass is (f.content.len == 0i64 || w.limited && w.most == 0u64) : 2i64 : 1i64;
+};

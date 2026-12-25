@@ -1,0 +1,11 @@
+# What was changed from the plan
+
+The documents in [research/](../research) are the plan as it was written, and stay as they are. This is where the code does something else, and why.
+
+1. **One writer.** The plan splits the work into eight tracks that never touch the same file, with contracts frozen before any of them starts. One writer is building it now, so the freeze protects nobody. `src/contracts/` still holds every shared type, and nothing else declares one. They'll be called frozen when Stage 1's gates pass: then a whole compiler has gone through them, which is more than the plan's rule of carrying two functions through by hand.
+2. **Lines are joined when a file is read.** The plan keeps each file as it is and steps over every backslash and newline while reading. Instead the text goes in already joined, and the table of lines remembers where each line of the file began, so messages still have the right line. Every later part reads plain text, and a token's spelling is always one piece.
+3. **One pool of text.** Files, pasted tokens and made-up text are in one list, rather than each file in a string of its own and a second buffer for `##`. A `Loc` is still a file and an offset, with nothing to search for.
+4. **No hide sets.** The plan gives each token the set of macros that made it. GCC and Clang mark a macro as active while its body is being read, and mark a name for good when it's met while active. ncc does the same, with less to keep, and in the cases that the standard leaves open its answer is theirs. The plan's two regressions are in the tests all the same. `HideSetTable` and WP-09 fall away.
+5. **`, ## __VA_ARGS__`.** The plan puts the expanded argument in. GCC and Clang both put in the argument as it was written, and both keep the comma when the argument is there but empty. ncc does what they do.
+6. **One list of tokens.** Preprocessing tokens, punctuators and keywords are one enum, and the parser reads the same `Token` the preprocessor writes. A literal's value is worked out where the parser needs it, so there's no second kind of token.
+7. **`#pragma once` without `fstat`.** The plan has one raw system call for a file's device and inode, and allows for doing without. ncc compares the text itself: a file that's the same, byte for byte, as one that asked to be read once isn't read again.

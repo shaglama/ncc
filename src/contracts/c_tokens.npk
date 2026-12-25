@@ -1,0 +1,89 @@
+// Tokens, and where they are in the source.
+
+mod:c_tokens;
+
+use "./handles.npk".*;
+
+// --- where ------------------------------------------------------------------------------
+//
+// A place is one number. From 0 up it's a file in the upper half and an offset into
+// the file's text in the lower. Below 0 it's a token that a macro put there:
+// -(1 + (expansion << 32) + the token's place in the macro's body). So nothing has to
+// be searched for to find the file.
+
+#[derive(Copy)]
+pub struct:Loc = { int64:v; };
+
+pub fixed Loc:NO_LOC = Loc{ v: 0i64 };
+pub fixed int64:HALF = 4294967296i64;
+
+pub func:loc_in_file = Loc(FileId:f, int64:offset) pure never fails {
+    pass Loc{ v: (f.i << 32i64) | (offset & (HALF - 1i64)) };
+};
+
+pub func:loc_in_expansion = Loc(int64:exp, int64:token) pure never fails {
+    pass Loc{ v: ~((exp << 32i64) | (token & (HALF - 1i64))) };
+};
+
+pub func:is_expansion = bool(Loc:l) pure never fails { pass l.v < 0i64; };
+pub func:loc_file = FileId(Loc:l) pure never fails { pass FileId{ i: (l.v >> 32i64) & (HALF - 1i64) }; };
+pub func:loc_offset = int64(Loc:l) pure never fails { pass l.v & (HALF - 1i64); };
+pub func:loc_exp = int64(Loc:l) pure never fails { pass (~l.v >> 32i64) & (HALF - 1i64); };
+pub func:loc_exp_token = int64(Loc:l) pure never fails { pass ~l.v & (HALF - 1i64); };
+
+// --- what -------------------------------------------------------------------------------
+
+// One list for the preprocessor and the parser. An identifier becomes a keyword on its
+// way to the parser.
+#[derive(Copy)]
+pub enum:Tok = {
+    Eof;
+    Newline;            // the end of a directive
+    Ident;
+    Number;
+    Char;
+    Str;
+    Header;             // <...> after #include and its like
+    Other;              // a character that starts nothing
+    MacroArg;           // in a macro's body: a parameter
+    VaOpt;              // in a macro's body: `__VA_OPT__`, up to the matching VaEnd
+    VaEnd;
+    Blob;               // the bytes of an #embed: `at` is its place in the session's `blobs`
+    PragmaLine;         // for -E: a #pragma that's passed on
+    // punctuators
+    LParen; RParen; LBracket; RBracket; LBrace; RBrace;
+    Dot; Arrow; Inc; Dec; Amp; Star; Plus; Minus; Tilde; Bang;
+    Slash; Percent; Shl; Shr; Lt; Gt; Le; Ge; EqEq; NotEq;
+    Caret; Pipe; AndAnd; OrOr; Question; Colon; ColonColon; Semi; Ellipsis;
+    Eq; StarEq; SlashEq; PercentEq; PlusEq; MinusEq; ShlEq; ShrEq; AmpEq; CaretEq; PipeEq;
+    Comma; Hash; HashHash;
+    // keywords
+    KwAuto; KwBreak; KwCase; KwChar; KwConst; KwContinue; KwDefault; KwDo; KwDouble;
+    KwElse; KwEnum; KwExtern; KwFloat; KwFor; KwGoto; KwIf; KwInline; KwInt; KwLong;
+    KwRegister; KwRestrict; KwReturn; KwShort; KwSigned; KwSizeof; KwStatic; KwStruct;
+    KwSwitch; KwTypedef; KwUnion; KwUnsigned; KwVoid; KwVolatile; KwWhile;
+    KwAlignas; KwAlignof; KwAtomic; KwBool; KwComplex; KwGeneric; KwImaginary;
+    KwNoreturn; KwStaticAssert; KwThreadLocal;
+    KwConstexpr; KwFalse; KwNullptr; KwTrue; KwTypeof; KwTypeofUnqual; KwBitInt;
+    KwAttribute; KwAsm; KwExtension; KwInt128; KwLabel; KwAutoType; KwFuncName;
+    KwFloat128; KwBuiltinVaArg; KwBuiltinOffsetof; KwBuiltinTypesCompatible; KwBuiltinChooseExpr;
+};
+
+// Flags. In the bits from 8 up a MacroArg has its parameter's number, and a VaOpt how far
+// on its VaEnd is.
+pub fixed int64:AT_BOL     = 1i64;      // first on its line
+pub fixed int64:AFTER_WS   = 2i64;      // white space or a comment before it
+pub fixed int64:NO_EXPAND  = 4i64;      // a macro's name that will never be expanded again
+pub fixed int64:PASTE_LEFT = 8i64;      // in a macro's body: `##` follows
+pub fixed int64:STRINGIFY  = 16i64;     // in a macro's body: `#` came before
+pub fixed int64:SPACING    = 3i64;      // the first two
+
+#[derive(Copy)]
+pub struct:Token = {
+    Tok:kind;
+    int64:flags;
+    SymId:sym;          // an identifier's
+    int64:at;           // its spelling, in the session's text
+    int64:len;
+    Loc:loc;
+};

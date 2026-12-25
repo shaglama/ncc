@@ -1,0 +1,118 @@
+// Messages.
+//
+//   file.c:12:7: error: this is what's wrong [NCC-TYP-014]
+//      12 |     int x = y;
+//         |             ^
+
+mod:diag;
+
+use "../../.nitpick/lib/nio.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "./intern.npk".*;
+use "./source_map.npk".*;
+
+func:padded = string(int64:n, int64:width) never fails {
+    string:t = `&{n}`;
+    while (t.len < width) decreases width - t.len { t = " " + t; }
+    pass t;
+};
+
+func:three_digits = string(int64:n) never fails {
+    if (n < 10i64) { pass `00&{n}`; }
+    if (n < 100i64) { pass `0&{n}`; }
+    pass `&{n}`;
+};
+
+func:show_line = NIL(Session->:s, Place:p) {
+    int64:at = s.files[p.file.i].at + p.line_start;
+    int64:n = 0i64;
+    // Up to the end of the line; a line longer than 200 is cut.
+    while (n < 200i64 && s.text[at + n] != 10u8 && s.text[at + n] != 0u8) decreases 200i64 - n { n += 1i64; }
+    relay nio_line(@s.err, `&{raw padded(p.line, 6i64)} | &{raw text_of(s, at, n)}`);
+    string:under = "       | ";
+    int64:i = 0i64;
+    while (i < p.column - 1i64 && i < n) decreases n - i {
+        under = under + (is (s.text[at + i] == 9u8) : "\t" : " ");
+        i += 1i64;
+    }
+    pass relay nio_line(@s.err, under + "^");
+};
+
+func:from_where = NIL(Session->:s, FileId:f, int64:deep) {
+    Loc:from = s.files[f.i].included_at;
+    if (from.v == 0i64 || deep > 8i64) { pass NIL; }
+    Place:p = raw place_of(s, from);
+    relay from_where(s, p.file, deep + 1i64);
+    pass relay nio_line(@s.err, `in a file included from &{raw name_of(s, p.name)}:&{p.line}:`);
+};
+
+func:write_message = NIL(Session->:s, Severity:severity, Loc:loc, int64:code, string:message) {
+    string:kind = "error";
+    if (severity == Severity.Warning) { kind = "warning"; }
+    if (severity == Severity.Note) { kind = "note"; }
+    string:tail = is (code == 0i64) : "" : ` [NCC-&{raw subsystem_name(code)}-&{raw three_digits(code % 1000i64)}]`;
+    if (loc.v == 0i64) { pass relay nio_line(@s.err, `ncc: &{kind}: &{message}&{tail}`); }
+    Place:p = raw place_of(s, loc);
+    if (severity != Severity.Note) { relay from_where(s, p.file, 0i64); }
+    relay nio_line(@s.err, `&{raw name_of(s, p.name)}:&{p.line}:&{p.column}: &{kind}: &{message}&{tail}`);
+    relay show_line(s, p);
+    // The macros it came out of, the outermost first.
+    if (raw is_expansion(loc) && severity != Severity.Note) {
+        Loc:l = loc;
+        int64:left = 6i64;
+        while (left > 0i64 && raw is_expansion(l)) decreases left {
+            MacroId:m = s.exps[raw loc_exp(l)].which;
+            relay nio_line(@s.err, `  in what the macro "&{raw name_of(s, s.macros[m.i].name)}" stands for`);
+            l = s.exps[raw loc_exp(l)].loc;
+            left -= 1i64;
+        }
+    }
+    pass NIL;
+};
+
+func:say = NIL(Session->:s, Severity:severity, Loc:loc, int64:code, string:message) never fails {
+    Result<NIL>:r = write_message(s, severity, loc, code, message);
+    if (r.is_error) { s.broken_output = true; }
+    pass NIL;
+};
+
+pub func:err = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
+    if (s.stopped) { pass NIL; }
+    s.errors += 1i64;
+    drop say(s, Severity.Error, loc, code, message);
+    if (s.errors >= s.opt.max_errors) {
+        drop say(s, Severity.Error, NO_LOC, 0i64, `that's &{s.errors} errors, so this is the last one shown`);
+        s.stopped = true;
+    }
+    pass NIL;
+};
+
+// An error that nothing can follow: a limit, or a file that isn't there.
+pub func:fatal = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
+    drop err(s, loc, code, message);
+    s.stopped = true;
+    pass NIL;
+};
+
+// `said` is whether it was shown, so that a note can follow it.
+pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
+    s.said = false;
+    if (s.stopped || s.opt.quiet) { pass NIL; }
+    // Nothing is said of the system's own headers.
+    if (loc.v != 0i64 && s.files[(raw place_of(s, loc)).file.i].system) { pass NIL; }
+    s.said = true;
+    if (s.opt.strict) { pass raw err(s, loc, code, message); }
+    s.warnings += 1i64;
+    drop say(s, Severity.Warning, loc, code, message);
+    pass NIL;
+};
+
+pub func:note = NIL(Session->:s, Loc:loc, string:message) never fails {
+    if (s.stopped) { pass NIL; }
+    drop say(s, Severity.Note, loc, 0i64, message);
+    pass NIL;
+};

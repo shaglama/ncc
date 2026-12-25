@@ -1,0 +1,443 @@
+// Macros.
+//
+// An expanded body is pushed as a `Context`, which is read before the text goes on, and
+// its macro is `active` until the context has been read to its end. A name whose macro
+// is active when it's read keeps that for good, with NO_EXPAND. This is how GCC and
+// Clang do it, so where the standard leaves something open the answer is theirs.
+
+mod:macro_expand;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../contracts/words.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "./directives.npk".*;
+use "./pp_lexer.npk".*;
+
+fixed int64:MAX_ARGUMENT_DEPTH = 200i64;
+
+pub func:nothing_more = Token(Loc:loc) never fails {
+    Token:t = NO_TOKEN;
+    t.loc = loc;
+    pass t;
+};
+
+// The next token, with no macro looked at.
+pub func:next_plain = Token(Session->:s) never fails {
+    if (s.has_unread) { s.has_unread = false; pass s.unread; }
+    while (s.contexts.count > 0i64) unbounded {     // each turn reads a token or takes a context off
+        int64:top = s.contexts.count - 1i64;
+        Context:c = s.contexts[top];
+        if (c.pos < c.stop) {
+            Token:t = is (c.from_body) : s.macro_body[c.pos] : s.pool[c.pos];
+            if (c.from_body) { t.loc = raw loc_in_expansion(c.exp, c.pos - c.first); }
+            if (c.pos == c.first) { t.flags = (t.flags & ~SPACING) | c.spacing; }
+            t.flags |= s.carry;
+            s.carry = 0i64;
+            s.contexts[top].pos = c.pos + 1i64;
+            pass t;
+        }
+        if (c.wall) { pass raw nothing_more(s.outer_end); }
+        if (c.first == c.stop) { s.carry |= c.spacing; }
+        s.macros[c.which.i].active = false;
+        drop list_truncate(@s.contexts, top);
+    }
+    if (s.hold == 0i64 && s.pool.count > 0i64) { drop list_clear(@s.pool); }
+    Token:t = raw next_from_file(s);
+    t.flags |= s.carry;
+    s.carry = 0i64;
+    pass t;
+};
+
+func:put_back = NIL(Session->:s, Token:t) never fails {
+    if (t.kind != Tok.Eof) { s.unread = t; s.has_unread = true; }
+    pass NIL;
+};
+
+// --- text made on the way ------------------------------------------------------------------------
+
+func:text_token = Token(Session->:s, Tok:kind, int64:at, Token:like) never fails {
+    pass Token{ kind: kind, flags: like.flags & SPACING, sym: NO_SYM, at: at, len: s.text.count - at, loc: like.loc };
+};
+
+// C17 6.10.3.2: the tokens `[from, to)` of `out` as a string.
+func:stringized = Token(Session->:s, int64:from, int64:to, bool:in_pool, Token:like) never fails {
+    int64:at = s.text.count;
+    drop list_push(@s.text, 34u8);
+    for (int64:i in from...to) {
+        Token:t = is (in_pool) : s.pool[i] : s.out[i];
+        if (i > from && (t.flags & SPACING) != 0i64) { drop list_push(@s.text, 32u8); }
+        bool:careful = t.kind == Tok.Str || t.kind == Tok.Char;
+        for (int64:j in 0i64...t.len) {
+            uint8:c = s.text[t.at + j];
+            if (careful && (c == 92u8 || c == 34u8)) { drop list_push(@s.text, 92u8); }
+            // A string can't have a line end in it, and a token never has.
+            drop list_push(@s.text, c);
+        }
+    }
+    // A \ alone at the end would take the quote with it.
+    int64:slashes = 0i64;
+    while (s.text[s.text.count - 1i64 - slashes] == 92u8) unbounded { slashes += 1i64; }      // a quote came first
+    if (slashes % 2i64 == 1i64) {
+        drop warn(s, like.loc, PP + 34i64, "the \\ at the end of what # makes a string of is left out");
+        drop list_truncate(@s.text, s.text.count - 1i64);
+    }
+    drop list_push(@s.text, 34u8);
+    pass raw text_token(s, Tok.Str, at, like);
+};
+
+struct:Pasted = { bool:fine; Token:t; };
+
+// C17 6.10.3.3: `l` and `r` as one token.
+func:paste = Pasted(Session->:s, Token:l, Token:r) never fails {
+    int64:at = s.text.count;
+    for (int64:i in 0i64...l.len) { drop list_push(@s.text, s.text[l.at + i]); }
+    for (int64:i in 0i64...r.len) { drop list_push(@s.text, s.text[r.at + i]); }
+    int64:len = l.len + r.len;
+    drop list_push(@s.text, 10u8);
+    drop list_push(@s.text, 0u8);
+    Input:was = s.now;
+    bool:directive = s.in_directive;
+    bool:unknown = s.keep_unknown;
+    s.now = Input{ file: NO_FILE, pos: at, stop: at + len + 1i64, start: at, bol: false, conds: 0i64, guard: Fence.No, guard_name: NO_SYM, guard_cond: 0i64 };
+    s.in_directive = false;
+    s.keep_unknown = true;
+    Token:t = raw lex(s);
+    s.now = was;
+    s.in_directive = directive;
+    s.keep_unknown = unknown;
+    t.flags = l.flags & SPACING;
+    t.loc = l.loc;
+    bool:fine = t.at == at && t.len == len;
+    if (!fine) {
+        drop err(s, l.loc, PP + 18i64, `"&{raw spelling(s, l)}" and "&{raw spelling(s, r)}" don't make one token when ## glued them`);
+    }
+    pass Pasted{ fine: fine, t: t };
+};
+
+// --- arguments ---------------------------------------------------------------------------------------
+
+func:move_to_pool = int64(Session->:s, int64:from) never fails {
+    int64:first = s.pool.count;
+    for (int64:i in from...s.out.count) { drop list_push(@s.pool, s.out[i]); }
+    drop list_truncate(@s.out, from);
+    pass first;
+};
+
+func:drop_call = NIL(Session->:s, int64:args, int64:out) never fails {
+    drop list_truncate(@s.args, args);
+    drop list_truncate(@s.out, out);
+    pass NIL;
+};
+
+// The arguments of a call, whose `(` has been read. They go in `args`, and what was
+// written in `pool`. False when it was wrong, which has been reported.
+func:collect = bool(Session->:s, MacroId:m, Token:name) never fails {
+    int64:args = s.args.count;
+    int64:out = s.out.count;
+    int64:params = s.macros[m.i].params;
+    bool:variadic = s.macros[m.i].variadic;
+    int64:first = out;
+    int64:deep = 0i64;
+    Token:t = NO_TOKEN;
+    while (true) unbounded {                    // each turn reads a token
+        t = raw next_plain(s);
+        if (t.kind == Tok.Eof) {
+            drop err(s, name.loc, PP + 12i64, `the call of the macro "&{raw name_of(s, name.sym)}" has no ) to end it`);
+            drop drop_call(s, args, out);
+            pass false;
+        }
+        bool:rest = variadic && s.args.count - args == params - 1i64;
+        if (t.kind == Tok.LParen) { deep += 1i64; }
+        else if (t.kind == Tok.RParen) {
+            if (deep == 0i64) { break; }
+            deep -= 1i64;
+        }
+        else if (t.kind == Tok.Comma && deep == 0i64 && !rest) {
+            drop list_push(@s.args, Arg{ first: first, count: s.out.count - first, absent: false, expanded: false, exp_first: 0i64, exp_count: 0i64 });
+            first = s.out.count;
+            continue;
+        }
+        else if (t.kind == Tok.Ident && s.macros[s.syms[t.sym.i].macro_id.i].active) { t.flags |= NO_EXPAND; }
+        drop list_push(@s.out, t);
+    }
+    if (s.contexts.count == 0i64) { s.outer_end = t.loc; }
+    drop list_push(@s.args, Arg{ first: first, count: s.out.count - first, absent: false, expanded: false, exp_first: 0i64, exp_count: 0i64 });
+    int64:given = s.args.count - args;
+    if (params == 0i64 && given == 1i64 && s.out.count == out) { drop list_truncate(@s.args, args); given = 0i64; }
+    if (variadic && given == params - 1i64) {
+        drop list_push(@s.args, Arg{ first: s.out.count, count: 0i64, absent: true, expanded: false, exp_first: 0i64, exp_count: 0i64 });
+        given = params;
+    }
+    if (given != params) {
+        string:many = is (params == 1i64) : "1 argument" : `&{params} arguments`;
+        drop err(s, name.loc, PP + 13i64, `the macro "&{raw name_of(s, name.sym)}" takes &{many}, and this gives it &{given}`);
+        drop drop_call(s, args, out);
+        pass false;
+    }
+    int64:first_in_pool = raw move_to_pool(s, out);
+    for (int64:i in args...s.args.count) { s.args[i].first = s.args[i].first - out + first_in_pool; }
+    pass true;
+};
+
+// An argument with its own macros expanded, as if nothing came after it.
+func:expand_argument = NIL(Session->:s, int64:i) never fails {
+    if (s.args[i].expanded) { pass NIL; }
+    s.args[i].expanded = true;
+    int64:first = s.args[i].first;
+    int64:count = s.args[i].count;
+    if (count == 0i64) { pass NIL; }
+    if (s.depth >= MAX_ARGUMENT_DEPTH) {
+        drop fatal(s, s.outer_end, PP + 14i64, `macros in the arguments of macros go more than &{MAX_ARGUMENT_DEPTH} deep`);
+        pass NIL;
+    }
+    s.depth += 1i64;
+    int64:carry = s.carry;
+    s.carry = 0i64;
+    int64:out = s.out.count;
+    drop list_push(@s.contexts, Context{
+        which: NO_MACRO, from_body: false, wall: true, first: first, pos: first, stop: first + count,
+        spacing: s.pool[first].flags & SPACING, exp: 0i64 });
+    while (true) unbounded {                    // each turn reads a token of the argument
+        Token:t = raw pp_next(s);
+        if (t.kind == Tok.Eof) { break; }
+        drop list_push(@s.out, t);
+    }
+    drop list_truncate(@s.contexts, s.contexts.count - 1i64);
+    int64:n = s.out.count - out;
+    int64:at = raw move_to_pool(s, out);
+    s.args[i].exp_first = at;
+    s.args[i].exp_count = n;
+    s.carry = carry;
+    s.depth -= 1i64;
+    pass NIL;
+};
+
+// --- the body ----------------------------------------------------------------------------------------------
+
+func:arg_number = int64(Token:b) pure never fails { pass b.flags >> 8i64; };
+
+func:put_from_pool = NIL(Session->:s, int64:first, int64:count) never fails {
+    for (int64:i in first...first + count) { drop list_push(@s.out, s.pool[i]); }
+    pass NIL;
+};
+
+// `[from, to)` of a macro's body, with the arguments put in and `##` done, onto `out`.
+func:put_body = NIL(Session->:s, MacroId:m, int64:args, int64:exp, int64:from, int64:to) never fails {
+    int64:body = s.macros[m.i].first;
+    int64:rest = is (s.macros[m.i].variadic) : s.macros[m.i].params - 1i64 : -1i64;
+    bool:have_left = false;     // there's a token to the left of the `##`
+    bool:pending = false;       // a `##` came just before
+    int64:space = 0i64;         // left by a parameter that came to nothing
+    int64:i = from;
+    while (i < to) decreases to - i {
+        Token:b = s.macro_body[i];
+        b.loc = raw loc_in_expansion(exp, i - body);
+        bool:glued = (b.flags & PASTE_LEFT) != 0i64;
+        int64:start = s.out.count;
+        i += 1i64;
+        pick (b.kind) {
+            (Tok.MacroArg) {
+                int64:n = args + raw arg_number(b);
+                Arg:a = s.args[n];
+                if ((b.flags & STRINGIFY) != 0i64) {
+                    drop list_push(@s.out, raw stringized(s, a.first, a.first + a.count, true, b));
+                }
+                else if (pending || glued) { drop put_from_pool(s, a.first, a.count); }
+                else {
+                    drop expand_argument(s, n);
+                    a = s.args[n];
+                    drop put_from_pool(s, a.exp_first, a.exp_count);
+                }
+            },
+            (Tok.VaOpt) {
+                int64:stop = i + raw arg_number(b);         // where its VaEnd is
+                drop expand_argument(s, args + rest);
+                if (s.args[args + rest].exp_count > 0i64) { drop put_body(s, m, args, exp, i, stop); }
+                if ((b.flags & STRINGIFY) != 0i64) {
+                    Token:whole = raw stringized(s, start, s.out.count, false, b);
+                    drop list_truncate(@s.out, start);
+                    drop list_push(@s.out, whole);
+                }
+                glued = (s.macro_body[stop].flags & PASTE_LEFT) != 0i64;
+                i = stop + 1i64;
+            },
+            (Tok.Comma) {
+                // GNU's `, ## args`: the comma goes when there are no arguments, and nothing is joined.
+                Token:next = is (i < to) : s.macro_body[i] : b;
+                if (glued && next.kind == Tok.MacroArg && raw arg_number(next) == rest) {
+                    // Both GCC and Clang put the argument in as it was written, and when it's there
+                    // but empty the comma stays, unless it's the only one there could be.
+                    Arg:a = s.args[args + rest];
+                    bool:goes = a.absent || a.count == 0i64 && s.macros[m.i].params == 1i64 && s.opt.gnu;
+                    if (!goes) { b.flags = b.flags & ~PASTE_LEFT; drop list_push(@s.out, b); }
+                    if (a.count > 0i64) {
+                        int64:arg_at = s.out.count;
+                        drop put_from_pool(s, a.first, a.count);
+                        s.out[arg_at].flags = (s.out[arg_at].flags & ~SPACING) | (next.flags & SPACING);
+                    }
+                    glued = (next.flags & PASTE_LEFT) != 0i64;
+                    i += 1i64;
+                } else { b.flags = b.flags & ~PASTE_LEFT; drop list_push(@s.out, b); }
+            },
+            (*) { b.flags = b.flags & ~PASTE_LEFT; drop list_push(@s.out, b); }
+        }
+        int64:count = s.out.count - start;
+        if (count > 0i64) { s.out[start].flags = (s.out[start].flags & ~SPACING) | (b.flags & SPACING) | space; space = 0i64; }
+        else if (!pending && !glued) { space |= b.flags & SPACING; }
+        if (pending && have_left && count > 0i64) {
+            Pasted:p = raw paste(s, s.out[start - 1i64], s.out[start]);
+            if (p.fine) {
+                s.out[start - 1i64] = p.t;
+                discard(raw list_remove(@s.out, start));
+            }
+        }
+        have_left = count > 0i64 || pending && have_left;
+        pending = glued;
+    }
+    pass NIL;
+};
+
+// --- the ones that are built in -------------------------------------------------------------------------------
+
+func:push_number = NIL(Session->:s, int64:n) never fails { pass raw add_text(s, `&{n}`); };
+
+func:push_quoted = NIL(Session->:s, string:what) never fails {
+    drop list_push(@s.text, 34u8);
+    for (int64:i in 0i64...what.len) {
+        uint8:c = what.ptr[i];
+        if (c == 92u8 || c == 34u8) { drop list_push(@s.text, 92u8); }
+        drop list_push(@s.text, c);
+    }
+    drop list_push(@s.text, 34u8);
+    pass NIL;
+};
+
+func:special_token = Token(Session->:s, Special:which, Token:name) never fails {
+    // Inside a macro it's where the outermost call ends, but an argument has its own place.
+    Loc:loc = is (raw is_expansion(name.loc)) : s.outer_end : name.loc;
+    Place:p = raw place_of(s, loc);
+    int64:at = s.text.count;
+    pick (which) {
+        (Special.Line)     { drop push_number(s, p.line); pass raw text_token(s, Tok.Number, at, name); },
+        (Special.Counter)  {
+            drop push_number(s, s.counter);
+            s.counter += 1i64;
+            pass raw text_token(s, Tok.Number, at, name);
+        },
+        (Special.IncludeLevel) { drop push_number(s, s.outer.count); pass raw text_token(s, Tok.Number, at, name); },
+        (Special.File)     { drop push_quoted(s, raw name_of(s, p.name)); },
+        (Special.FileName) {
+            string:whole = raw name_of(s, p.name);
+            int64:cut = 0i64;
+            for (int64:i in 0i64...whole.len) { if (whole.ptr[i] == 47u8) { cut = i + 1i64; } }
+            drop list_push(@s.text, 34u8);
+            for (int64:i in cut...whole.len) { drop list_push(@s.text, whole.ptr[i]); }
+            drop list_push(@s.text, 34u8);
+        },
+        (Special.BaseFile) { drop push_quoted(s, raw name_of(s, s.files[s.main_file.i].name)); },
+        (Special.Date)     { drop push_quoted(s, s.opt.date); },
+        (Special.Time)     { drop push_quoted(s, s.opt.time); },
+        (Special.Ordinary) { }
+    }
+    pass raw text_token(s, Tok.Str, at, name);
+};
+
+// --- putting it together ------------------------------------------------------------------------------------------
+
+// `name` is a macro's: put what it stands for in front of what's to be read. False when
+// it isn't a call after all, and stays as it is.
+func:enter = bool(Session->:s, MacroId:m, Token:name) never fails {
+    if (s.macros[m.i].special != Special.Ordinary) {
+        s.unread = raw special_token(s, s.macros[m.i].special, name);
+        s.has_unread = true;
+        pass true;
+    }
+    s.steps += 1i64;
+    if (s.steps > s.opt.max_steps) {
+        drop fatal(s, name.loc, PP + 15i64, `more than &{s.opt.max_steps} macros were expanded, which is the most that --max-expansions allows`);
+        pass false;
+    }
+    int64:args = s.args.count;
+    if (s.contexts.count == 0i64) { s.outer_end = name.loc; }
+    s.hold += 1i64;
+    if (s.macros[m.i].is_function) {
+        s.collecting += 1i64;
+        Token:t = raw next_plain(s);
+        bool:called = t.kind == Tok.LParen;
+        bool:fine = false;
+        if (called) { fine = raw collect(s, m, name); }
+        else { drop put_back(s, t); }
+        s.collecting -= 1i64;
+        if (!fine) { s.hold -= 1i64; pass false; }
+    }
+    int64:exp = s.exps.count;
+    drop list_push(@s.exps, Expansion{ which: m, loc: name.loc });
+    int64:first = s.macros[m.i].first;
+    int64:count = s.macros[m.i].count;
+    bool:plain = s.macros[m.i].plain;
+    if (!plain) {
+        int64:out = s.out.count;
+        drop put_body(s, m, args, exp, first, first + count);
+        count = s.out.count - out;
+        first = raw move_to_pool(s, out);
+    }
+    drop list_truncate(@s.args, args);
+    drop list_push(@s.contexts, Context{
+        which: m, from_body: plain, wall: false, first: first, pos: first, stop: first + count, spacing: name.flags & SPACING, exp: exp });
+    s.macros[m.i].active = true;
+    s.hold -= 1i64;
+    pass true;
+};
+
+// _Pragma ( "text" ), after its name.
+func:pragma_operator = Token(Session->:s, Token:name) never fails {
+    Token:open = raw pp_next(s);
+    Token:text = raw pp_next(s);
+    Token:close = raw pp_next(s);
+    if (open.kind != Tok.LParen || text.kind != Tok.Str || close.kind != Tok.RParen) {
+        drop err(s, name.loc, PP + 16i64, "_Pragma takes a string in brackets");
+        pass raw nothing_more(name.loc);
+    }
+    // The string without its quotes, and with \" and \\ as they were.
+    int64:from = text.at + 1i64;
+    if (s.text[text.at] != 34u8) { from += 1i64; }
+    int64:at = s.text.count;
+    int64:i = from;
+    int64:stop = text.at + text.len - 1i64;
+    while (i < stop) decreases stop - i {
+        uint8:c = s.text[i];
+        if (c == 92u8 && (s.text[i + 1i64] == 34u8 || s.text[i + 1i64] == 92u8)) { i += 1i64; c = s.text[i]; }
+        drop list_push(@s.text, c);
+        i += 1i64;
+    }
+    int64:len = s.text.count - at;
+    drop list_push(@s.text, 10u8);
+    drop list_push(@s.text, 0u8);
+    pass raw pragma_text(s, at, len, name);
+};
+
+// The next token, with all macros expanded.
+pub func:pp_next = Token(Session->:s) never fails {
+    while (true) unbounded {                    // each turn reads a token
+        if (s.stopped) { pass raw nothing_more(NO_LOC); }
+        Token:t = raw next_plain(s);
+        if (t.kind != Tok.Ident) { pass t; }
+        MacroId:m = s.syms[t.sym.i].macro_id;
+        if (m.i == 0i64) {
+            if (s.syms[t.sym.i].word != Word.PragmaOp || s.in_directive) { pass t; }
+            Token:line = raw pragma_operator(s, t);
+            if (line.kind == Tok.PragmaLine) { pass line; }
+            continue;
+        }
+        if ((t.flags & NO_EXPAND) != 0i64) { pass t; }
+        if (s.macros[m.i].active) { t.flags |= NO_EXPAND; pass t; }
+        if (!(raw enter(s, m, t))) { pass t; }
+    }
+    pass NO_TOKEN;
+};

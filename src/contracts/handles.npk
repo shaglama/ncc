@@ -1,0 +1,40 @@
+// The handles: small structs that each name a row in one of the session's tables.
+//
+// Slot 0 of every table is a dummy, so a handle whose `i` is 0 means "none". A
+// handle is a type of its own, so a type's number can't be used where an expression's
+// is wanted. The index is an `int64` because that's what a list is indexed with.
+
+mod:handles;
+
+#[derive(Copy)] pub struct:SymId    = { int64:i; };
+#[derive(Copy)] pub struct:FileId   = { int64:i; };
+#[derive(Copy)] pub struct:MacroId  = { int64:i; };
+#[derive(Copy)] pub struct:TypeId   = { int64:i; };
+#[derive(Copy)] pub struct:RecordId = { int64:i; };
+#[derive(Copy)] pub struct:MemberId = { int64:i; };
+#[derive(Copy)] pub struct:DeclId   = { int64:i; };
+#[derive(Copy)] pub struct:ExprId   = { int64:i; };
+#[derive(Copy)] pub struct:StmtId   = { int64:i; };
+#[derive(Copy)] pub struct:LabelId  = { int64:i; };
+#[derive(Copy)] pub struct:StrId    = { int64:i; };
+#[derive(Copy)] pub struct:GlobalId = { int64:i; };
+// Inside one function's CIR.
+#[derive(Copy)] pub struct:ValId    = { int64:i; };
+#[derive(Copy)] pub struct:BlockId  = { int64:i; };
+#[derive(Copy)] pub struct:SlotId   = { int64:i; };
+
+pub fixed SymId:NO_SYM       = SymId{ i: 0i64 };
+pub fixed FileId:NO_FILE     = FileId{ i: 0i64 };
+pub fixed MacroId:NO_MACRO   = MacroId{ i: 0i64 };
+pub fixed TypeId:NO_TYPE     = TypeId{ i: 0i64 };
+pub fixed RecordId:NO_RECORD = RecordId{ i: 0i64 };
+pub fixed MemberId:NO_MEMBER = MemberId{ i: 0i64 };
+pub fixed DeclId:NO_DECL     = DeclId{ i: 0i64 };
+pub fixed ExprId:NO_EXPR     = ExprId{ i: 0i64 };
+pub fixed StmtId:NO_STMT     = StmtId{ i: 0i64 };
+pub fixed LabelId:NO_LABEL   = LabelId{ i: 0i64 };
+pub fixed StrId:NO_STR       = StrId{ i: 0i64 };
+pub fixed GlobalId:NO_GLOBAL = GlobalId{ i: 0i64 };
+pub fixed ValId:NO_VAL       = ValId{ i: 0i64 };
+pub fixed BlockId:NO_BLOCK   = BlockId{ i: 0i64 };
+pub fixed SlotId:NO_SLOT     = SlotId{ i: 0i64 };

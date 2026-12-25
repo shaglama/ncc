@@ -1,0 +1,25 @@
+// The functions that are built in.
+
+mod:builtin_list;
+
+#[derive(Copy)]
+pub enum:Builtin = {
+    None;
+    VaStart; VaEnd; VaCopy;
+    Expect; ConstantP; Unreachable; Trap;
+    Bswap16; Bswap32; Bswap64;
+    Clz; Clzl; Clzll; Ctz; Ctzl; Ctzll; Popcount; Popcountl; Popcountll; Ffs; Ffsl; Ffsll; Parity; Parityl; Parityll;
+    HugeVal; HugeValf; HugeVall; Inf; Inff; Infl; Nan; Nanf; Nanl; Nans; Nansf; Nansl;
+    Fabs; Fabsf; Fabsl; Copysign; Copysignf; Copysignl; Signbit; Signbitf; Signbitl;
+    IsGreater; IsGreaterEqual; IsLess; IsLessEqual; IsLessGreater; IsUnordered; IsNan; IsInf; IsFinite; IsNormal; IsInfSign; FpClassify;
+    AddOverflow; SubOverflow; MulOverflow;
+    Alloca; FrameAddress; ReturnAddress; ObjectSize; Prefetch; ClassifyType; AssumeAligned;
+    SyncSynchronize; SyncFetchAdd; SyncFetchSub; SyncFetchOr; SyncFetchAnd; SyncFetchXor;
+    SyncAddFetch; SyncSubFetch; SyncOrFetch; SyncAndFetch; SyncXorFetch;
+    SyncBoolCas; SyncValCas; SyncLockTest; SyncLockRelease;
+    AtomicLoadN; AtomicStoreN; AtomicExchangeN; AtomicCasN; AtomicLoad; AtomicStore; AtomicExchange; AtomicCas;
+    AtomicFetchAdd; AtomicFetchSub; AtomicFetchAnd; AtomicFetchOr; AtomicFetchXor;
+    AtomicAddFetch; AtomicSubFetch; AtomicAndFetch; AtomicOrFetch; AtomicXorFetch;
+    AtomicTestSet; AtomicClear; AtomicThreadFence; AtomicSignalFence; AtomicLockFree;
+    Library;            // __builtin_memcpy and its like: the library's function without the prefix
+};

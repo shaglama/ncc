@@ -1,0 +1,30 @@
+// What a message can be about, and what the exit codes mean.
+
+mod:diag_catalog;
+
+#[derive(Copy)]
+pub enum:Severity = { Note; Warning; Error; Fatal; };
+
+// A message has a number: the thousands say which part of ncc it's from,
+// and the rest which message it is. NCC-TYP-014 is TYP + 14.
+pub fixed int64:DRV = 0i64;
+pub fixed int64:SRC = 1000i64;
+pub fixed int64:PP  = 2000i64;
+pub fixed int64:LEX = 3000i64;
+pub fixed int64:SYN = 4000i64;
+pub fixed int64:TYP = 5000i64;
+pub fixed int64:CEV = 6000i64;
+pub fixed int64:ABI = 7000i64;
+pub fixed int64:GEN = 8000i64;
+
+pub func:subsystem_name = string(int64:code) never fails {
+    pick (code / 1000i64) {
+        (0i64) { pass "DRV"; }, (1i64) { pass "SRC"; }, (2i64) { pass "PP"; },  (3i64) { pass "LEX"; }, (4i64) { pass "SYN"; },
+        (5i64) { pass "TYP"; }, (6i64) { pass "CEV"; }, (7i64) { pass "ABI"; }, (*) { pass "IR"; }
+    }
+};
+
+pub fixed int32:EXIT_OK      = 0i32;
+pub fixed int32:EXIT_SOURCE  = 1i32;    // something is wrong with the C
+pub fixed int32:EXIT_USAGE   = 2i32;    // or with the command, or a file
+pub fixed int32:EXIT_DEFECT  = 3i32;    // or with ncc

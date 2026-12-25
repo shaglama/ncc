@@ -1,0 +1,28 @@
+// Names that mean something to ncc outside of C's keywords: directives, pragmas,
+// attributes and built-in functions. The spelling decides, and where the name stands
+// says which of its meanings counts.
+
+mod:words;
+
+#[derive(Copy)]
+pub enum:Word = {
+    Plain;
+    // directives
+    Define; Undef; Include; IncludeNext; If; Ifdef; Ifndef; Elif; Elifdef; Elifndef; Else; Endif;
+    Line; Err; Warn; Pragma; Embed; Ident;
+    // the preprocessor's own operators and macros
+    Defined; HasInclude; HasIncludeNext; HasEmbed; HasCAttribute; HasAttribute; HasBuiltin; HasFeature;
+    VaArgs; VaOpt; PragmaOp; True; False;
+    // #pragma
+    Once; Pack; Push; Pop; Show; PushMacro; PopMacro; Gcc; SystemHeader; Poison; Weak;
+    // #embed
+    LimitWord; Prefix; Suffix; IfEmpty;
+    // __attribute__
+    Packed; Aligned; Noreturn; Unused; Used; Section; Alias; Visibility; Constructor; Destructor;
+    ReturnsTwice; Cleanup; VectorSize; Mode; Common; NoCommon; AlwaysInline; NoInline; GnuInline;
+    TransparentUnion; MayAlias; TlsModel; Const; Fallthrough; Deprecated; Nodiscard; MaybeUnused;
+    Artificial; WeakImport;
+    KnownAttribute;     // one that ncc takes and does nothing with
+    // clobbers of an asm
+    Memory; Cc;
+};

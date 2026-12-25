@@ -1,0 +1,278 @@
+// The numbers of #if and #elif: C17 6.10.1.
+
+mod:if_eval;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../contracts/words.npk".*;
+use "../contracts/builtin_list.npk".*;
+use "../lex/literals.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./directives.npk".*;
+use "./embed.npk".*;
+use "./macro_expand.npk".*;
+use "./pp_lexer.npk".*;
+
+// The condition is wrong, and it has been reported.
+error:BadCondition;
+
+// 64 bits, and whether they're a `uintmax_t`'s.
+#[derive(Copy)]
+struct:Num = { uint64:bits; bool:uns; };
+
+struct:Reading = { Token:t; int64:depth; };
+
+fixed int64:MAX_DEPTH = 200i64;
+
+func:of = Num(int64:v) pure never fails { pass Num{ bits: v =>! uint64, uns: false }; };
+func:truth = Num(bool:b) pure never fails { pass Num{ bits: is (b) : 1u64 : 0u64, uns: false }; };
+
+func:step = NIL(Session->:s, Reading->:r) never fails {
+    r.t = raw pp_next(s);
+    pass NIL;
+};
+
+func:wrong = NIL(Session->:s, Loc:loc, int64:code, string:message) {
+    drop err(s, loc, code, message);
+    fail BadCondition;
+};
+
+func:rank = int64(Tok:k) pure never fails {
+    pick (k) {
+        (Tok.OrOr) { pass 1i64; }, (Tok.AndAnd) { pass 2i64; }, (Tok.Pipe) { pass 3i64; }, (Tok.Caret) { pass 4i64; }, (Tok.Amp) { pass 5i64; },
+        (Tok.EqEq, Tok.NotEq) { pass 6i64; }, (Tok.Lt, Tok.Gt, Tok.Le, Tok.Ge) { pass 7i64; }, (Tok.Shl, Tok.Shr) { pass 8i64; },
+        (Tok.Plus, Tok.Minus) { pass 9i64; }, (Tok.Star, Tok.Slash, Tok.Percent) { pass 10i64; },
+        (*) { pass 0i64; }          // nothing else has two operands here
+    }
+};
+
+// `defined X` and `defined ( X )`, after the word.
+func:defined = Num(Session->:s, Reading->:r) {
+    Token:t = raw next_plain(s);
+    bool:open = t.kind == Tok.LParen;
+    if (open) { t = raw next_plain(s); }
+    if (t.kind != Tok.Ident) { relay wrong(s, t.loc, PP + 40i64, `"defined" needs a name, not "&{raw spelling(s, t)}"`); }
+    bool:there = raw is_defined(s, t.sym);
+    if (open) {
+        t = raw next_plain(s);
+        if (t.kind != Tok.RParen) { relay wrong(s, t.loc, PP + 41i64, `a ) belongs here, not "&{raw spelling(s, t)}"`); }
+    }
+    drop step(s, r);
+    pass raw truth(there);
+};
+
+func:has_header = Num(Session->:s, Reading->:r, bool:next, bool:is_embed) {
+    Token:t = raw next_plain(s);
+    if (t.kind != Tok.LParen) { relay wrong(s, t.loc, PP + 42i64, "this needs a ( after it"); }
+    HeaderName:h = raw header_name(s, raw lex_header(s));
+    if (!h.fine) { relay wrong(s, t.loc, PP + 43i64, "this needs a \"file\" or a <file>"); }
+    if (is_embed) {
+        int64:found = raw look_for_embed(s, h.name, h.quoted);
+        drop step(s, r);
+        pass raw of(found);
+    }
+    t = raw next_plain(s);
+    if (t.kind != Tok.RParen) { relay wrong(s, t.loc, PP + 41i64, `a ) belongs here, not "&{raw spelling(s, t)}"`); }
+    FoundFile:f = raw find_header(s, h.name, h.quoted, next);
+    drop step(s, r);
+    pass raw truth(f.found);
+};
+
+// The number that __has_c_attribute gives, or __has_attribute, or __has_builtin.
+func:has_name = Num(Session->:s, Reading->:r, Word:which) {
+    Token:t = raw next_plain(s);
+    if (t.kind != Tok.LParen) { relay wrong(s, t.loc, PP + 42i64, "this needs a ( after it"); }
+    t = raw next_plain(s);
+    if (t.kind != Tok.Ident) { relay wrong(s, t.loc, PP + 40i64, `a name belongs here, not "&{raw spelling(s, t)}"`); }
+    Symbol:y = s.syms[t.sym.i];
+    int64:v = 0i64;
+    if (which == Word.HasBuiltin) { v = is (y.builtin != Builtin.None || y.tok != Tok.Ident) : 1i64 : 0i64; }
+    else {
+        bool:standard = false;
+        pick (y.word) {
+            (Word.Deprecated) { v = 201904i64; standard = true; },
+            (Word.Fallthrough, Word.Nodiscard) { v = 201910i64; standard = true; },
+            (Word.MaybeUnused) { v = 202106i64; standard = true; },
+            (Word.Noreturn) { v = 202202i64; standard = true; },
+            (Word.Packed, Word.Aligned, Word.Unused, Word.Used, Word.Section, Word.Alias, Word.Visibility, Word.Constructor, Word.Destructor,
+             Word.ReturnsTwice, Word.Weak, Word.AlwaysInline, Word.NoInline, Word.GnuInline, Word.Common, Word.NoCommon,
+             Word.KnownAttribute, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias) { v = 1i64; },
+            (*) { }                 // nothing else is an attribute that means something to ncc
+        }
+        if (which == Word.HasAttribute) { v = is (v > 0i64) : 1i64 : 0i64; }
+        else if (!standard) { v = 0i64; }
+    }
+    t = raw next_plain(s);
+    // __has_c_attribute(gnu::packed)
+    if (t.kind == Tok.ColonColon || t.kind == Tok.Colon) {
+        while (t.kind != Tok.RParen && t.kind != Tok.Newline) unbounded { t = raw next_plain(s); }     // to the end of the line at most
+        v = 0i64;
+    }
+    if (t.kind != Tok.RParen) { relay wrong(s, t.loc, PP + 41i64, `a ) belongs here, not "&{raw spelling(s, t)}"`); }
+    drop step(s, r);
+    pass raw of(v);
+};
+
+func:name = Num(Session->:s, Reading->:r) {
+    Word:w = s.syms[r.t.sym.i].word;
+    pick (w) {
+        (Word.Defined) { pass relay defined(s, r); },
+        (Word.HasInclude) { pass relay has_header(s, r, false, false); },
+        (Word.HasIncludeNext) { pass relay has_header(s, r, true, false); },
+        (Word.HasEmbed) { if (s.opt.std >= 23i64) { pass relay has_header(s, r, false, true); } },
+        (Word.HasCAttribute, Word.HasAttribute, Word.HasBuiltin) { pass relay has_name(s, r, w); },
+        (*) { }                     // any other name is a 0
+    }
+    drop step(s, r);
+    pass raw truth(w == Word.True && s.opt.std >= 23i64);
+};
+
+func:unary = Num(Session->:s, Reading->:r, bool:live) {
+    if (r.depth >= MAX_DEPTH) { relay wrong(s, r.t.loc, PP + 44i64, `this condition is nested more than &{MAX_DEPTH} deep`); }
+    r.depth += 1i64;
+    Num:v = relay unary_here(s, r, live);
+    r.depth -= 1i64;
+    pass v;
+};
+
+func:unary_here = Num(Session->:s, Reading->:r, bool:live) {
+    Token:t = r.t;
+    pick (t.kind) {
+        (Tok.Plus)  { drop step(s, r); pass relay unary(s, r, live); },
+        (Tok.Minus) { drop step(s, r); Num:v = relay unary(s, r, live); v.bits = 0u64 -% v.bits; pass v; },
+        (Tok.Tilde) { drop step(s, r); Num:v = relay unary(s, r, live); v.bits = ~v.bits; pass v; },
+        (Tok.Bang)  { drop step(s, r); Num:v = relay unary(s, r, live); pass raw truth(v.bits == 0u64); },
+        (Tok.LParen) {
+            drop step(s, r);
+            Num:v = relay choice(s, r, live);
+            if (r.t.kind != Tok.RParen) { relay wrong(s, r.t.loc, PP + 41i64, `a ) belongs here, not "&{raw spelling(s, r.t)}"`); }
+            drop step(s, r);
+            pass v;
+        },
+        (Tok.Number) {
+            IntText:n = raw read_integer(s, t.at, t.len);
+            if (!n.fine) { relay wrong(s, t.loc, PP + 45i64, `"&{raw spelling(s, t)}" isn't a whole number`); }
+            if (!n.fits) { relay wrong(s, t.loc, PP + 46i64, "this number is too large for 64 bits"); }
+            drop step(s, r);
+            pass Num{ bits: n.value, uns: n.uns || (n.value >> 63u64) != 0u64 };
+        },
+        (Tok.Char)  { CharText:c = raw read_char(s, t); drop step(s, r); pass raw of(c.value); },
+        (Tok.Ident) { pass relay name(s, r); },
+        (Tok.Newline, Tok.Eof) { relay wrong(s, t.loc, PP + 47i64, "a value is missing at the end of this condition"); },
+        (*)         { relay wrong(s, t.loc, PP + 47i64, `a value belongs here, not "&{raw spelling(s, t)}"`); }
+    }
+    pass raw of(0i64);
+};
+
+func:less = bool(Num:a, Num:b) pure never fails {
+    if (a.uns || b.uns) { pass a.bits < b.bits; }
+    pass (a.bits =>! int64) < (b.bits =>! int64);
+};
+
+func:two = Num(Session->:s, Tok:op, Num:a, Num:b, Loc:loc, bool:live) {
+    bool:uns = a.uns || b.uns;
+    int64:x = a.bits =>! int64;
+    int64:y = b.bits =>! int64;
+    pick (op) {
+        (Tok.Pipe)  { pass Num{ bits: a.bits | b.bits, uns: uns }; },
+        (Tok.Caret) { pass Num{ bits: a.bits ^ b.bits, uns: uns }; },
+        (Tok.Amp)   { pass Num{ bits: a.bits & b.bits, uns: uns }; },
+        (Tok.EqEq)  { pass raw truth(a.bits == b.bits); },
+        (Tok.NotEq) { pass raw truth(a.bits != b.bits); },
+        (Tok.Lt)    { pass raw truth(raw less(a, b)); },
+        (Tok.Gt)    { pass raw truth(raw less(b, a)); },
+        (Tok.Le)    { pass raw truth(!(raw less(b, a))); },
+        (Tok.Ge)    { pass raw truth(!(raw less(a, b))); },
+        (Tok.Plus)  { pass Num{ bits: a.bits +% b.bits, uns: uns }; },
+        (Tok.Minus) { pass Num{ bits: a.bits -% b.bits, uns: uns }; },
+        (Tok.Star)  { pass Num{ bits: a.bits *% b.bits, uns: uns }; },
+        (Tok.Shl, Tok.Shr) {
+            // The left side's type is the result's. By a negative number it goes the other way, as GCC has it.
+            bool:left = op == Tok.Shl;
+            uint64:by = b.bits;
+            if (!b.uns && y < 0i64) { left = !left; by = 0u64 -% b.bits; }
+            bool:sign = !a.uns && x < 0i64;
+            if (left) { pass Num{ bits: is (by > 63u64) : 0u64 : a.bits << by, uns: a.uns }; }
+            if (by > 63u64) { pass Num{ bits: is (sign) : ~0u64 : 0u64, uns: a.uns }; }
+            pass Num{ bits: is (sign) : (x >> (by =>! int64)) =>! uint64 : a.bits >> by, uns: a.uns };
+        },
+        (Tok.Slash, Tok.Percent) {
+            if (b.bits == 0u64) {
+                if (live) { relay wrong(s, loc, PP + 48i64, "this divides by zero"); }
+                pass Num{ bits: 0u64, uns: uns };
+            }
+            bool:div = op == Tok.Slash;
+            if (uns) { pass Num{ bits: is (div) : a.bits / b.bits : a.bits % b.bits, uns: true }; }
+            if (y == -1i64) { pass Num{ bits: is (div) : 0u64 -% a.bits : 0u64, uns: false }; }
+            pass Num{ bits: is (div) : (x / y) =>! uint64 : (x % y) =>! uint64, uns: false };
+        },
+        (*) { pass a; }             // `rank` knows no others
+    }
+};
+
+func:binary = Num(Session->:s, Reading->:r, int64:above, bool:live) {
+    Num:a = relay unary(s, r, live);
+    while (true) unbounded {                    // each turn takes an operator
+        Token:op = r.t;
+        int64:k = raw rank(op.kind);
+        if (k <= above) { pass a; }
+        drop step(s, r);
+        if (op.kind == Tok.AndAnd) {
+            Num:b = relay binary(s, r, k, live && a.bits != 0u64);
+            a = raw truth(a.bits != 0u64 && b.bits != 0u64);
+        }
+        else if (op.kind == Tok.OrOr) {
+            Num:b = relay binary(s, r, k, live && a.bits == 0u64);
+            a = raw truth(a.bits != 0u64 || b.bits != 0u64);
+        }
+        else {
+            Num:b = relay binary(s, r, k, live);
+            a = relay two(s, op.kind, a, b, op.loc, live);
+        }
+    }
+    pass a;
+};
+
+func:choice = Num(Session->:s, Reading->:r, bool:live) {
+    Num:c = relay binary(s, r, 0i64, live);
+    if (r.t.kind != Tok.Question) { pass c; }
+    if (r.depth >= MAX_DEPTH) { relay wrong(s, r.t.loc, PP + 44i64, `this condition is nested more than &{MAX_DEPTH} deep`); }
+    r.depth += 1i64;
+    drop step(s, r);
+    bool:first = c.bits != 0u64;
+    Num:a = relay choice(s, r, live && first);
+    if (r.t.kind != Tok.Colon) { relay wrong(s, r.t.loc, PP + 49i64, `a : belongs here, not "&{raw spelling(s, r.t)}"`); }
+    drop step(s, r);
+    Num:b = relay choice(s, r, live && !first);
+    r.depth -= 1i64;
+    pass Num{ bits: is (first) : a.bits : b.bits, uns: a.uns || b.uns };
+};
+
+func:whole = Num(Session->:s) {
+    Reading:r = Reading{ t: raw pp_next(s), depth: 0i64 };
+    Num:v = relay choice(s, @r, true);
+    if (r.t.kind != Tok.Newline) {
+        relay wrong(s, r.t.loc, PP + 50i64, `the condition ends before "&{raw spelling(s, r.t)}"`);
+    }
+    pass v;
+};
+
+// A number for #embed's limit, up to its `)`, which is read.
+pub func:bracketed_number = uint64?(Session->:s) never fails {
+    Reading:r = Reading{ t: raw pp_next(s), depth: 0i64 };
+    Result<Num>:v = choice(s, @r, true);
+    if (v.is_error) { pass NIL; }
+    if (r.t.kind != Tok.RParen) { drop err(s, r.t.loc, PP + 41i64, `a ) belongs here, not "&{raw spelling(s, r.t)}"`); pass NIL; }
+    pass v.value.bits;
+};
+
+// Is the rest of the line true? When it's wrong that's reported, and it isn't.
+pub func:evaluate = bool(Session->:s, Token:_~at) never fails {
+    Result<Num>:v = whole(s);
+    if (v.is_error) { pass false; }
+    pass v.value.bits != 0u64;
+};

@@ -1,0 +1,222 @@
+// What a number or a character is worth. Floating-point numbers are in sema/softfloat.npk.
+
+mod:literals;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+
+pub struct:IntText = {
+    bool:fine;          // it's an integer, with a suffix that C knows
+    bool:fits;          // in 64 bits
+    uint64:value;
+    int64:base;
+    bool:uns;           // a u in the suffix
+    int64:longs;        // how many l
+    bool:bits;          // wb: a _BitInt
+};
+
+func:hex_digit = int64(uint8:c) pure never fails {
+    if (c >= 48u8 && c <= 57u8) { pass (c - 48u8) => int64; }
+    if (c >= 97u8 && c <= 102u8) { pass (c - 87u8) => int64; }
+    if (c >= 65u8 && c <= 70u8) { pass (c - 55u8) => int64; }
+    pass 99i64;
+};
+
+func:lower = uint8(uint8:c) pure never fails { pass is (c >= 65u8 && c <= 90u8) : c + 32u8 : c; };
+
+func:not_a_number = IntText() pure never fails {
+    pass IntText{ fine: false, fits: false, value: 0u64, base: 10i64, uns: false, longs: 0i64, bits: false };
+};
+
+func:digits = IntText(Session->:s, int64:from, int64:stop, int64:base) never fails {
+    IntText:n = IntText{ fine: true, fits: true, value: 0u64, base: base, uns: false, longs: 0i64, bits: false };
+    uint128:v = 0u128;
+    uint128:most = (1u128 << 64u128) - 1u128;
+    int64:i = from;
+    int64:count = 0i64;
+    while (i < stop) decreases stop - i {
+        uint8:c = s.text[i];
+        if (c == 39u8 && count > 0i64) { i += 1i64; continue; }     // a separator, which only C23's numbers have
+        int64:d = raw hex_digit(c);
+        if (d >= base) { break; }
+        v = v * (base =>! uint128) + (d =>! uint128);
+        if (v > most) { n.fits = false; v = v & most; }
+        count += 1i64;
+        i += 1i64;
+    }
+    n.value = v =>! uint64;
+    if (count == 0i64) { pass raw not_a_number(); }
+    // The suffix: u and l or ll, in either order. The two l are alike.
+    while (i < stop) decreases stop - i {
+        uint8:c = s.text[i];
+        uint8:next = is (i + 1i64 < stop) : s.text[i + 1i64] : 0u8;
+        if (raw lower(c) == 117u8 && !n.uns) { n.uns = true; i += 1i64; }
+        else if (raw lower(c) == 108u8 && n.longs == 0i64 && !n.bits) {
+            n.longs = is (next == c) : 2i64 : 1i64;
+            i += n.longs;
+        }
+        else if (raw lower(c) == 119u8 && raw lower(next) == 98u8 && n.longs == 0i64 && !n.bits) { n.bits = true; i += 2i64; }
+        else { pass raw not_a_number(); }
+    }
+    pass n;
+};
+
+pub func:read_integer = IntText(Session->:s, int64:at, int64:len) never fails {
+    int64:stop = at + len;
+    if (len > 1i64 && s.text[at] == 48u8) {
+        uint8:c = raw lower(s.text[at + 1i64]);
+        if (c == 120u8) { pass raw digits(s, at + 2i64, stop, 16i64); }
+        if (c == 98u8) { pass raw digits(s, at + 2i64, stop, 2i64); }
+        pass raw digits(s, at, stop, 8i64);
+    }
+    pass raw digits(s, at, stop, 10i64);
+};
+
+// In a #line, 010 is ten.
+pub func:read_decimal = IntText(Session->:s, int64:at, int64:len) never fails { pass raw digits(s, at, at + len, 10i64); };
+
+// --- characters and strings ----------------------------------------------------------------------------
+
+#[derive(Copy)]
+pub enum:Prefix = { None; Utf8; Utf16; Utf32; Wide; };
+
+pub func:prefix_of = Prefix(Session->:s, Token:t) never fails {
+    pick (s.text[t.at]) {
+        (76u8) { pass Prefix.Wide; },
+        (85u8) { pass Prefix.Utf32; },
+        (117u8) { pass is (s.text[t.at + 1i64] == 56u8) : Prefix.Utf8 : Prefix.Utf16; },
+        (*) { pass Prefix.None; }           // a quote
+    }
+};
+
+pub func:prefix_length = int64(Prefix:p) pure never fails {
+    pick (p) {
+        (Prefix.None) { pass 0i64; },
+        (Prefix.Utf8) { pass 2i64; },
+        (Prefix.Utf16, Prefix.Utf32, Prefix.Wide) { pass 1i64; }
+    }
+};
+
+// How many bytes one element takes.
+pub func:prefix_width = int64(Prefix:p) pure never fails {
+    pick (p) {
+        (Prefix.None, Prefix.Utf8) { pass 1i64; },
+        (Prefix.Utf16) { pass 2i64; },
+        (Prefix.Utf32, Prefix.Wide) { pass 4i64; }
+    }
+};
+
+pub struct:Unit = {
+    int64:next;         // where the one after it starts
+    bool:code_point;    // a character, to be encoded; otherwise a number, as it is
+    int64:value;
+};
+
+// The UTF-8 character at `p`. A byte that isn't one stands for itself.
+func:utf8_at = Unit(Session->:s, int64:p) never fails {
+    int64:c = s.text[p] => int64;
+    int64:n = 0i64;
+    int64:v = c;
+    if (c >= 240i64 && c < 248i64) { n = 3i64; v = c & 7i64; }
+    else if (c >= 224i64 && c < 240i64) { n = 2i64; v = c & 15i64; }
+    else if (c >= 192i64 && c < 224i64) { n = 1i64; v = c & 31i64; }
+    for (int64:i in 1i64..n) {
+        int64:d = s.text[p + i] => int64;       // the text ends with a quote, which isn't one of these
+        if ((d & 192i64) != 128i64) { pass Unit{ next: p + 1i64, code_point: false, value: c }; }
+        v = v * 64i64 + (d & 63i64);
+    }
+    pass Unit{ next: p + n + 1i64, code_point: n > 0i64 || c < 128i64, value: v };
+};
+
+// The character or escape at `p`, inside quotes. `width` is an element's, in bytes.
+pub func:unit_at = Unit(Session->:s, int64:p, int64:width, Loc:loc) never fails {
+    if (s.text[p] != 92u8) { pass raw utf8_at(s, p); }
+    uint8:c = s.text[p + 1i64];
+    int64:v = 0i64;
+    pick (c) {
+        (97u8)  { v = 7i64; },      // \a
+        (98u8)  { v = 8i64; },      // \b
+        (101u8, 69u8) { v = 27i64; },       // \e, which is GNU's
+        (102u8) { v = 12i64; },     // \f
+        (110u8) { v = 10i64; },     // \n
+        (114u8) { v = 13i64; },     // \r
+        (116u8) { v = 9i64; },      // \t
+        (118u8) { v = 11i64; },     // \v
+        (92u8, 39u8, 34u8, 63u8) { v = c => int64; },
+        (48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8) {
+            int64:q = p + 1i64;
+            while (q < p + 4i64 && s.text[q] >= 48u8 && s.text[q] <= 55u8) decreases p + 4i64 - q { v = v * 8i64 + ((s.text[q] - 48u8) => int64); q += 1i64; }
+            if (width == 1i64 && v > 255i64) { drop err(s, loc, LEX + 14i64, "this escape is too large for a character"); }
+            pass Unit{ next: q, code_point: false, value: v };
+        },
+        (120u8) {
+            int64:q = p + 2i64;
+            bool:large = false;
+            int64:most = is (width == 1i64) : 255i64 : (is (width == 2i64) : 65535i64 : 4294967295i64);
+            while (raw hex_digit(s.text[q]) < 16i64) unbounded {        // a quote ends it
+                v = v * 16i64 + raw hex_digit(s.text[q]);
+                if (v > most) { large = true; v = v & most; }
+                q += 1i64;
+            }
+            if (q == p + 2i64) { drop err(s, loc, LEX + 15i64, "\\x needs hexadecimal digits after it"); }
+            if (large) { drop err(s, loc, LEX + 14i64, "this escape is too large for a character"); }
+            pass Unit{ next: q, code_point: false, value: v };
+        },
+        (117u8, 85u8) {
+            int64:n = is (c == 117u8) : 4i64 : 8i64;
+            for (int64:i in 0i64...n) {
+                int64:d = raw hex_digit(s.text[p + 2i64 + i]);
+                if (d > 15i64) {
+                    drop err(s, loc, LEX + 16i64, `\\&{is (c == 117u8) : "u" : "U"} needs &{n} hexadecimal digits after it`);
+                    pass Unit{ next: p + 2i64, code_point: true, value: 63i64 };
+                }
+                v = v * 16i64 + d;
+            }
+            if (v >= 55296i64 && v <= 57343i64 || v > 1114111i64) {
+                drop err(s, loc, LEX + 17i64, "this is no character: it's one of UTF-16's halves, or too large");
+                v = 63i64;
+            }
+            pass Unit{ next: p + 2i64 + n, code_point: true, value: v };
+        },
+        (*) {
+            drop warn(s, loc, LEX + 18i64, "C knows no escape like this one, so it stands for the character after the \\");
+            pass raw utf8_at(s, p + 1i64);
+        }
+    }
+    pass Unit{ next: p + 2i64, code_point: true, value: v };
+};
+
+pub struct:CharText = { Prefix:prefix; int64:value; };
+
+// A character constant: its value, as an `int` has it when there's no prefix.
+pub func:read_char = CharText(Session->:s, Token:t) never fails {
+    Prefix:prefix = raw prefix_of(s, t);
+    int64:width = raw prefix_width(prefix);
+    int64:p = t.at + raw prefix_length(prefix) + 1i64;
+    int64:stop = t.at + t.len - 1i64;
+    int64:v = 0i64;
+    int64:n = 0i64;
+    while (p < stop) decreases stop - p {
+        Unit:u = raw unit_at(s, p, width, t.loc);
+        if (prefix == Prefix.None && u.code_point && u.value > 127i64) {
+            // Its bytes, one by one.
+            for (int64:i in p...u.next) { v = ((v << 8i64) | (s.text[i] => int64)) & 4294967295i64; n += 1i64; }
+        }
+        else if (prefix == Prefix.None) { v = ((v << 8i64) | (u.value & 255i64)) & 4294967295i64; n += 1i64; }
+        else { v = u.value; n += 1i64; }
+        p = u.next;
+    }
+    if (n == 0i64) { drop err(s, t.loc, LEX + 19i64, "there's no character between these quotes"); }
+    if (n > 1i64) {
+        if (prefix == Prefix.None) { drop warn(s, t.loc, LEX + 20i64, "there's more than one character between these quotes"); }
+        else { drop err(s, t.loc, LEX + 20i64, "there's more than one character between these quotes"); }
+    }
+    if (prefix == Prefix.None) {
+        if (n == 1i64 && v > 127i64) { v -= 256i64; }                   // a `char` has a sign here
+        else if (v > 2147483647i64) { v -= HALF; }
+    }
+    if (prefix == Prefix.Wide && v > 2147483647i64) { v -= HALF; }
+    pass CharText{ prefix: prefix, value: v };
+};

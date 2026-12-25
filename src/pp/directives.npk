@@ -1,0 +1,773 @@
+// Directives: the lines that begin with a #.
+
+mod:directives;
+
+use "../../.nitpick/lib/nio.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../contracts/words.npk".*;
+use "../lex/literals.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "./embed.npk".*;
+use "./if_eval.npk".*;
+use "./macro_expand.npk".*;
+use "./pp_lexer.npk".*;
+
+fixed int64:MAX_INCLUDES = 200i64;
+
+func:word_of = Word(Session->:s, Token:t) never fails {
+    if (t.kind != Tok.Ident) { pass Word.Plain; }
+    pass s.syms[t.sym.i].word;
+};
+
+pub func:is_defined = bool(Session->:s, SymId:sym) never fails {
+    if (s.syms[sym.i].macro_id.i != 0i64) { pass true; }
+    pick (s.syms[sym.i].word) {
+        (Word.HasInclude, Word.HasIncludeNext, Word.HasCAttribute, Word.HasAttribute, Word.HasBuiltin) { pass true; },
+        (Word.HasEmbed) { pass s.opt.std >= 23i64; },
+        (*) { pass false; }         // no other word is an operator
+    }
+};
+
+// To the end of the directive's line.
+func:finish_line = NIL(Session->:s) never fails {
+    s.has_unread = false;
+    s.keep_unknown = true;
+    while ((raw lex(s)).kind != Tok.Newline) unbounded { }      // each turn reads a token of the line
+    s.keep_unknown = false;
+    pass NIL;
+};
+
+func:nothing_after = NIL(Session->:s, string:what) never fails {
+    Token:t = raw lex(s);
+    if (t.kind != Tok.Newline) {
+        drop warn(s, t.loc, PP + 1i64, `nothing belongs after &{what}`);
+        drop finish_line(s);
+    }
+    pass NIL;
+};
+
+// The rest of the line as it's written.
+func:rest_of_line = string(Session->:s) never fails {
+    int64:from = s.now.pos;
+    while (s.text[from] == 32u8 || s.text[from] == 9u8) unbounded { from += 1i64; }     // the line has an end
+    drop finish_line(s);
+    pass raw text_of(s, from, s.now.pos - from);
+};
+
+// --- files -------------------------------------------------------------------------------------------
+
+func:start_reading = NIL(Session->:s, FileId:f) never fails {
+    int64:at = s.files[f.i].at;
+    s.now = Input{
+        file: f, pos: at, stop: at + s.files[f.i].len, start: at, bol: true, conds: s.conds.count,
+        guard: Fence.Start, guard_name: NO_SYM, guard_cond: 0i64 };
+    pass NIL;
+};
+
+pub func:enter_file = NIL(Session->:s, FileId:f) never fails {
+    drop list_push(@s.outer, s.now);
+    drop start_reading(s, f);
+    pass NIL;
+};
+
+// The file being read has come to its end.
+func:leave_file = NIL(Session->:s) never fails {
+    while (s.conds.count > s.now.conds) decreases s.conds.count - s.now.conds {
+        Cond:c = raw list_pop(@s.conds);
+        drop err(s, c.loc, PP + 2i64, "there's no #endif for this");
+    }
+    if (s.now.guard == Fence.Closed) { s.files[s.now.file.i].guard = s.now.guard_name; }
+    if (s.outer.count > 0i64) { s.now = raw list_pop(@s.outer); }
+    pass NIL;
+};
+
+func:read_whole = string(string:path) {
+    cstring:c = relay to_cstring(path);
+    if (!path_exists(c)) { fail NoFile; }
+    pass relay read_file(c);
+};
+
+error:NoFile;
+
+pub struct:FoundFile = { bool:found; string:content; string:path; int64:root; bool:system; };
+
+func:not_found = FoundFile() never fails { pass FoundFile{ found: false, content: "", path: "", root: -1i64, system: false }; };
+
+func:look_at = FoundFile(string:path, int64:root, bool:system) never fails {
+    Result<string>:r = read_whole(path);
+    if (r.is_error) { pass raw not_found(); }
+    pass FoundFile{ found: true, content: move(r.value), path: path + "", root: root, system: system };
+};
+
+// The file that `"name"` or `<name>` is, as C17 6.10.2 leaves it to us: the folder of the
+// file that asks, for the first kind only, and then the folders of the command line.
+pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:next) never fails {
+    if (name.len > 0i64 && name.ptr[0i64] == 47u8) { pass raw look_at(name, -1i64, false); }
+    SymId:folder = s.files[s.now.file.i].folder;
+    int64:from = is (next) : s.files[s.now.file.i].root + 1i64 : 0i64;
+    if (quoted && !next) {
+        FoundFile:f = raw look_at(raw name_of(s, folder) + name, s.files[s.now.file.i].root, s.files[s.now.file.i].system);
+        if (f.found) { pass f; }
+    }
+    for (int64:i in from...s.roots.count) {
+        RootKind:kind = s.roots[i].kind;
+        if (kind == RootKind.Quote && !quoted) { continue; }
+        FoundFile:f = raw look_at(s.roots[i].path + "/" + name, i, kind == RootKind.System);
+        if (f.found) { pass f; }
+    }
+    pass raw not_found();
+};
+
+func:file_at = FileId(Session->:s, SymId:path) never fails {
+    for (int64:i in 1i64...s.files.count) { if (s.files[i].path.i == path.i) { pass FileId{ i: i }; } }
+    pass NO_FILE;
+};
+
+// Has the same text been read from another path, and does it want to be read only once?
+func:same_as_once = bool(Session->:s, FileId:f) never fails {
+    int64:len = s.files[f.i].len;
+    int64:at = s.files[f.i].at;
+    for (int64:i in 1i64...s.files.count) {
+        if (i == f.i || !s.files[i].once || s.files[i].len != len) { continue; }
+        int64:other = s.files[i].at;
+        int64:n = 0i64;
+        while (n < len && s.text[at + n] == s.text[other + n]) decreases len - n { n += 1i64; }
+        if (n == len) { pass true; }
+    }
+    pass false;
+};
+
+pub struct:HeaderName = { bool:fine; bool:quoted; string:name; };
+
+// What an #include, an #embed or a __has_include names. `t` is its first token.
+pub func:header_name = HeaderName(Session->:s, Token:first) never fails {
+    Token:t = first;
+    if (t.kind == Tok.Ident) {
+        s.unread = t;
+        s.has_unread = true;
+        t = raw pp_next(s);
+    }
+    if (t.kind == Tok.Str && s.text[t.at] == 34u8) {
+        pass HeaderName{ fine: true, quoted: true, name: raw text_of(s, t.at + 1i64, t.len - 2i64) };
+    }
+    if (t.kind == Tok.Header) { pass HeaderName{ fine: true, quoted: false, name: raw text_of(s, t.at + 1i64, t.len - 2i64) }; }
+    if (t.kind == Tok.Lt) {
+        string:name = "";
+        while (true) unbounded {                // to the end of the line at most
+            t = raw pp_next(s);
+            if (t.kind == Tok.Gt) { pass HeaderName{ fine: true, quoted: false, name: move(name) }; }
+            if (t.kind == Tok.Newline || t.kind == Tok.Eof) { break; }
+            if (name.len > 0i64 && (t.flags & AFTER_WS) != 0i64) { name = name + " "; }
+            name = name + raw spelling(s, t);
+        }
+    }
+    pass HeaderName{ fine: false, quoted: false, name: "" };
+};
+
+func:include = NIL(Session->:s, Token:hash, bool:next) never fails {
+    HeaderName:h = raw header_name(s, raw lex_header(s));
+    if (!h.fine) {
+        drop err(s, hash.loc, PP + 3i64, "#include needs a \"file\" or a <file>");
+        pass raw finish_line(s);
+    }
+    drop nothing_after(s, "the name of the file");
+    s.in_directive = false;
+    if (s.outer.count >= MAX_INCLUDES) {
+        pass raw fatal(s, hash.loc, PP + 4i64, `files include each other more than &{MAX_INCLUDES} deep`);
+    }
+    FoundFile:f = raw find_header(s, h.name, h.quoted, next);
+    if (!f.found) { pass raw fatal(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`); }
+    SymId:path = raw intern(s, f.path);
+    FileId:id = raw file_at(s, path);
+    if (id.i == 0i64) {
+        if (s.text.count + f.content.len > MAX_TEXT) { pass raw fatal(s, hash.loc, SRC + 1i64, "this is more source text than ncc can hold: 1 GiB"); }
+        id = raw add_file(s, path, path, f.content, f.root, f.system, hash.loc);
+        if (raw same_as_once(s, id)) { s.files[id.i].once = true; pass NIL; }
+    }
+    else {
+        if (s.files[id.i].once) { pass NIL; }
+        SymId:guard = s.files[id.i].guard;
+        if (guard.i != 0i64 && s.syms[guard.i].macro_id.i != 0i64) { pass NIL; }
+        s.files[id.i].included_at = hash.loc;
+    }
+    pass raw enter_file(s, id);
+};
+
+pub fixed int64:MAX_TEXT = 1073741824i64;
+
+// --- #define ----------------------------------------------------------------------------------------------
+
+func:same_spelling = bool(Session->:s, Token:a, Token:b) never fails {
+    if (a.kind != b.kind || a.len != b.len) { pass false; }
+    for (int64:i in 0i64...a.len) { if (s.text[a.at + i] != s.text[b.at + i]) { pass false; } }
+    pass true;
+};
+
+// C17 6.10.3p2: is this the same definition?
+func:same_macro = bool(Session->:s, Macro:a, Macro:b) never fails {
+    if (a.is_function != b.is_function || a.variadic != b.variadic || a.params != b.params || a.count != b.count || a.special != b.special) { pass false; }
+    for (int64:i in 0i64...a.params) { if (s.macro_params[a.first_param + i].i != s.macro_params[b.first_param + i].i) { pass false; } }
+    for (int64:i in 0i64...a.count) {
+        Token:x = s.macro_body[a.first + i];
+        Token:y = s.macro_body[b.first + i];
+        if (x.flags != y.flags || !(raw same_spelling(s, x, y))) { pass false; }
+    }
+    pass true;
+};
+
+func:param_number = int64(Session->:s, Macro:m, SymId:name) never fails {
+    if (s.syms[name.i].word == Word.VaArgs) { pass is (m.variadic && !m.gnu_rest) : m.params - 1i64 : -1i64; }
+    for (int64:i in 0i64...m.params) { if (s.macro_params[m.first_param + i].i == name.i) { pass i; } }
+    pass -1i64;
+};
+
+// The parameters, after the `(`. False when they're wrong, which has been reported.
+func:read_params = bool(Session->:s, Macro->:m) never fails {
+    Token:t = raw lex(s);
+    if (t.kind == Tok.RParen) { pass true; }
+    while (true) unbounded {                    // to the end of the line at most
+        if (t.kind == Tok.Ellipsis) {
+            m.variadic = true;
+            drop list_push(@s.macro_params, raw intern(s, "__VA_ARGS__"));
+            m.params += 1i64;
+        }
+        else if (t.kind == Tok.Ident) {
+            for (int64:i in 0i64...m.params) {
+                if (s.macro_params[m.first_param + i].i == t.sym.i) {
+                    drop err(s, t.loc, PP + 20i64, `there are two parameters "&{raw name_of(s, t.sym)}"`);
+                    pass false;
+                }
+            }
+            drop list_push(@s.macro_params, t.sym);
+            m.params += 1i64;
+        }
+        else { break; }
+        Token:after = raw lex(s);
+        if (after.kind == Tok.Ellipsis && t.kind == Tok.Ident) { m.variadic = true; m.gnu_rest = true; after = raw lex(s); }
+        if (after.kind == Tok.RParen) { pass true; }
+        t = after;
+        if (after.kind != Tok.Comma || m.variadic) { break; }
+        t = raw lex(s);
+    }
+    drop err(s, t.loc, PP + 21i64, `a parameter, a , or a ) belongs here, not "&{raw spelling(s, t)}"`);
+    pass false;
+};
+
+func:join_last = bool(Session->:s, Macro->:m) never fails {
+    if (m.count == 0i64) { pass false; }
+    s.macro_body[m.first + m.count - 1i64].flags |= PASTE_LEFT;
+    pass true;
+};
+
+// The body, after the parameters. False when it's wrong, which has been reported.
+func:read_body = bool(Session->:s, Macro->:m) never fails {
+    Loc:paste = NO_LOC;         // the last `##`, while nothing has followed it
+    int64:opt_at = -1i64;       // where the __VA_OPT__ is that hasn't been closed
+    int64:opt_deep = 0i64;
+    int64:sharp = 0i64;         // the flags of a # that waits for its parameter, and STRINGIFY
+    Loc:sharp_loc = NO_LOC;
+    while (true) unbounded {                    // to the end of the line at most
+        Token:t = raw lex(s);
+        if (t.kind == Tok.Newline) { break; }
+        if (m.count == 0i64) { t.flags = t.flags & ~SPACING; }
+        if (sharp != 0i64) { t.flags = sharp; }
+        bool:stringify = sharp != 0i64;
+        sharp = 0i64;
+        if (t.kind == Tok.HashHash && !stringify) {
+            if (!(raw join_last(s, m)) || opt_at == m.count - 1i64) {
+                drop err(s, t.loc, PP + 22i64, "there's nothing before this ## to join");
+                pass false;
+            }
+            paste = t.loc;
+            m.plain = false;
+            continue;
+        }
+        if (t.kind == Tok.Hash && m.is_function && !stringify) { sharp = t.flags | STRINGIFY; sharp_loc = t.loc; continue; }
+        if (t.kind == Tok.Ident && m.is_function) {
+            int64:n = raw param_number(s, <-m, t.sym);
+            if (n >= 0i64) { t.kind = Tok.MacroArg; t.flags |= n << 8i64; m.plain = false; }
+            else if (s.syms[t.sym.i].word == Word.VaOpt && m.variadic) {
+                if (opt_at >= 0i64) { drop err(s, t.loc, PP + 23i64, "a __VA_OPT__ can't be inside another"); pass false; }
+                if ((raw lex(s)).kind != Tok.LParen) { drop err(s, t.loc, PP + 24i64, "__VA_OPT__ needs a ( after it"); pass false; }
+                opt_at = m.count;
+                opt_deep = 0i64;
+                t.kind = Tok.VaOpt;
+                m.plain = false;
+            }
+            else if (s.syms[t.sym.i].word == Word.VaArgs) {
+                drop warn(s, t.loc, PP + 25i64, "__VA_ARGS__ only means something in a macro whose parameters end with ...");
+            }
+        }
+        if (stringify && t.kind != Tok.MacroArg && t.kind != Tok.VaOpt) {
+            drop err(s, sharp_loc, PP + 26i64, "a # in the body of a macro has to come before one of its parameters");
+            pass false;
+        }
+        if (opt_at >= 0i64 && t.kind != Tok.VaOpt) {
+            if (t.kind == Tok.LParen) { opt_deep += 1i64; }
+            if (t.kind == Tok.RParen) {
+                if (opt_deep == 0i64) {
+                    if (paste.v != 0i64) { drop err(s, paste, PP + 27i64, "there's nothing after this ## to join"); pass false; }
+                    t.kind = Tok.VaEnd;
+                    s.macro_body[m.first + opt_at].flags |= (m.count - opt_at - 1i64) << 8i64;
+                    opt_at = -1i64;
+                } else { opt_deep -= 1i64; }
+            }
+        }
+        paste = NO_LOC;
+        drop list_push(@s.macro_body, t);
+        m.count += 1i64;
+    }
+    if (sharp != 0i64) { drop err(s, sharp_loc, PP + 26i64, "a # in the body of a macro has to come before one of its parameters"); pass false; }
+    if (paste.v != 0i64) { drop err(s, paste, PP + 27i64, "there's nothing after this ## to join"); pass false; }
+    if (opt_at >= 0i64) { drop err(s, s.macro_body[m.first + opt_at].loc, PP + 28i64, "this __VA_OPT__ has no ) to end it"); pass false; }
+    pass true;
+};
+
+// The name after #define, #undef and the #ifdefs. `NO_SYM` when it isn't one, which has been reported.
+func:macro_name = SymId(Session->:s, string:directive) never fails {
+    Token:t = raw lex(s);
+    if (t.kind != Tok.Ident) {
+        drop err(s, t.loc, PP + 6i64, `&{directive} needs a name, not "&{raw spelling(s, t)}"`);
+        pass NO_SYM;
+    }
+    Word:w = s.syms[t.sym.i].word;
+    if (w == Word.Defined || w == Word.VaArgs || w == Word.VaOpt) {
+        drop err(s, t.loc, PP + 7i64, `"&{raw name_of(s, t.sym)}" can't be a macro`);
+        pass NO_SYM;
+    }
+    pass t.sym;
+};
+
+func:define = NIL(Session->:s) never fails {
+    SymId:name = raw macro_name(s, "#define");
+    if (name.i == 0i64) { pass raw finish_line(s); }
+    Loc:loc = raw here(s, s.now.pos - s.syms[name.i].len);
+    Macro:m = Macro{
+        name: name, is_function: false, variadic: false, gnu_rest: false, params: 0i64, first_param: s.macro_params.count,
+        first: s.macro_body.count, count: 0i64, plain: true, active: false, special: Special.Ordinary, loc: loc };
+    if (raw next_char_is(s, 40u8)) {
+        discard(raw lex(s));
+        m.is_function = true;
+        if (!(raw read_params(s, @m))) { pass raw finish_line(s); }
+    }
+    if (!(raw read_body(s, @m))) { pass raw finish_line(s); }
+    MacroId:was = s.syms[name.i].macro_id;
+    if (was.i != 0i64) {
+        if (raw same_macro(s, s.macros[was.i], m)) {
+            drop list_truncate(@s.macro_body, m.first);
+            drop list_truncate(@s.macro_params, m.first_param);
+            pass NIL;
+        }
+        drop warn(s, loc, PP + 8i64, `"&{raw name_of(s, name)}" was defined as something else`);
+        if (s.macros[was.i].loc.v != 0i64 && s.said) { drop note(s, s.macros[was.i].loc, "here"); }
+    }
+    s.syms[name.i].macro_id = MacroId{ i: s.macros.count };
+    drop list_push(@s.macros, m);
+    pass NIL;
+};
+
+pub func:define_special = NIL(Session->:s, string:name, Special:which) never fails {
+    SymId:sym = raw intern(s, name);
+    s.syms[sym.i].macro_id = MacroId{ i: s.macros.count };
+    drop list_push(@s.macros, Macro{
+        name: sym, is_function: false, variadic: false, gnu_rest: false, params: 0i64, first_param: 0i64, first: 0i64, count: 0i64,
+        plain: true, active: false, special: which, loc: NO_LOC });
+    pass NIL;
+};
+
+// --- #pragma -------------------------------------------------------------------------------------------------
+
+func:named_in_string = SymId(Session->:s) never fails {
+    Token:open = raw lex(s);
+    Token:name = raw lex(s);
+    Token:close = raw lex(s);
+    if (open.kind != Tok.LParen || name.kind != Tok.Str || close.kind != Tok.RParen || name.len < 3i64) {
+        drop warn(s, open.loc, PP + 30i64, "this #pragma needs a macro's name as a string, in brackets");
+        pass NO_SYM;
+    }
+    pass raw intern_at(s, name.at + 1i64, name.len - 2i64);
+};
+
+func:pop_macro = NIL(Session->:s, SymId:name) never fails {
+    int64:i = s.pushed.count;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        if (s.pushed[i].name.i == name.i) {
+            s.syms[name.i].macro_id = s.pushed[i].was;
+            discard(raw list_remove(@s.pushed, i));
+            pass NIL;
+        }
+    }
+    pass NIL;
+};
+
+func:small_number = int64(Session->:s, Token:t) never fails {
+    IntText:n = raw read_integer(s, t.at, t.len);
+    if (t.kind != Tok.Number || !n.fine || n.value > 16u64) { pass -1i64; }
+    pass n.value =>! int64;
+};
+
+// #pragma pack: ( ), (N), (push), (push, N), (push, name, N), (pop), (pop, N) and (show)
+func:pack = NIL(Session->:s) never fails {
+    Token:t = raw lex(s);
+    if (t.kind != Tok.LParen) { pass raw warn(s, t.loc, PP + 31i64, "#pragma pack needs a ( after it, and is ignored"); }
+    int64:value = -1i64;
+    bool:push = false;
+    bool:pop = false;
+    bool:any_word = false;
+    while (true) unbounded {                    // to the end of the line at most
+        t = raw lex(s);
+        if (t.kind == Tok.RParen) { break; }
+        if (t.kind == Tok.Comma) { continue; }
+        if (t.kind == Tok.Number) {
+            value = raw small_number(s, t);
+            if (value < 0i64 || (value & (value - 1i64)) != 0i64) {
+                pass raw warn(s, t.loc, PP + 32i64, "#pragma pack takes 1, 2, 4, 8 or 16, and is ignored");
+            }
+        }
+        else if (t.kind == Tok.Ident) {
+            Word:w = raw word_of(s, t);
+            if (w == Word.Push) { push = true; }
+            if (w == Word.Pop) { pop = true; }
+            any_word = true;
+        }
+        else { pass raw warn(s, t.loc, PP + 31i64, "this #pragma pack isn't one that ncc knows, and is ignored"); }
+    }
+    if (push) { drop list_push(@s.pack_stack, s.pack); }
+    if (pop) {
+        if (s.pack_stack.count > 0i64) { s.pack = raw list_pop(@s.pack_stack); }
+        else { drop warn(s, t.loc, PP + 33i64, "there's no #pragma pack(push) for this"); }
+    }
+    if (value >= 0i64) { s.pack = value; }
+    else if (!any_word) { s.pack = 0i64; }
+    pass NIL;
+};
+
+// A #pragma, after that word. What isn't known is ignored, as C17 6.10.6 has it.
+func:pragma = NIL(Session->:s) never fails {
+    Token:t = raw lex(s);
+    pick (raw word_of(s, t)) {
+        (Word.Once) { s.files[s.now.file.i].once = true; },
+        (Word.Pack) { drop pack(s); },
+        (Word.PushMacro) {
+            SymId:name = raw named_in_string(s);
+            if (name.i != 0i64) { drop list_push(@s.pushed, PushedMacro{ name: name, was: s.syms[name.i].macro_id }); }
+        },
+        (Word.PopMacro) {
+            SymId:name = raw named_in_string(s);
+            if (name.i != 0i64) { drop pop_macro(s, name); }
+        },
+        (Word.Gcc) { if (raw word_of(s, raw lex(s)) == Word.SystemHeader) { s.files[s.now.file.i].system = true; } },
+        (*) { }
+    }
+    pass NIL;
+};
+
+func:pragma_line = Token(int64:at, int64:len, Loc:loc) never fails {
+    pass Token{ kind: Tok.PragmaLine, flags: AT_BOL, sym: NO_SYM, at: at, len: len, loc: loc };
+};
+
+// The same from _Pragma: its text has been put in the session's, with a line's end after it.
+pub func:pragma_text = Token(Session->:s, int64:at, int64:len, Token:name) never fails {
+    if (s.opt.keep_pragmas) { pass raw pragma_line(at, len, name.loc); }
+    Input:was = s.now;
+    FileId:file = s.now.file;
+    s.now.pos = at;
+    s.now.stop = at + len + 1i64;
+    s.in_directive = true;
+    // The places in it are of no file, so they're reported where _Pragma is.
+    s.now.file = NO_FILE;
+    Loc:end_was = s.outer_end;
+    s.outer_end = raw in_file(s, name.loc);
+    drop pragma(s);
+    s.in_directive = false;
+    s.outer_end = end_was;
+    s.now = was;
+    if (s.files[NO_FILE.i].once) { s.files[NO_FILE.i].once = false; s.files[file.i].once = true; }
+    pass raw nothing_more(name.loc);
+};
+
+// --- #line -------------------------------------------------------------------------------------------------------
+
+func:line = NIL(Session->:s, Token:first) never fails {
+    Token:t = first;
+    if (t.kind == Tok.Ident) { s.unread = t; s.has_unread = true; t = raw pp_next(s); }
+    IntText:n = raw read_decimal(s, t.at, t.len);
+    if (t.kind != Tok.Number || !n.fine || n.value > 2147483647u64) {
+        drop err(s, t.loc, PP + 9i64, `#line needs a line number, not "&{raw spelling(s, t)}"`);
+        pass raw finish_line(s);
+    }
+    Token:name = raw pp_next(s);
+    SymId:file = NO_SYM;
+    if (name.kind == Tok.Str) { file = raw intern_at(s, name.at + 1i64, name.len - 2i64); }
+    else if (name.kind != Tok.Newline) {
+        drop err(s, name.loc, PP + 9i64, `a file's name in quotes belongs here, not "&{raw spelling(s, name)}"`);
+    }
+    if (name.kind != Tok.Newline) { drop finish_line(s); }
+    // From the next line on.
+    int64:next = s.now.pos + 1i64 - s.files[s.now.file.i].at;
+    Place:p = raw place_of(s, raw loc_in_file(s.now.file, next));
+    if (file.i == 0i64) { file = p.name; }
+    s.files[s.now.file.i].has_notes = true;
+    drop list_push(@s.notes, LineNote{ file: s.now.file, offset: next, physical: p.physical, line: n.value =>! int64, name: file });
+    pass NIL;
+};
+
+// --- conditions -----------------------------------------------------------------------------------------------------
+
+// What an #if, #elif, #ifdef and so on comes to, after its name.
+func:condition = bool(Session->:s, Word:which, Token:at) never fails {
+    if (which == Word.If || which == Word.Elif) {
+        bool:v = raw evaluate(s, at);
+        drop finish_line(s);
+        pass v;
+    }
+    SymId:name = raw macro_name(s, `#&{raw spelling(s, at)}`);
+    if (name.i == 0i64) { drop finish_line(s); pass false; }
+    drop nothing_after(s, "the name");
+    pass raw is_defined(s, name) == (which == Word.Ifdef || which == Word.Elifdef);
+};
+
+// Past the end of the line, in a group that's skipped: comments and quotes are looked at
+// only so far as to see where the line ends.
+func:skip_line = NIL(Session->:s) never fails {
+    int64:p = s.now.pos;
+    while (p < s.now.stop) decreases s.now.stop - p {
+        uint8:c = s.text[p];
+        if (c == 10u8) { p += 1i64; break; }
+        if (c == 34u8 || c == 39u8) {
+            int64:q = p + 1i64;
+            while (s.text[q] != c && s.text[q] != 10u8) decreases s.now.stop - q {
+                q += is (s.text[q] == 92u8 && s.text[q + 1i64] != 10u8) : 2i64 : 1i64;
+            }
+            p = is (s.text[q] == c) : q + 1i64 : p + 1i64;
+        }
+        else if (c == 47u8 && s.text[p + 1i64] == 42u8) {
+            p += 2i64;
+            while (p < s.now.stop && !(s.text[p] == 42u8 && s.text[p + 1i64] == 47u8)) decreases s.now.stop - p { p += 1i64; }
+            p = is (p + 2i64 < s.now.stop) : p + 2i64 : s.now.stop;
+        }
+        else if (c == 47u8 && s.text[p + 1i64] == 47u8) {
+            while (s.text[p] != 10u8) decreases s.now.stop - p { p += 1i64; }
+        }
+        else { p += 1i64; }
+    }
+    s.now.pos = p;
+    s.now.bol = true;
+    pass NIL;
+};
+
+func:unguard = NIL(Session->:s) never fails {
+    if (s.now.guard == Fence.Inside && s.conds.count == s.now.guard_cond) { s.now.guard = Fence.No; }
+    pass NIL;
+};
+
+func:close_cond = NIL(Session->:s, Token:hash) never fails {
+    drop nothing_after(s, "#endif");
+    if (s.now.guard == Fence.Inside && s.conds.count == s.now.guard_cond) { s.now.guard = Fence.Closed; }
+    discard(raw list_pop(@s.conds));
+    pass NIL;
+};
+
+// Skips groups until one is to be read, or until the #endif.
+func:skip_groups = NIL(Session->:s) never fails {
+    int64:nested = 0i64;
+    int64:top = s.conds.count - 1i64;
+    while (s.now.pos < s.now.stop) unbounded {              // each turn reads a line
+        s.in_directive = true;
+        s.keep_unknown = true;
+        // A # first on the line, or something else, which is passed over.
+        int64:p = s.now.pos;
+        while (s.text[p] == 32u8 || s.text[p] == 9u8) unbounded { p += 1i64; }  // the line has an end
+        bool:sharp = s.text[p] == 35u8 || s.text[p] == 37u8 || s.text[p] == 47u8;
+        s.now.pos = p;
+        if (!sharp) { s.in_directive = false; s.keep_unknown = false; drop skip_line(s); continue; }
+        Token:hash = raw lex(s);
+        Token:name = hash;
+        if (hash.kind == Tok.Hash) { name = raw lex(s); }
+        s.keep_unknown = false;
+        Word:w = is (hash.kind == Tok.Hash) : raw word_of(s, name) : Word.Plain;
+        bool:leave = false;
+        pick (w) {
+            (Word.If, Word.Ifdef, Word.Ifndef) { nested += 1i64; },
+            (Word.Endif) {
+                if (nested > 0i64) { nested -= 1i64; }
+                else { drop close_cond(s, hash); leave = true; }
+            },
+            (Word.Else, Word.Elif, Word.Elifdef, Word.Elifndef) {
+                if (nested == 0i64) {
+                    drop unguard(s);
+                    if (s.conds[top].had_else) { drop err(s, hash.loc, PP + 10i64, "this comes after the #else of the same #if"); }
+                    if (w == Word.Else) {
+                        s.conds[top].had_else = true;
+                        drop nothing_after(s, "#else");
+                        leave = !s.conds[top].taken;
+                    }
+                    else if (!s.conds[top].taken) { leave = raw condition(s, w, name); }
+                    if (leave) { s.conds[top].taken = true; }
+                }
+            },
+            (*) { }
+        }
+        s.in_directive = false;
+        if (leave) { s.now.bol = true; pass NIL; }
+        drop skip_line(s);
+    }
+    pass NIL;
+};
+
+func:open_cond = NIL(Session->:s, bool:value, Loc:loc) never fails {
+    drop list_push(@s.conds, Cond{ taken: value, had_else: false, loc: loc });
+    s.in_directive = false;
+    s.now.bol = true;
+    if (!value) { drop skip_groups(s); }
+    pass NIL;
+};
+
+// --- all of them ----------------------------------------------------------------------------------------------------------
+
+// The line after a `#`. Gives a token back only for a #pragma that -E passes on.
+func:directive = Token(Session->:s, Token:hash) never fails {
+    s.in_directive = true;
+    Token:t = raw lex(s);
+    Word:w = raw word_of(s, t);
+    // The #ifndef that guards the whole file, if it turns out to be one.
+    Fence:guard = s.now.guard;
+    if (guard == Fence.Start || guard == Fence.Closed) { s.now.guard = Fence.No; }
+    pick (w) {
+        (Word.Define)  { drop define(s); },
+        (Word.Undef)   {
+            SymId:name = raw macro_name(s, "#undef");
+            if (name.i != 0i64) { s.syms[name.i].macro_id = NO_MACRO; drop nothing_after(s, "the name"); }
+            else { drop finish_line(s); }
+        },
+        (Word.Include) { drop include(s, hash, false); },
+        (Word.IncludeNext) { drop include(s, hash, true); },
+        (Word.If, Word.Ifdef, Word.Ifndef) {
+            SymId:guard_name = NO_SYM;
+            if (guard == Fence.Start) { guard_name = raw guarded_by(s, w); }
+            bool:v = raw condition(s, w, t);
+            if (guard_name.i != 0i64) {
+                s.now.guard = Fence.Inside;
+                s.now.guard_name = guard_name;
+                s.now.guard_cond = s.conds.count + 1i64;
+            }
+            drop open_cond(s, v, hash.loc);
+        },
+        (Word.Elif, Word.Elifdef, Word.Elifndef, Word.Else) {
+            if (s.conds.count <= s.now.conds) { drop err(s, hash.loc, PP + 11i64, `there's no #if for this #&{raw spelling(s, t)}`); drop finish_line(s); }
+            else {
+                int64:top = s.conds.count - 1i64;
+                if (s.conds[top].had_else) { drop err(s, hash.loc, PP + 10i64, "this comes after the #else of the same #if"); }
+                drop unguard(s);
+                if (w == Word.Else) { s.conds[top].had_else = true; drop nothing_after(s, "#else"); }
+                else { drop finish_line(s); }
+                s.in_directive = false;
+                s.now.bol = true;
+                drop skip_groups(s);
+            }
+        },
+        (Word.Endif) {
+            if (s.conds.count <= s.now.conds) { drop err(s, hash.loc, PP + 11i64, "there's no #if for this #endif"); drop finish_line(s); }
+            else { drop close_cond(s, hash); }
+        },
+        (Word.Line)  { drop line(s, raw lex(s)); },
+        (Word.Err)   { drop err(s, hash.loc, PP + 17i64, "#error " + raw rest_of_line(s)); },
+        (Word.Warn)  { drop warn(s, hash.loc, PP + 19i64, "#warning " + raw rest_of_line(s)); },
+        (Word.Pragma) {
+            if (s.opt.keep_pragmas) {
+                int64:at = s.now.pos;
+                // `once` is ours: the file that comes out has no includes.
+                if (raw word_of(s, raw lex(s)) == Word.Once) { s.files[s.now.file.i].once = true; drop finish_line(s); }
+                else {
+                    while (s.text[at] == 32u8 || s.text[at] == 9u8) unbounded { at += 1i64; }      // the line has an end
+                    if (raw next_char_is(s, 10u8)) { } else { drop finish_line(s); }
+                    s.in_directive = false;
+                    s.now.bol = true;
+                    pass raw pragma_line(at, s.now.pos - at, hash.loc);
+                }
+            }
+            else { drop pragma(s); drop finish_line(s); }
+        },
+        (Word.Embed) {
+            Token:made = raw embed(s, hash);
+            s.in_directive = false;
+            s.now.bol = true;
+            pass made;
+        },
+        (Word.Ident) { drop finish_line(s); },
+        (*) {
+            if (t.kind == Tok.Number) { drop line(s, t); }
+            else if (t.kind != Tok.Newline) {
+                drop err(s, t.loc, PP + 29i64, `there's no directive "#&{raw spelling(s, t)}"`);
+                drop finish_line(s);
+            }
+        }
+    }
+    s.in_directive = false;
+    pass raw nothing_more(hash.loc);
+};
+
+// The macro of `#ifndef X` and `#if !defined X`, whose first word has been read. The text is
+// looked at and read again after.
+func:guarded_by = SymId(Session->:s, Word:w) never fails {
+    Input:was = s.now;
+    SymId:name = NO_SYM;
+    Token:t = raw lex(s);
+    if (w == Word.Ifndef) { if (t.kind == Tok.Ident) { name = t.sym; } }
+    else if (w == Word.If && t.kind == Tok.Bang && raw word_of(s, raw lex(s)) == Word.Defined) {
+        t = raw lex(s);
+        bool:open = t.kind == Tok.LParen;
+        if (open) { t = raw lex(s); }
+        if (t.kind == Tok.Ident) { name = t.sym; }
+        t = raw lex(s);
+        if (open) { t = raw lex(s); }
+        if (t.kind != Tok.Newline) { name = NO_SYM; }
+    }
+    s.now = was;
+    pass name;
+};
+
+// The next token from the text, once every directive before it has been followed.
+pub func:next_from_file = Token(Session->:s) never fails {
+    while (true) unbounded {                    // each turn reads a token, a line or the end of a file
+        if (s.stopped) { pass raw nothing_more(NO_LOC); }
+        Token:t = raw lex(s);
+        if (s.in_directive) { pass t; }
+        if (t.kind == Tok.Eof) {
+            if (s.collecting > 0i64 || s.outer.count == 0i64 && s.conds.count == 0i64) { pass t; }
+            bool:last = s.outer.count == 0i64;
+            drop leave_file(s);
+            if (last) { pass t; }
+            continue;
+        }
+        if (t.kind == Tok.Hash && (t.flags & AT_BOL) != 0i64) {
+            Token:made = raw directive(s, t);
+            if (made.kind != Tok.Eof) { pass made; }
+            continue;
+        }
+        if (s.now.guard == Fence.Start || s.now.guard == Fence.Closed) { s.now.guard = Fence.No; }
+        pass t;
+    }
+    pass NO_TOKEN;
+};
+
+// Reads all of a text that isn't the program's: the macros that are built in, or -D's.
+pub func:read_setup = NIL(Session->:s, string:name, string:content) never fails {
+    SymId:sym = raw intern(s, name);
+    FileId:f = raw add_file(s, sym, sym, content, -1i64, true, NO_LOC);
+    drop start_reading(s, f);
+    while ((raw pp_next(s)).kind != Tok.Eof) unbounded { }      // each turn reads a token
+    pass NIL;
+};
+
+pub func:start_main = NIL(Session->:s, FileId:f) never fails {
+    s.main_file = f;
+    pass raw start_reading(s, f);
+};

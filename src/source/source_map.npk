@@ -1,0 +1,141 @@
+// Source files: reading them in, and saying where in them a place is.
+
+mod:source_map;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "./intern.npk".*;
+
+fixed uint8:NEWLINE = 10u8;
+fixed uint8:RETURN = 13u8;
+fixed uint8:BACKSLASH = 92u8;
+
+// What the third character of a trigraph stands for, or 0.
+func:trigraph = uint8(uint8:c) pure never fails {
+    pick (c) {
+        (61u8) { pass 35u8; },      // ??=  #
+        (47u8) { pass 92u8; },      // ??/  \
+        (39u8) { pass 94u8; },      // ??'  ^
+        (40u8) { pass 91u8; },      // ??(  [
+        (41u8) { pass 93u8; },      // ??)  ]
+        (33u8) { pass 124u8; },     // ??!  |
+        (60u8) { pass 123u8; },     // ??<  {
+        (62u8) { pass 125u8; },     // ??>  }
+        (45u8) { pass 126u8; },     // ??-  ~
+        (*) { pass 0u8; }
+    }
+};
+
+// A backslash at `i` that glued its line to the next, with blanks after it or without:
+// where the next line starts. Otherwise 0.
+func:joined = int64(string:from, int64:i) never fails {
+    int64:k = i + 1i64;
+    while (k < from.len && (from.ptr[k] == 32u8 || from.ptr[k] == 9u8 || from.ptr[k] == RETURN)) decreases from.len - k { k += 1i64; }
+    if (k < from.len && from.ptr[k] == NEWLINE) { pass k + 1i64; }
+    pass 0i64;
+};
+
+// Translation phases 1 and 2. The text goes in with its lines joined where a backslash
+// says so, and with `\n` alone at the end of each, so nothing after this has to think
+// about either. `lines` gets an entry for each line as it is in the file, so a place's
+// line is still known: the offset in the joined text at which it starts.
+func:take_in = NIL(Session->:s, string:from) never fails {
+    int64:start = s.text.count;
+    int64:i = 0i64;
+    if (from.len >= 3i64 && from.ptr[0i64] == 239u8 && from.ptr[1i64] == 187u8 && from.ptr[2i64] == 191u8) { i = 3i64; }    // a byte order mark
+    drop list_push(@s.lines, 0i64);
+    while (i < from.len) decreases from.len - i {
+        uint8:c = from.ptr[i];
+        int64:used = 1i64;
+        if (c == 63u8 && s.opt.trigraphs && i + 2i64 < from.len && from.ptr[i + 1i64] == 63u8) {
+            uint8:stands_for = raw trigraph(from.ptr[i + 2i64]);
+            if (stands_for != 0u8) { c = stands_for; used = 3i64; }
+        }
+        if (c == BACKSLASH) {
+            int64:next = raw joined(from, i + used - 1i64);
+            if (next > 0i64) {
+                drop list_push(@s.lines, s.text.count - start);
+                i = next;
+                continue;
+            }
+        }
+        i += used;
+        if (c == RETURN) {
+            if (i < from.len && from.ptr[i] == NEWLINE) { i += 1i64; }
+            c = NEWLINE;
+        }
+        drop list_push(@s.text, c);
+        if (c == NEWLINE) { drop list_push(@s.lines, s.text.count - start); }
+    }
+    if (s.text.count == start || s.text[s.text.count - 1i64] != NEWLINE) { drop list_push(@s.text, NEWLINE); }
+    pass NIL;
+};
+
+// Adds a file whose bytes are `content`. Its text ends with a newline, and a 0 after it.
+pub func:add_file = FileId(Session->:s, SymId:name, SymId:path, string:content, int64:root, bool:system, Loc:from) never fails {
+    int64:at = s.text.count;
+    int64:first_line = s.lines.count;
+    drop take_in(s, content);
+    int64:len = s.text.count - at;
+    drop list_push(@s.text, 0u8);
+    int64:id = s.files.count;
+    // the folder: the path up to its last slash
+    int64:path_at = s.syms[path.i].at;
+    int64:cut = 0i64;
+    for (int64:i in 0i64...s.syms[path.i].len) { if (s.text[path_at + i] == 47u8) { cut = i + 1i64; } }
+    SymId:folder = raw intern_at(s, path_at, cut);
+    drop list_push(@s.files, SourceFile{
+        name: name, path: path, folder: folder, root: root, at: at, len: len, first_line: first_line,
+        line_count: s.lines.count - first_line, guard: NO_SYM, once: false, system: system, has_notes: false, included_at: from });
+    pass FileId{ i: id };
+};
+
+// --- from a place to a line -------------------------------------------------------------------
+
+// Where the outermost macro was used that put this here.
+pub func:in_file = Loc(Session->:s, Loc:loc) never fails {
+    Loc:l = loc;
+    while (raw is_expansion(l)) unbounded {     // each one was made before the one it leads to
+        l = s.exps[raw loc_exp(l)].loc;
+    }
+    pass l;
+};
+
+#[derive(Copy)]
+pub struct:Place = {
+    FileId:file;
+    SymId:name;         // what #line says the file is called, or its name
+    int64:line;         // and which line it says it is
+    int64:physical;     // the line in the file, from 1
+    int64:column;       // from 1
+    int64:line_start;   // offset in the file
+};
+
+pub func:place_of = Place(Session->:s, Loc:loc) never fails {
+    Loc:l = raw in_file(s, loc);
+    FileId:f = raw loc_file(l);
+    int64:offset = raw loc_offset(l);
+    int64:first = s.files[f.i].first_line;
+    // The last line that starts at `offset` or before it.
+    int64:low = 0i64;
+    int64:high = s.files[f.i].line_count;
+    while (high - low > 1i64) decreases high - low {
+        int64:mid = low + (high - low) / 2i64;
+        if (s.lines[first + mid] <= offset) { low = mid; } else { high = mid; }
+    }
+    int64:line_start = is (s.files[f.i].line_count > 0i64) : s.lines[first + low] : 0i64;
+    Place:p = Place{
+        file: f, name: s.files[f.i].name, line: low + 1i64, physical: low + 1i64, column: offset - line_start + 1i64, line_start: line_start };
+    if (s.files[f.i].has_notes) {
+        for (int64:i in 0i64...s.notes.count) {
+            LineNote:n = s.notes[i];
+            if (n.file.i == f.i && n.offset <= offset) {
+                p.line = p.physical - n.physical + n.line;
+                if (n.name.i != 0i64) { p.name = n.name; }
+            }
+        }
+    }
+    pass p;
+};

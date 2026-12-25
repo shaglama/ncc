@@ -1,0 +1,134 @@
+// The tables of the preprocessor.
+
+mod:source;
+
+use "./handles.npk".*;
+use "./c_tokens.npk".*;
+use "./words.npk".*;
+use "./builtin_list.npk".*;
+
+// A name, with everything there is to know from its spelling, and what it stands for
+// at this point of the source.
+#[derive(Copy)]
+pub struct:Symbol = {
+    int64:at;           // its spelling, in the session's text
+    int64:len;
+    uint64:hash;
+    Tok:tok;            // the keyword it is, or Ident
+    Word:word;
+    Builtin:builtin;
+    MacroId:macro_id;
+    DeclId:decl;        // the innermost declaration of it as an ordinary name
+    RecordId:tag;       // and as a tag
+};
+
+pub struct:SourceFile = {
+    SymId:name;         // as messages show it
+    SymId:path;         // as it was opened
+    SymId:folder;       // that `"..."` is looked for in first
+    int64:root;         // which of the include folders it was found in, or -1
+    int64:at;           // its text, in the session's text
+    int64:len;
+    int64:first_line;   // where its lines start, in the session's `lines`
+    int64:line_count;
+    SymId:guard;        // the macro that guards all of it, if one does
+    bool:once;
+    bool:system;
+    bool:has_notes;     // there's a #line in it
+    Loc:included_at;
+};
+
+// A folder that headers are looked for in.
+#[derive(Copy)]
+pub enum:RootKind = { Quote; Angle; System; };
+
+pub struct:Root = { string:path; RootKind:kind; };
+
+#[derive(Copy)]
+pub struct:LineNote = { FileId:file; int64:offset; int64:physical; int64:line; SymId:name; };
+
+// A piece of text being read.
+#[derive(Copy)]
+pub enum:Fence = {
+    Start;              // nothing has come yet
+    Inside;             // everything so far is inside one #ifndef
+    Closed;             // whose #endif has come, with nothing after it
+    No;
+};
+
+#[derive(Copy)]
+pub struct:Input = {
+    FileId:file;        // none for text that a macro or a pragma made
+    int64:pos;          // in the session's text
+    int64:stop;
+    int64:start;
+    bool:bol;           // the next token is the first on its line
+    int64:conds;        // how many conditions were open when it began
+    Fence:guard;
+    SymId:guard_name;
+    int64:guard_cond;   // the condition that is the guard's
+};
+
+#[derive(Copy)]
+pub struct:Cond = {
+    bool:taken;         // one of its groups has been read
+    bool:had_else;
+    Loc:loc;
+};
+
+// --- macros ------------------------------------------------------------------------------
+
+#[derive(Copy)]
+pub enum:Special = {
+    Ordinary;
+    Line; File; FileName; BaseFile; Counter; Date; Time; IncludeLevel;
+};
+
+#[derive(Copy)]
+pub struct:Macro = {
+    SymId:name;
+    bool:is_function;
+    bool:variadic;
+    bool:gnu_rest;      // its last parameter has a name of its own: `args...`
+    int64:params;       // the variadic one is counted
+    int64:first_param;  // in the session's `macro_params`
+    int64:first;        // its body, in `macro_body`
+    int64:count;
+    bool:plain;         // its body can be read as it is: no parameters or `##` in it
+    bool:active;        // it's being expanded, so its name stays as it is
+    Special:special;
+    Loc:loc;
+};
+
+#[derive(Copy)]
+pub struct:PushedMacro = { SymId:name; MacroId:was; };
+
+// Each time a macro was expanded. A token's place refers to one of these.
+#[derive(Copy)]
+pub struct:Expansion = { MacroId:which; Loc:loc; };
+
+// Tokens waiting to be read before the file goes on.
+#[derive(Copy)]
+pub struct:Context = {
+    MacroId:which;      // whose body it is, or none
+    bool:from_body;     // in `macro_body`, otherwise in `pool`
+    bool:wall;          // a macro's argument: its end is the end of everything
+    int64:first;
+    int64:pos;
+    int64:stop;
+    int64:spacing;      // what the first token has in front of it
+    int64:exp;          // which expansion it is, for `from_body`
+};
+
+#[derive(Copy)]
+pub struct:Arg = {
+    int64:first;        // as it was written, in `pool`
+    int64:count;
+    bool:absent;        // there was no comma for it either
+    bool:expanded;
+    int64:exp_first;    // and with its macros expanded
+    int64:exp_count;
+};
+
+#[derive(Copy)]
+pub struct:Blob = { int64:at; int64:len; };

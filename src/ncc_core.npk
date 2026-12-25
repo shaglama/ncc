@@ -1,0 +1,73 @@
+// ncc-core: from a C file to LLVM IR.
+
+mod:ncc_core;
+
+use "../.nitpick/lib/nio.npk".*;
+use "./contracts/c_tokens.npk".*;
+use "./contracts/diag_catalog.npk".*;
+use "./contracts/handles.npk".*;
+use "./contracts/session.npk".*;
+use "./contracts/source.npk".*;
+use "./pp/directives.npk".*;
+use "./pp/emit_e.npk".*;
+use "./source/diag.npk".*;
+use "./source/intern.npk".*;
+use "./source/source_map.npk".*;
+
+error:CannotWrite;
+
+func:main = int32(cstring[]:argv) {
+    Session:s = raw new_session(raw new_options());
+    s.opt.keep_pragmas = true;
+    drop fill_words(@s);
+    drop fill_keywords(@s);
+    drop define_special(@s, "__LINE__", Special.Line);
+    drop define_special(@s, "__FILE__", Special.File);
+    drop define_special(@s, "__COUNTER__", Special.Counter);
+    if (argv.len < 2i64) { exit EXIT_USAGE; }
+    string:path = string_from_bytes(argv[1i64].ptr, argv[1i64].len);
+    drop list_push(@s.roots, Root{ path: "/usr/lib/gcc/x86_64-linux-gnu/13/include", kind: RootKind.System });
+    drop list_push(@s.roots, Root{ path: "/usr/include/x86_64-linux-gnu", kind: RootKind.System });
+    drop list_push(@s.roots, Root{ path: "/usr/include", kind: RootKind.System });
+    FoundFile:f = raw find_header(@s, path, true, false);
+    if (!f.found) { drop fatal(@s, NO_LOC, SRC + 2i64, `"&{path}" can't be read`); }
+    else {
+        if (argv.len > 2i64) {
+            FoundFile:g = raw find_header(@s, string_from_bytes(argv[2i64].ptr, argv[2i64].len), true, false);
+            drop read_setup(@s, "<built-in>", g.content);
+        }
+        SymId:name = raw intern(@s, path);
+        drop start_main(@s, raw add_file(@s, name, name, f.content, -1i64, false, NO_LOC));
+        NioW:out = raw nio_stdout();
+        emit_preprocessed(@s, @out, false) ?! CannotWrite;
+        nio_end(@out) ?! CannotWrite;
+    }
+    nio_end(@s.err) ?! CannotWrite;
+    exit is (s.errors > 0i64) : EXIT_SOURCE : EXIT_OK;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (CannotWrite)        { exit EXIT_USAGE; },
+        // These two are dealt with where they come up.
+        (directives.NoFile, if_eval.BadCondition) { exit EXIT_DEFECT; },
+        (IntOverflow)        { exit 3i32; },
+        (OutOfBounds)        { exit 3i32; },
+        (ShiftRange)         { exit 3i32; },
+        (DivByZero)          { exit 3i32; },
+        (DivOverflow)        { exit 3i32; },
+        (RequiresViolated)   { exit 3i32; },
+        (EnsuresViolated)    { exit 3i32; },
+        (DecreasesViolated)  { exit 3i32; },
+        (HeapOom)            { exit 3i32; },
+        (HeapBadRequest)     { exit 3i32; },
+        (WildLeak)           { exit 3i32; },
+        (Unreachable)        { exit 3i32; },
+        (StackExhausted)     { exit 3i32; },
+        (MachineFault)       { exit 3i32; },
+        (LimitViolated)      { exit 3i32; },
+        (CastRange)          { exit 3i32; },
+        (*)                  { exit 3i32; }
+    }
+    exit 3i32;
+};

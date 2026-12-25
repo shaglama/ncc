@@ -1,0 +1,251 @@
+// Translation phase 3: from the text to the preprocessor's tokens.
+
+mod:pp_lexer;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+
+pub func:is_digit = bool(uint8:c) pure never fails { pass c >= 48u8 && c <= 57u8; };
+
+// A letter, `_`, `$`, or a byte of a character outside ASCII.
+pub func:starts_name = bool(uint8:c) pure never fails {
+    pass c >= 97u8 && c <= 122u8 || c >= 65u8 && c <= 90u8 || c == 95u8 || c >= 128u8 || c == 36u8;
+};
+
+pub func:in_name = bool(uint8:c) pure never fails { pass raw starts_name(c) || raw is_digit(c); };
+
+pub func:here = Loc(Session->:s, int64:at) never fails {
+    if (s.now.file.i == 0i64) { pass s.outer_end; }
+    pass raw loc_in_file(s.now.file, at - s.files[s.now.file.i].at);
+};
+
+func:made = Token(Session->:s, Tok:kind, int64:flags, SymId:sym, int64:at, int64:len) never fails {
+    s.now.pos = at + len;
+    s.now.bol = false;
+    pass Token{ kind: kind, flags: flags, sym: sym, at: at, len: len, loc: raw here(s, at) };
+};
+
+// `\u1234` or `\U12345678` at `p`: how long it is, or 0.
+func:universal = int64(Session->:s, int64:p) never fails {
+    if (s.text[p] != 92u8) { pass 0i64; }
+    int64:n = 0i64;
+    if (s.text[p + 1i64] == 117u8) { n = 4i64; }
+    if (s.text[p + 1i64] == 85u8) { n = 8i64; }
+    for (int64:i in 0i64...n) {
+        uint8:c = s.text[p + 2i64 + i];
+        if (!(raw is_digit(c) || c >= 97u8 && c <= 102u8 || c >= 65u8 && c <= 70u8)) { pass 0i64; }
+    }
+    pass is (n == 0i64) : 0i64 : n + 2i64;
+};
+
+// From the quote at `p` to after the one that closes it, or 0 when the line ends first.
+func:quoted_until = int64(Session->:s, int64:p) never fails {
+    uint8:quote = s.text[p];
+    int64:i = p + 1i64;
+    while (true) unbounded {                    // the text ends with a newline
+        uint8:c = s.text[i];
+        if (c == quote) { pass i + 1i64; }
+        if (c == 10u8) { pass 0i64; }
+        i += is (c == 92u8 && s.text[i + 1i64] != 10u8) : 2i64 : 1i64;
+    }
+    pass 0i64;
+};
+
+func:quoted = Token(Session->:s, int64:flags, int64:at, int64:quote_at) never fails {
+    int64:stop = raw quoted_until(s, quote_at);
+    bool:single = s.text[quote_at] == 39u8;
+    if (stop == 0i64) {
+        if (!s.keep_unknown) {
+            drop warn(s, raw here(s, quote_at), LEX + 1i64, is (single) : "there's no ' to close this one" : "there's no \" to close this one");
+        }
+        pass raw made(s, Tok.Other, flags, NO_SYM, at, quote_at + 1i64 - at);
+    }
+    pass raw made(s, is (single) : Tok.Char : Tok.Str, flags, NO_SYM, at, stop - at);
+};
+
+func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
+    uint64:h = HASH_START;
+    int64:p = at;
+    while (true) unbounded {                    // the text ends with a newline
+        uint8:c = s.text[p];
+        if (raw in_name(c)) { h = raw hash_byte(h, c); p += 1i64; continue; }
+        if (c != 92u8) { break; }
+        int64:n = raw universal(s, p);
+        if (n == 0i64) { break; }
+        for (int64:i in 0i64...n) { h = raw hash_byte(h, s.text[p + i]); }
+        p += n;
+    }
+    uint8:next = s.text[p];
+    if (next == 34u8 || next == 39u8) {
+        // L"", u"", U"", u8"", and u8'' from C23 on
+        uint8:c = s.text[at];
+        bool:one = p - at == 1i64 && (c == 76u8 || c == 85u8 || c == 117u8);
+        bool:two = p - at == 2i64 && c == 117u8 && s.text[at + 1i64] == 56u8 && (next == 34u8 || s.opt.std >= 23i64);
+        if (one || two) { pass raw quoted(s, flags, at, p); }
+    }
+    pass raw made(s, Tok.Ident, flags, raw intern_hashed(s, at, p - at, h), at, p - at);
+};
+
+// C17 6.4.8: a number to the preprocessor is more than what C calls one.
+func:number_token = Token(Session->:s, int64:flags, int64:at) never fails {
+    int64:p = at + 1i64;
+    while (true) unbounded {                    // the text ends with a newline
+        uint8:c = s.text[p];
+        if (raw in_name(c) || c == 46u8) {
+            p += 1i64;
+            uint8:sign = s.text[p];
+            if ((c == 101u8 || c == 69u8 || c == 112u8 || c == 80u8) && (sign == 43u8 || sign == 45u8)) { p += 1i64; }
+            continue;
+        }
+        if (c == 39u8 && s.opt.std >= 23i64 && raw in_name(s.text[p + 1i64])) { p += 2i64; continue; }
+        break;
+    }
+    pass raw made(s, Tok.Number, flags, NO_SYM, at, p - at);
+};
+
+struct:Mark = { Tok:kind; int64:len; };
+
+func:mark = Mark(Tok:kind, int64:len) pure never fails { pass Mark{ kind: kind, len: len }; };
+
+// The longest punctuator that starts with these.
+func:punctuator = Mark(uint8:c, uint8:d, uint8:e, uint8:f) pure never fails {
+    bool:eq = d == 61u8;
+    pick (c) {
+        (40u8)  { pass raw mark(Tok.LParen, 1i64); },
+        (41u8)  { pass raw mark(Tok.RParen, 1i64); },
+        (91u8)  { pass raw mark(Tok.LBracket, 1i64); },
+        (93u8)  { pass raw mark(Tok.RBracket, 1i64); },
+        (123u8) { pass raw mark(Tok.LBrace, 1i64); },
+        (125u8) { pass raw mark(Tok.RBrace, 1i64); },
+        (44u8)  { pass raw mark(Tok.Comma, 1i64); },
+        (59u8)  { pass raw mark(Tok.Semi, 1i64); },
+        (63u8)  { pass raw mark(Tok.Question, 1i64); },
+        (126u8) { pass raw mark(Tok.Tilde, 1i64); },
+        (46u8)  { if (d == 46u8 && e == 46u8) { pass raw mark(Tok.Ellipsis, 3i64); } pass raw mark(Tok.Dot, 1i64); },
+        (45u8)  {
+            if (d == 62u8) { pass raw mark(Tok.Arrow, 2i64); }
+            if (d == 45u8) { pass raw mark(Tok.Dec, 2i64); }
+            pass is (eq) : raw mark(Tok.MinusEq, 2i64) : raw mark(Tok.Minus, 1i64);
+        },
+        (43u8)  {
+            if (d == 43u8) { pass raw mark(Tok.Inc, 2i64); }
+            pass is (eq) : raw mark(Tok.PlusEq, 2i64) : raw mark(Tok.Plus, 1i64);
+        },
+        (38u8)  {
+            if (d == 38u8) { pass raw mark(Tok.AndAnd, 2i64); }
+            pass is (eq) : raw mark(Tok.AmpEq, 2i64) : raw mark(Tok.Amp, 1i64);
+        },
+        (124u8) {
+            if (d == 124u8) { pass raw mark(Tok.OrOr, 2i64); }
+            pass is (eq) : raw mark(Tok.PipeEq, 2i64) : raw mark(Tok.Pipe, 1i64);
+        },
+        (42u8)  { pass is (eq) : raw mark(Tok.StarEq, 2i64) : raw mark(Tok.Star, 1i64); },
+        (47u8)  { pass is (eq) : raw mark(Tok.SlashEq, 2i64) : raw mark(Tok.Slash, 1i64); },
+        (94u8)  { pass is (eq) : raw mark(Tok.CaretEq, 2i64) : raw mark(Tok.Caret, 1i64); },
+        (33u8)  { pass is (eq) : raw mark(Tok.NotEq, 2i64) : raw mark(Tok.Bang, 1i64); },
+        (61u8)  { pass is (eq) : raw mark(Tok.EqEq, 2i64) : raw mark(Tok.Eq, 1i64); },
+        (35u8)  { pass is (d == 35u8) : raw mark(Tok.HashHash, 2i64) : raw mark(Tok.Hash, 1i64); },
+        (58u8)  {
+            if (d == 62u8) { pass raw mark(Tok.RBracket, 2i64); }
+            pass is (d == 58u8) : raw mark(Tok.ColonColon, 2i64) : raw mark(Tok.Colon, 1i64);
+        },
+        (37u8)  {
+            if (eq) { pass raw mark(Tok.PercentEq, 2i64); }
+            if (d == 62u8) { pass raw mark(Tok.RBrace, 2i64); }
+            if (d == 58u8) { pass is (e == 37u8 && f == 58u8) : raw mark(Tok.HashHash, 4i64) : raw mark(Tok.Hash, 2i64); }
+            pass raw mark(Tok.Percent, 1i64);
+        },
+        (60u8)  {
+            if (d == 60u8) { pass is (e == 61u8) : raw mark(Tok.ShlEq, 3i64) : raw mark(Tok.Shl, 2i64); }
+            if (eq) { pass raw mark(Tok.Le, 2i64); }
+            if (d == 58u8) { pass raw mark(Tok.LBracket, 2i64); }
+            if (d == 37u8) { pass raw mark(Tok.LBrace, 2i64); }
+            pass raw mark(Tok.Lt, 1i64);
+        },
+        (62u8)  {
+            if (d == 62u8) { pass is (e == 61u8) : raw mark(Tok.ShrEq, 3i64) : raw mark(Tok.Shr, 2i64); }
+            pass is (eq) : raw mark(Tok.Ge, 2i64) : raw mark(Tok.Gt, 1i64);
+        },
+        (*)     { pass raw mark(Tok.Other, 1i64); }
+    }
+};
+
+#[derive(Copy)]
+struct:Blank = { int64:pos; int64:flags; };
+
+// Past the white space and comments. In a directive it stops at the end of the line.
+func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
+    int64:p = from;
+    int64:flags = given;
+    while (true) unbounded {                    // the text ends with a 0
+        uint8:c = s.text[p];
+        if (c == 32u8 || c == 9u8 || c == 11u8 || c == 12u8 || c == 13u8) { p += 1i64; flags |= AFTER_WS; }
+        else if (c == 10u8) {
+            if (s.in_directive) { break; }
+            p += 1i64;
+            flags = AT_BOL;
+        }
+        else if (c == 47u8 && s.text[p + 1i64] == 42u8) {
+            int64:q = p + 2i64;
+            while (q < s.now.stop && !(s.text[q] == 42u8 && s.text[q + 1i64] == 47u8)) decreases s.now.stop - q { q += 1i64; }
+            if (q >= s.now.stop) {
+                drop err(s, raw here(s, p), LEX + 2i64, "this comment is never closed");
+                p = s.now.stop;
+            } else { p = q + 2i64; }
+            flags |= AFTER_WS;
+        }
+        else if (c == 47u8 && s.text[p + 1i64] == 47u8) {
+            while (s.text[p] != 10u8 && p < s.now.stop) decreases s.now.stop - p { p += 1i64; }
+            flags |= AFTER_WS;
+        }
+        else if (c == 0u8 && p < s.now.stop) { p += 1i64; flags |= AFTER_WS; }
+        else { break; }
+    }
+    pass Blank{ pos: p, flags: flags };
+};
+
+// The next token of the text itself. At its end it's an Eof, again and again.
+pub func:lex = Token(Session->:s) never fails {
+    Blank:b = raw skip_blank(s, s.now.pos, is (s.now.bol) : AT_BOL : 0i64);
+    int64:p = b.pos;
+    if (p >= s.now.stop || s.text[p] == 10u8) {
+        s.now.pos = p;
+        s.now.bol = true;
+        pass Token{ kind: is (s.in_directive) : Tok.Newline : Tok.Eof, flags: b.flags, sym: NO_SYM, at: p, len: 0i64, loc: raw here(s, p) };
+    }
+    uint8:c = s.text[p];
+    if (raw starts_name(c)) { pass raw name_token(s, b.flags, p); }
+    if (raw is_digit(c) || c == 46u8 && raw is_digit(s.text[p + 1i64])) { pass raw number_token(s, b.flags, p); }
+    if (c == 34u8 || c == 39u8) { pass raw quoted(s, b.flags, p, p); }
+    if (c == 92u8 && raw universal(s, p) > 0i64) { pass raw name_token(s, b.flags, p); }
+    // A 0 follows the text, so the characters after this one are there to be looked at.
+    uint8:d = s.text[p + 1i64];
+    uint8:e = is (d == 0u8) : 0u8 : s.text[p + 2i64];
+    uint8:f = is (e == 0u8) : 0u8 : s.text[p + 3i64];
+    Mark:m = raw punctuator(c, d, e, f);
+    pass raw made(s, m.kind, b.flags, NO_SYM, p, m.len);
+};
+
+// After #include: `<name>` and `"name"` are read as they are, with no escapes. Anything
+// else is a token as usual.
+pub func:lex_header = Token(Session->:s) never fails {
+    Blank:b = raw skip_blank(s, s.now.pos, 0i64);
+    int64:p = b.pos;
+    uint8:close = 0u8;
+    if (s.text[p] == 60u8) { close = 62u8; }
+    if (s.text[p] == 34u8) { close = 34u8; }
+    if (close != 0u8) {
+        int64:q = p + 1i64;
+        while (s.text[q] != close && s.text[q] != 10u8 && q < s.now.stop) decreases s.now.stop - q { q += 1i64; }
+        if (s.text[q] == close) { pass raw made(s, is (close == 62u8) : Tok.Header : Tok.Str, b.flags, NO_SYM, p, q + 1i64 - p); }
+    }
+    pass raw lex(s);
+};
+
+// Is the next character of the line this one, with nothing before it?
+pub func:next_char_is = bool(Session->:s, uint8:c) never fails { pass s.text[s.now.pos] == c; };
