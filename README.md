@@ -1,19 +1,59 @@
 # ncc
 
-A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick). **Experimental, and not finished:** what works so far is the preprocessor. [roadmap/STAGES.md](roadmap/STAGES.md) says what's next.
+A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick). **Experimental:** it compiles real programs and passes their tests, but it's days old, and nobody else has reviewed it yet.
 
-The aim is C17 with the parts of C23 and GNU C that real programs use, down to building Lua, SQLite and another C compiler. ncc writes LLVM IR, and LLVM 20 makes the program from it.
+It reads C17, much of C23, and the parts of GNU C that real programs use. It writes LLVM IR, and LLVM 20 makes the program from that. It's for 64-bit x86 Linux only.
+
+## Try it
+
+You need git, [LLVM 20](https://github.com/alternative-intelligence-cp/nitpick/blob/main/INSTALL.md), and a C library with its headers (`libc6-dev` on Debian and Ubuntu).
 
 ```sh
-scripts/build.sh src/ncc_core.npk    # makes build/ncc_core
+scripts/build.sh src/ncc_core.npk    # the compiler
+scripts/build.sh src/ncc.npk         # the command, which runs it, LLVM and the linker
+build/ncc -O2 hello.c -o hello
+./hello
 ```
 
-That needs 64-bit x86 Linux, git and [LLVM 20](https://github.com/alternative-intelligence-cp/nitpick/blob/main/INSTALL.md). The first run fetches and builds the pinned Nitpick compiler, about a minute.
+The first build fetches and builds the pinned Nitpick compiler, about a minute. After that both take a few seconds.
 
+`ncc` takes the options that `gcc` and `clang` have for the same things: `-c -S -E -o -O0 … -O3 -I -D -U -L -l -std= -shared -static -fPIC -pthread` and more. So `make CC=/path/to/build/ncc` works for many programs.
+
+## What it does today
+
+| | |
+|---|---|
+| [c-testsuite](https://github.com/c-testsuite/c-testsuite) | 220 of 220, at `-O0` and `-O2` |
+| GCC 13's torture tests (the ones that run) | 1,573 of 1,695. [The rest, with the reason for each](tests/torture_known.txt); Clang 20 refuses or fails more than half of those as well |
+| Lua 5.4.7, LZ4, xxHash, QOI | pass their own tests |
+| SQLite 3.50.4 | gives the same answers as when Clang builds it, and passes its `fuzzcheck` |
+| [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |
+| Structs, calls and `...` | 10,000 random functions, called between ncc's code and Clang's in both directions: no difference |
+| Random programs | 3,000, each run as ncc, Clang and GCC build it. They found one mistake in ncc, now corrected |
+| Broken C | 295 mistakes get the right message on the right line, and of 55,000 files damaged at random, 4 made ncc itself fail. Both causes are corrected |
+
+Programs built by ncc run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. ncc itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
+
+## What it doesn't do
+
+- Complex numbers, vector types (so no `<emmintrin.h>`), `asm goto`, functions inside functions, decimal floating point.
+- Debug information: `-g` is taken and does nothing. Neither do the options that write dependencies (`-MD` and its like) exist yet.
+- `_BitInt` with more than 64 bits.
+- Anything but x86-64 Linux.
+
+It says so when a program needs one of these: it doesn't guess.
+
+## The tests
+
+`scripts/suites.sh` fetches the programs and test suites that aren't ncc's own (once, about 330 MB), and `scripts/test.sh` runs everything that a commit has to pass, in about a minute. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
+
+## More
+
+- [roadmap/STAGES.md](roadmap/STAGES.md): what's done and what's next. [roadmap/CHANGES.md](roadmap/CHANGES.md): what was changed from the plan, and why.
 - [research/](research): the plan, by Gemini, and its second round.
-- [roadmap/](roadmap): what's done, what's next, and what was changed from the plan.
+- [FINDINGS.md](FINDINGS.md): what ncc found out about Nitpick, and about LLVM.
 - [WORKSPACE.md](WORKSPACE.md): the versions of everything.
 
-It's written from the C standard and public documentation. No code comes from another C compiler. Clang and GCC are used to compare with.
+It's written from the C standard, the x86-64 ABI and public documentation. No code comes from another C compiler. Clang and GCC are used to compare with.
 
 Apache-2.0. See [LICENSE](LICENSE).
