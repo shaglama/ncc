@@ -34,6 +34,7 @@ pub struct:Spec = {
     bool:is_constexpr;
     int64:stated;       // the largest _Alignas
     bool:with_auto;     // `auto` was written, and in C23
+    bool:unnamed;       // a struct or union without a tag, written out here
     bool:infer;         // __auto_type, or C23's `auto` with no type
     int64:written;      // how the type was written: a typedef's name
     Attrs:at;
@@ -41,11 +42,14 @@ pub struct:Spec = {
 };
 
 pub func:no_spec = Spec(Loc:loc) never fails {
-    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_constexpr: false, stated: 0i64, with_auto: false, infer: false, written: 0i64, at: raw no_attrs(), loc: loc };
+    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_constexpr: false, stated: 0i64, with_auto: false, unnamed: false, infer: false, written: 0i64, at: raw no_attrs(), loc: loc };
 };
 
 // C17 6.7.5p4: _Alignas can only ask for more than a type has already.
 pub func:check_stated = NIL(Session->:s, Spec->:p, QT:ty, Loc:loc) never fails {
+    if (p.stated != 0i64 && (raw is_function(s, ty) || p.storage == Storage.Typedef || p.storage == Storage.Register)) {
+        pass raw err(s, loc, TYP + 55i64, "_Alignas is for variables and members, and not for this");
+    }
     if (p.stated == 0i64 || raw is_bad(ty) || !(raw is_complete(s, raw innermost(s, ty))) || p.stated >= raw align_of(s, ty)) { pass NIL; }
     pass raw err(s, loc, TYP + 54i64, `a "&{raw type_text(s, ty)}" is aligned to &{raw align_of(s, ty)} bytes, and _Alignas can't make that less`);
 };
@@ -132,7 +136,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
     Spec:p = relay specifiers(s, false);
     if (raw at(s, Tok.Semi) || raw at(s, Tok.RBrace)) {
         // A struct or union with no name: its members are this one's.
-        if (raw is_record(s, p.ty)) {
+        if (raw is_record(s, p.ty) && (p.unnamed || s.opt.ms)) {
             Field:f = Field{
                 m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64 },
                 asked: p.at.d.align, packed: p.at.packed, loc: p.loc };
@@ -258,14 +262,15 @@ func:enum_specifier = QT(Session->:s) {
     }
     bool:has_body = raw at(s, Tok.LBrace);
     if (!has_body && tag.i == 0i64) { relay wrong(s, 5i64, `there should be a tag or "{" here, and not "&{raw spelling(s, s.tok)}"`); }
+    int64:had = s.records.count;
     RecordId:r = raw tagged(s, tag, false, true, has_body || stated.t.i != 0i64 && raw at(s, Tok.Semi), loc);
     int64:t = s.records[r.i].ty.i;
-    if (stated.t.i != 0i64) { drop complete_enum(s, t, stated); }
-    if (!has_body) {
-        // GNU lets one be named before it's written out. It's an int until then.
-        if (!s.types[t].complete) { drop complete_enum(s, t, raw plain(T_UINT)); }
-        pass raw plain(TypeId{ i: t });
+    if (r.i < had && s.records[r.i].complete == s.types[t].complete && stated.t.i != 0i64 && !(s.types[t].complete && raw same(s.types[t].elem, stated))
+        || r.i < had && has_body && stated.t.i == 0i64 && s.types[t].complete && !s.records[r.i].complete) {
+        drop err(s, loc, TYP + 74i64, `"&{raw name_of(s, tag)}" was declared before, and what it's stored as wasn't the same`);
     }
+    if (stated.t.i != 0i64) { drop complete_enum(s, t, stated); }
+    if (!has_body) { pass raw plain(TypeId{ i: t }); }          // GNU lets one be named before it's written out
     if (s.records[r.i].complete) {
         drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has its constants already`);
         r = raw new_record(s, tag, false, true, loc);
@@ -324,6 +329,7 @@ func:enum_specifier = QT(Session->:s) {
         next = next +% 1u128;
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
+    if (s.decls.count == s.records[r.i].first && raw at(s, Tok.RBrace)) { drop err(s, s.tok.loc, SYN + 2i64, "an enum has one constant at least"); }
     relay expect(s, Tok.RBrace, `"," or "}"`);
     s.records[r.i].count = s.decls.count - s.records[r.i].first;
     relay attributes(s, @a);
@@ -469,7 +475,9 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
                 drop advance(s);
                 if (raw accept(s, Tok.LParen)) {
                     if (worded || p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
+                    Loc:within = s.tok.loc;
                     p.ty = relay type_name(s);
+                    if (p.ty.q != 0i64) { drop err(s, within, TYP + 75i64, `"_Atomic( )" takes a type without "const" and the like, and not a "&{raw type_text(s, p.ty)}"`); }
                     relay expect(s, Tok.RParen, `")"`);
                 }
                 q = q | Q_ATOMIC;
@@ -506,7 +514,7 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
                 if (worded || p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
                 if (t.kind == Tok.KwAutoType) { p.infer = true; drop advance(s); worded = true; continue; }
                 if (t.kind == Tok.KwEnum) { p.ty = relay enum_specifier(s); }
-                else if (t.kind == Tok.KwStruct || t.kind == Tok.KwUnion) { p.ty = relay record_specifier(s, @p.at); }
+                else if (t.kind == Tok.KwStruct || t.kind == Tok.KwUnion) { p.ty = relay record_specifier(s, @p.at); p.unnamed = s.records[(raw desc(s, p.ty)).rec.i].tag.i == 0i64; }
                 else { p.ty = relay typeof_specifier(s); }
                 continue;
             },

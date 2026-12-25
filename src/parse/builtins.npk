@@ -469,6 +469,7 @@ func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:co
         int64:v = -1i64;
         pick (b) {
             (Builtin.IsNan) { v = is (r.class == Class.Nan) : 1i64 : 0i64; },
+            (Builtin.Signbit) { v = is (r.neg) : 1i64 : 0i64; },
             (Builtin.IsInf) { v = is (r.class == Class.Infinite) : 1i64 : 0i64; },
             (Builtin.IsFinite) { v = is (r.class == Class.Zero || r.class == Class.Finite) : 1i64 : 0i64; },
             (Builtin.IsInfSign) { v = is (r.class == Class.Infinite) : (is (r.neg) : -2i64 : 1i64) : 0i64; },
@@ -476,6 +477,17 @@ func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:co
         }
         if (v == -2i64) { pass raw int_of(s, -1i64, T_INT, loc); }
         if (v >= 0i64) { pass raw int_of(s, v, T_INT, loc); }
+    }
+    if (count == 2i64 && s.exprs[a.i].op == EOp.Flt && s.exprs[(<-args)[1i64].i].op == EOp.Flt) {
+        ExprId:c = (<-args)[1i64];
+        pick (b) {
+            (Builtin.IsGreater) { pass raw binary(s, EOp.Gt, a, c, loc); },
+            (Builtin.IsGreaterEqual) { pass raw binary(s, EOp.Ge, a, c, loc); },
+            (Builtin.IsLess) { pass raw binary(s, EOp.Lt, a, c, loc); },
+            (Builtin.IsLessEqual) { pass raw binary(s, EOp.Le, a, c, loc); },
+            (Builtin.IsUnordered) { pass raw int_of(s, is ((raw real_of(s, a)).class == Class.Nan || (raw real_of(s, c)).class == Class.Nan) : 1i64 : 0i64, T_INT, loc); },
+            (*) { }
+        }
     }
     pass raw call_builtin(s, b, args, raw plain(T_INT), ty.t, loc);
 };
@@ -496,8 +508,8 @@ func:float_function = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:
 func:with_overflow = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, Loc:loc) {
     relay count_args(s, args, 3i64, 3i64, loc);
     QT:p = raw type_of(s, (<-args)[2i64]);
-    if (!(raw is_integer(s, raw type_of(s, (<-args)[0i64]))) || !(raw is_integer(s, raw type_of(s, (<-args)[1i64]))) || !(raw is_pointer(s, p)) || !(raw is_integer(s, raw elem_of(s, p)))) {
-        drop err(s, loc, TYP + 163i64, "this takes two integers, and a pointer to one");
+    if (!(raw is_integer(s, raw type_of(s, (<-args)[0i64]))) || !(raw is_integer(s, raw type_of(s, (<-args)[1i64]))) || !(raw is_pointer(s, p)) || !(raw is_integer(s, raw elem_of(s, p))) || raw has_q(raw elem_of(s, p), Q_CONST)) {
+        drop err(s, loc, TYP + 163i64, "this takes two integers, and a pointer to one that can be written to");
         fail BadArguments;
     }
     Builtin:which = b;
@@ -514,7 +526,7 @@ func:atomic_target = QT(Session->:s, List<ExprId>->:args, bool:any_type, Loc:loc
     QT:p = raw type_of(s, (<-args)[0i64]);
     if (!(raw is_pointer(s, p))) { drop err(s, loc, TYP + 164i64, "the first argument has to be a pointer"); fail BadArguments; }
     QT:ty = raw unqual(raw elem_of(s, p));
-    int64:size = raw size_of(s, ty);
+    int64:size = is (raw is_complete(s, ty)) : raw size_of(s, ty) : 0i64;
     bool:fits = size == 1i64 || size == 2i64 || size == 4i64 || size == 8i64 || size == 16i64;
     if (!fits || !(raw is_scalar(s, ty)) && !any_type || raw is_array(s, ty)) {
         drop err(s, loc, TYP + 165i64, `ncc has no atomic work on a "&{raw type_text(s, ty)}"`);

@@ -267,6 +267,7 @@ func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, List<Range>->:m
     drop list_truncate(steps, 1i64);
     f.jumped = true;
     bool:first = true;
+    int64:named = 0i64;
     while (raw at(s, Tok.Dot) || raw at(s, Tok.LBracket) || first) unbounded {      // each turn reads one
         if (!first) {
             // Into what the last one named.
@@ -292,6 +293,7 @@ func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, List<Range>->:m
                 high = 0i64;
             }
             (<-steps)[top].next = low;
+            named += 1i64;
             if (high > low) { drop list_push(many, Range{ top: top, low: low, high: high }); }
         }
         else {
@@ -304,9 +306,10 @@ func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, List<Range>->:m
                 fail Syntax;
             }
             if (colon) { pass relay expect(s, Tok.Colon, `":"`); }
+            named += 2i64;
         }
     }
-    discard(raw accept(s, Tok.Eq));             // GNU lets it be left out
+    if (!(raw accept(s, Tok.Eq)) && named != 1i64) { relay wrong(s, 1i64, `there should be "=" before "&{raw spelling(s, s.tok)}"`); }      // GNU lets it be left out after one [ ]
     pass NIL;
 };
 

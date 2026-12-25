@@ -99,10 +99,18 @@ func:number_after = int64(Session->:s, string:a, int64:from) never fails {
 
 // These change what a program means, so doing nothing about them would be wrong.
 func:is_beyond = bool(string:a) never fails {
-    string[13]:known = [
-        "-funsigned-char", "-fshort-enums", "-finstrument-functions", "-fpack-struct", "-fsanitize", "-fopenmp", "-fnested-functions",
-        "-fshort-wchar", "-m32", "-mx32", "-m16", "-mlong-double", "-ftrapv" ];
-    for (int64:i in 0i64...13i64) { if (raw starts(a, known[i])) { pass true; } }
+    string[36]:known = [
+        "-funsigned-char", "-fno-signed-char", "-fshort-enums", "-finstrument-functions", "-fpack-struct", "-fsanitize", "-fopenmp", "-fopenacc",
+        "-fnested-functions", "-fshort-wchar", "-m32", "-mx32", "-m16", "-mlong-double", "-ftrapv", "-funsigned-bitfields", "-fno-signed-bitfields",
+        "-fprofile", "-fcoverage", "-fsplit-stack", "-fno-asm", "-fgnu-tm", "-fblocks", "-mno-sse", "-msoft-float", "-mregparm", "-mrtd", "-mstackrealign",
+        "-fleading-underscore", "-fsingle-precision-constant", "-fpcc-struct-return", "-freg-struct-return", "-fsso-struct", "-fcheck-pointer-bounds",
+        "-fno-dollars-in-identifiers", "-fwide-exec-charset" ];
+    for (int64:i in 0i64...36i64) { if (raw starts(a, known[i])) { pass true; } }
+    if (raw starts(a, "-mcmodel=")) { pass !(raw a.eq("-mcmodel=small")); }
+    if (raw starts(a, "-fexec-charset=") || raw starts(a, "-finput-charset=")) {
+        string:t = raw part(a, is (raw starts(a, "-fe")) : 15i64 : 16i64, a.len);
+        pass !(raw t.eq("utf-8")) && !(raw t.eq("UTF-8")) && !(raw t.eq("utf8")) && !(raw t.eq("UTF8"));
+    }
     pass false;
 };
 
@@ -162,6 +170,13 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); }
         else if (raw a.eq("-fwrapv")) { s.opt.wrapv = true; }
         else if (raw a.eq("-fgnu89-inline")) { s.opt.gnu_inline = true; }
+        else if (raw starts(a, "-fvisibility=")) {
+            s.opt.hides = raw a.eq("-fvisibility=hidden") || raw a.eq("-fvisibility=internal");
+            if (!s.opt.hides && !(raw a.eq("-fvisibility=default"))) { drop complain(s, `ncc doesn't do what "&{a}" asks for`); }
+        }
+        else if (raw a.eq("-mno-red-zone")) { s.opt.no_red_zone = true; }
+        else if (raw a.eq("-mred-zone")) { s.opt.no_red_zone = false; }
+        else if (raw a.eq("-fms-extensions") || raw a.eq("-fplan9-extensions")) { s.opt.ms = true; }
         else if (raw a.eq("-fcommon")) { s.opt.common = true; }
         else if (raw a.eq("-ffreestanding")) { s.opt.freestanding = true; s.opt.no_builtin = true; }
         else if (raw a.eq("-fno-builtin")) { s.opt.no_builtin = true; }

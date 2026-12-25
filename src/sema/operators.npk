@@ -270,8 +270,9 @@ pub func:wrong_pair = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) n
 func:difference = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
     QT:p = raw elem_of(s, raw type_of(s, a));
     QT:q = raw elem_of(s, raw type_of(s, b));
-    if (!(raw compatible(s, raw unqual(p), raw unqual(q)))) {
-        drop warn(s, loc, TYP + 21i64, `these point at different types: "&{raw type_text(s, p)}" and "&{raw type_text(s, q)}"`);
+    if (!(raw compatible(s, raw unqual(p), raw unqual(q))) || raw has_q(p, Q_ATOMIC) != raw has_q(q, Q_ATOMIC)) {
+        drop err(s, loc, TYP + 32i64, `there's no distance between a "&{raw type_text(s, p)}" and a "&{raw type_text(s, q)}"`);
+        pass raw bad_expr(s, loc);
     }
     if (!(raw steps(s, p, loc))) { pass raw bad_expr(s, loc); }
     Expr:e = raw node(EOp.PtrDiff, raw plain(T_LONG), a, b, loc);

@@ -63,8 +63,9 @@ pub fixed int64:MAX_SIZE = 140737488355328i64;      // 2 to the 47th: what a pro
 func:array_suffix = NIL(Session->:s) {
     DOp:op = raw new_op(DOpKind.Array, s.tok.loc);
     drop advance(s);
+    bool:at_least = false;
     while (true) unbounded {                    // each turn reads a word
-        if (raw accept(s, Tok.KwStatic)) { continue; }
+        if (raw accept(s, Tok.KwStatic)) { at_least = true; continue; }
         Attrs:a = raw no_attrs();
         int64:q = relay pointer_words(s, @a);
         if (q == 0i64) { break; }
@@ -97,6 +98,7 @@ func:array_suffix = NIL(Session->:s) {
         }
         else { op.len = VLA_LEN; op.e = e; }
     }
+    else if (at_least) { drop err(s, s.tok.loc, SYN + 23i64, `"static" needs a length after it here`); }
     relay expect(s, Tok.RBracket, `"]"`);
     drop list_push(@s.dops, op);
     pass NIL;
@@ -114,6 +116,7 @@ pub func:adjusted = QT(Session->:s, QT:ty, int64:q) never fails {
 
 func:parameter = DeclId(Session->:s) {
     Spec:p = relay specifiers(s, true);
+    if (p.stated != 0i64) { drop err(s, p.loc, TYP + 55i64, "_Alignas is for variables and members, and not for this"); }
     if (p.storage != Storage.None && p.storage != Storage.Register) { drop err(s, p.loc, SYN + 20i64, `a parameter can be "register", and nothing else of that sort`); }
     int64:first = s.dops.count;
     Attrs:a = raw no_attrs();
@@ -203,7 +206,7 @@ func:parameter_list = NIL(Session->:s, DOp->:op, List<DeclId>->:mine) {
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
     // One `void` without a name means that there are none, even when a typedef says it.
-    if (mine.count == 1i64 && op.proto == Proto.Fixed && raw is_void(s, s.decls[(<-mine)[0i64].i].ty)) { drop list_truncate(mine, 0i64); }
+    if (mine.count == 1i64 && op.proto == Proto.Fixed && raw is_void(s, s.decls[(<-mine)[0i64].i].ty) && s.decls[(<-mine)[0i64].i].ty.q == 0i64) { drop list_truncate(mine, 0i64); }
     for (int64:i in 0i64...mine.count) {
         Decl:v = s.decls[(<-mine)[i].i];
         if (raw is_void(s, v.ty)) {
@@ -296,6 +299,7 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
         pick (op.kind) {
             (DOpKind.Pointer) {
                 QT:p = raw pointer_to(s, ty);
+                if ((op.q & Q_RESTRICT) != 0i64 && raw is_function(s, ty)) { drop err(s, op.loc, TYP + 53i64, `a pointer to a function can't be "restrict"`); }
                 ty = QT{ t: p.t, q: op.q };
             },
             (DOpKind.Array) {

@@ -226,7 +226,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw starts(a, "-O")) {
             w.level = is (a.len == 2i64) : "1" : raw part(a, 2i64, a.len);
             if (raw w.level.eq("g")) { w.level = "1"; }
-            if (raw w.level.eq("fast")) { w.level = "3"; }
+            if (raw w.level.eq("fast") || a.len > 2i64 && a.ptr[2] >= 52u8 && a.ptr[2] <= 57u8) { w.level = "3"; }          // -O9 is as much as there is
             drop list_push(@w.core, move(a));
         }
         else if (raw a.eq("-I") || raw a.eq("-D") || raw a.eq("-U") || raw a.eq("-include") || raw a.eq("-isystem") || raw a.eq("-iquote") || raw a.eq("-idirafter")) {

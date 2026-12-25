@@ -203,6 +203,7 @@ func:rest_of_for = StmtId(Session->:s, Loc:loc) {
     Stmt:st = raw new_stmt(SOp.For, loc);
     if (raw at(s, Tok.LBracket)) { Attrs:a = raw no_attrs(); relay attributes(s, @a); }
     if (raw starts_declaration(s, s.tok)) {
+        if (raw at(s, Tok.KwStatic) || raw at(s, Tok.KwExtern) || raw at(s, Tok.KwTypedef)) { drop err(s, s.tok.loc, SYN + 56i64, "a loop's own variables are only there while it runs"); }
         Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
         relay local_declaration(s, @c);
         st.s1 = c.first;
@@ -256,7 +257,15 @@ func:asm_operand_list = int64(Session->:s, bool:outputs) {
         ExprId:e = relay expression(s);
         relay expect(s, Tok.RParen, `")"`);
         bool:in_memory = false;
-        for (int64:i in 0i64...o.len) { if (s.text[o.at + i] == 109u8) { in_memory = true; } }
+        bool:only_there = true;
+        for (int64:i in 0i64...o.len) {
+            uint8:c = s.text[o.at + i];
+            if (c == 109u8) { in_memory = true; }                                       // "m"
+            else if (c != 37u8 && c != 42u8) { only_there = false; }                    // "%" and "*" ask for nothing
+        }
+        if (!outputs && in_memory && only_there && !s.exprs[e.i].lval && !(raw is_bad_expr(s, e))) {
+            drop err(s, s.exprs[e.i].loc, SYN + 51i64, "an asm wants this in memory, and it's a value that isn't there");
+        }
         o.e = is (outputs || in_memory && s.exprs[e.i].lval) : e : raw value_of(s, e);
         if (outputs && !s.exprs[e.i].lval && !(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "what an asm writes to has to be a thing, not a value"); }
         else if (outputs && raw has_q(raw type_of(s, e), Q_CONST)) { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "an asm can't write to what's const"); }
@@ -278,8 +287,14 @@ pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
     AsmStmt:x = AsmStmt{
         at: 0i64, len: 0i64, first: s.asm_operands.count, outs: 0i64, ins: 0i64, clobbers: s.asm_clobbers.count, clobber_count: 0i64,
         labels: s.asm_labels.count, label_count: 0i64, is_volatile: false, basic: true, loc: loc };
+    bool:inlined = false;
+    bool:jumps = false;
     while (raw at(s, Tok.KwVolatile) || raw at(s, Tok.KwInline) || raw at(s, Tok.KwGoto)) unbounded {
-        if (raw at(s, Tok.KwVolatile)) { x.is_volatile = true; }
+        bool:twice = false;
+        if (raw at(s, Tok.KwVolatile)) { twice = x.is_volatile; x.is_volatile = true; }
+        else if (raw at(s, Tok.KwInline)) { twice = inlined; inlined = true; }
+        else { twice = jumps; jumps = true; }
+        if (twice) { drop err(s, s.tok.loc, SYN + 54i64, `"&{raw spelling(s, s.tok)}" is here twice`); }
         drop advance(s);
     }
     relay expect(s, Tok.LParen, `"("`);
@@ -484,6 +499,10 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
             if (raw accept(s, Tok.Star)) {
                 st.op = SOp.GotoValue;
                 ExprId:e = raw value_of(s, relay expression(s));
+                if (!(raw is_pointer(s, raw type_of(s, e))) && !(raw is_bad_expr(s, e))) {
+                    drop err(s, s.exprs[e.i].loc, TYP + 136i64, `this has to be a label's address, and it's a "&{raw type_text(s, raw type_of(s, e))}"`);
+                    e = raw bad_expr(s, loc);
+                }
                 st.a = raw cast_to(s, e, raw pointer_to(s, raw plain(T_VOID)));
             }
             else {

@@ -137,7 +137,7 @@ func:keep = NIL(Decl->:to, Decl:from) never fails {
     to.common = to.common || from.common;
     if (from.ctor != 0i64) { to.ctor = from.ctor; }
     if (from.dtor != 0i64) { to.dtor = from.dtor; }
-    if (from.visibility != Visibility.Default) { to.visibility = from.visibility; }
+    if (from.visibility != Visibility.Unsaid) { to.visibility = from.visibility; }
     if (from.align > to.align) { to.align = from.align; }
     if (from.section.i != 0i64) { to.section = from.section; }
     if (from.alias.i != 0i64) { to.alias = from.alias; }

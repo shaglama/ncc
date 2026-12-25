@@ -1,10 +1,5 @@
 # mistakes that GCC and Clang see and ncc doesn't
-20010516-1
 20051207-3
-asm-10
-asm-7
-asm-qual-2
-atomic-pr81231
 attr-access-read-only
 attr-access-read-write
 attr-access-write-only
@@ -18,29 +13,16 @@ attr-unavailable-3
 attr-unavailable-4
 attr-unavailable-5
 attr-unavailable-6
-attr-weakref-2
 builtin-arith-overflow-4
-comp-goto-5
-comp-goto-6
-enum-incomplete-4
 gnu2x-attrs-1
-gnu2x-enum-1
-init-desig-obs-1
 noreturn-6
-pointer-arith-1
-pointer-arith-2
-pointer-array-atomic
-pr101171
-pr15698-3
 pr17301-1
 pr29736
 pr40989
-pr67432
 pr81854
 pr82112
 pr87811
 pr87811-2
-pr97932
 pragma-message
 qual-return-3
 redecl-18
@@ -154,7 +136,6 @@ c99-flex-array-7
 c99-flex-array-typedef-3
 c99-flex-array-typedef-5
 c99-flex-array-typedef-7
-c99-fordecl-2
 c99-func-4
 c99-impl-decl-1
 c99-impl-int-1
@@ -200,12 +181,8 @@ nonnull-2
 old-style-prom-3
 ordered-comparison-3
 parse-decl-after-label
-pointer-arith-3
-pointer-arith-4
 pointer-arith-8
-pr14475
 pr15236
-pr18809-1
 pr29521-2
 pr30551-3
 pr30949
@@ -279,7 +256,6 @@ opts-6
 opts-7
 pr107787
 pr113262
-pr15698-8
 pr22231
 pr32370
 pr34088
@@ -335,8 +311,6 @@ strict-flex-array-1
 
 # ncc refuses these, and Clang doesn't
 O16384
-anon-struct-1
-anon-struct-2
 attr-alias-1
 attr-ifunc-1
 attr-ifunc-3

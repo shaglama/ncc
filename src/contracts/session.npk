@@ -38,6 +38,9 @@ pub struct:Options = {
     bool:c94;                   // C90 with the amendment of 1994
     bool:c89;                   // no __STDC_VERSION__
     bool:gnu_inline;            // `inline` as GNU had it before C99
+    bool:hides;                 // -fvisibility=hidden
+    bool:no_red_zone;           // for code that interrupts can stop anywhere, as in a kernel
+    bool:ms;                    // -fms-extensions: a struct with a tag or a typedef's name can be an unnamed member
     bool:common;                // a variable without a value can be in several files
     bool:debug;
     string:folder;              // where ncc was started, for a debugger to find the files
@@ -106,6 +109,9 @@ pub struct:Session = {
     // what #pragma pack says now, 0 for nothing
     int64:pack;
     List<int64>:pack_stack;
+    // and what #pragma GCC visibility does
+    Visibility:shown;
+    List<Visibility>:shown_stack;
 
     // the parser: the token it's at, and those it has looked at beyond that one
     Token:tok;
@@ -171,7 +177,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, c94: false, c89: false, gnu_inline: false, common: false, debug: false, folder: "/", no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
+        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
     };
 };
 
@@ -206,7 +212,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         pool: raw list_init::<Token>(256i64), out: raw list_init::<Token>(256i64), args: raw list_init::<Arg>(32i64),
         has_unread: false, unread: NO_TOKEN, hold: 0i64, collecting: 0i64, carry: 0i64, depth: 0i64, steps: 0i64,
         outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64), blob_at: 0i64, blob_stop: 0i64, blob_comma: false, blob_loc: NO_LOC, digits: 0i64,
-        pack: 0i64, pack_stack: raw list_init::<int64>(4i64),
+        pack: 0i64, pack_stack: raw list_init::<int64>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64),
         tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), nest: 0i64,
         types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),
         records: raw list_init::<Record>(64i64), members: raw list_init::<Member>(256i64), decls: raw list_init::<Decl>(1024i64),

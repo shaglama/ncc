@@ -8,6 +8,7 @@ use "../contracts/c_types.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../contracts/c_tokens.npk".*;
+use "../source/intern.npk".*;
 use "./complex_ops.npk".*;
 use "./convert.npk".*;
 use "./operators.npk".*;
@@ -192,6 +193,61 @@ func:same_place = Truth(Session->:s, Fixed:a, Fixed:b) never fails {
     pass is (apart) : Truth.No : Truth.Unknown;
 };
 
+// A character of the string at `at`, or -1 if that can't be said.
+func:letter = int64(Session->:s, Fixed:at, int64:i) never fails {
+    if (!at.fine || at.minus != 0i64 || at.add + i < 0i64) { pass -1i64; }
+    if (at.base == Base.Str) {
+        StrLit:lit = s.strs[at.n];
+        if (at.add + i >= lit.len) { pass is (at.add + i == lit.len) : 0i64 : -1i64; }
+        pass s.bytes[lit.at + at.add + i] => int64;
+    }
+    if (at.base != Base.Decl || !(raw stays(s, s.decls[at.n], true)) || at.add + i >= raw size_of(s, s.decls[at.n].ty)) { pass -1i64; }
+    Init:in_it = s.inits[s.decls[at.n].image];
+    if (in_it.count > 0i64) { pass -1i64; }                 // there are addresses in it
+    pass raw read_bytes(s, in_it.at, in_it.len, at.add + i, 1i64) =>! int64;
+};
+
+// What a function of the library gives for text that's known now: GCC and Clang take these before the program starts.
+func:library_value = ExprId(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    Expr:f = s.exprs[x.a.i];
+    if (f.op == EOp.AddrOf) { f = s.exprs[f.a.i]; }
+    if (f.op != EOp.Fun || x.count == 0i64) { pass e; }
+    SymId:name = s.decls[f.n].name;
+    ExprId:first = raw settled(s, s.elist[x.n], true);
+    if (x.count == 1i64 && (raw sym_reads(s, name, "abs") || raw sym_reads(s, name, "labs") || raw sym_reads(s, name, "llabs")) && raw is_int(s, first)) {
+        pass is ((s.exprs[first.i].v =>! int128) < 0i128) : raw int_expr(s, 0u128 -% s.exprs[first.i].v, x.ty, x.loc) : first;
+    }
+    Fixed:a = raw fixed_value(s, s.elist[x.n]);
+    if (x.count == 1i64 && raw sym_reads(s, name, "strlen")) {
+        for (int64:i in 0i64...1048576i64) {
+            int64:c = raw letter(s, a, i);
+            if (c == 0i64) { pass raw int_of(s, i, T_ULONG, x.loc); }
+            if (c < 0i64) { pass e; }
+        }
+        pass e;
+    }
+    bool:memory = raw sym_reads(s, name, "memcmp");
+    bool:some = memory || raw sym_reads(s, name, "strncmp");
+    if (!some && !(raw sym_reads(s, name, "strcmp")) || x.count != (is (some) : 3i64 : 2i64)) { pass e; }
+    int64:most = 1048576i64;
+    if (some) {
+        ExprId:n = raw settled(s, s.elist[x.n + 2i64], true);
+        if (!(raw is_int(s, n))) { pass e; }
+        most = raw small_value(s, n);
+        if (most < 0i64 || most > 1048576i64) { pass e; }
+    }
+    Fixed:b = raw fixed_value(s, s.elist[x.n + 1i64]);
+    for (int64:i in 0i64...most) {
+        int64:c = raw letter(s, a, i);
+        int64:d = raw letter(s, b, i);
+        if (c < 0i64 || d < 0i64) { pass e; }
+        if (c != d) { pass raw int_of(s, is (c < d) : -1i64 : 1i64, T_INT, x.loc); }
+        if (c == 0i64 && !memory) { break; }
+    }
+    pass raw int_of(s, 0i64, T_INT, x.loc);
+};
+
 func:number_of = ExprId(Session->:s, uint128:v, QT:ty, Loc:loc) never fails {
     if (!(raw is_float(s, ty))) { pass raw int_expr(s, v, ty, loc); }
     Expr:c = raw node(EOp.Flt, ty, NO_EXPR, NO_EXPR, loc);
@@ -209,6 +265,7 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
             if (x.bi == Builtin.ConstantP) { pass raw int_of(s, 0i64, T_INT, x.loc); }
             if (x.bi == Builtin.ObjectSize) { pass raw int_of(s, is (raw is_int(s, s.elist[x.n + 1i64]) && s.exprs[s.elist[x.n + 1i64].i].v == 2u128) : 0i64 : -1i64, T_ULONG, x.loc); }
         },
+        (EOp.Call) { if (given && !s.opt.no_builtin) { pass raw library_value(s, e); } },
         (EOp.Load) {
             Expr:from = s.exprs[x.a.i];
             if ((from.op == EOp.Var || from.op == EOp.Compound) && (given && s.decls[from.n].given || s.decls[from.n].known)) {
@@ -236,6 +293,11 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
             ExprId:b = raw settled(s, x.b, given);
             if (raw is_known_number(s, a) && raw is_known_number(s, b) && (raw is_complex(s, raw type_of(s, a)) || raw is_complex(s, raw type_of(s, b)))) {
                 pass raw complex_binary(s, x.op, a, b, true, x.loc);
+            }
+            if ((x.op == EOp.Shl || x.op == EOp.Shr) && raw is_int(s, a) && raw is_int(s, b) && raw small_value(s, b) >= raw bits_of(s, x.ty)) {
+                // Too many places. The standard doesn't say what that is, and GCC says it's what comes in from the side.
+                bool:minus_one = x.op == EOp.Shr && !(raw is_unsigned(s, x.ty)) && (s.exprs[a.i].v =>! int128) < 0i128;
+                pass raw int_expr(s, is (minus_one) : ~0u128 : 0u128, x.ty, x.loc);
             }
             if (raw is_constant(s, a) && raw is_constant(s, b)) { pass raw made(s, x.op, a, b, x.ty, x.loc); }
             if ((x.op == EOp.Eq || x.op == EOp.Ne) && raw is_pointer(s, raw type_of(s, a)) && raw is_pointer(s, raw type_of(s, b))) {

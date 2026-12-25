@@ -98,6 +98,7 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
         (Word.Weak, Word.WeakImport) { a.d.weak = true; },
         (Word.Visibility) {
             SymId:v = relay string_argument(s);
+            if (raw sym_reads(s, v, "default")) { a.d.visibility = Visibility.Default; }
             if (raw sym_reads(s, v, "hidden")) { a.d.visibility = Visibility.Hidden; }
             if (raw sym_reads(s, v, "internal")) { a.d.visibility = Visibility.Internal; }
             if (raw sym_reads(s, v, "protected")) { a.d.visibility = Visibility.Protected; }
@@ -212,7 +213,7 @@ pub func:merge_attrs = NIL(Attrs->:to, Attrs->:from) never fails {
     if (from.d.link_name.i != 0i64) { to.d.link_name = from.d.link_name; }
     if (from.d.ctor != 0i64) { to.d.ctor = from.d.ctor; }
     if (from.d.dtor != 0i64) { to.d.dtor = from.d.dtor; }
-    if (from.d.visibility != Visibility.Default) { to.d.visibility = from.d.visibility; }
+    if (from.d.visibility != Visibility.Unsaid) { to.d.visibility = from.d.visibility; }
     to.packed = to.packed || from.packed;
     to.transparent = to.transparent || from.transparent;
     if (from.mode != 0i64) { to.mode = from.mode; }

@@ -198,7 +198,11 @@ func:generic = ExprId(Session->:s, Loc:loc) {
             otherwise = e;
         }
         else {
+            Loc:its = s.tok.loc;
             QT:ty = relay type_name(s);
+            if (raw is_function(s, ty) || !(raw is_complete(s, ty)) && !(raw is_bad(ty))) {
+                drop err(s, its, TYP + 115i64, `no value has the type "&{raw type_text(s, ty)}", so a _Generic can't ask about it`);
+            }
             relay expect(s, Tok.Colon, `":"`);
             ExprId:e = relay assignment(s);
             if (raw compatible(s, ty, asked)) {
@@ -454,6 +458,7 @@ func:postfix = ExprId(Session->:s, ExprId:first) {
                 ExprId:i = relay expression(s);
                 relay expect(s, Tok.RBracket, `"]"`);
                 e = is (raw is_vector(s, raw type_of(s, e))) : raw element(s, e, i, t.loc) : raw target(s, raw binary(s, EOp.Add, e, i, t.loc), t.loc);
+                if (raw is_function(s, raw type_of(s, e))) { drop err(s, t.loc, TYP + 114i64, `there are no elements behind a "&{raw type_text(s, raw pointer_to(s, raw type_of(s, e)))}"`); }
             },
             (Tok.LParen) {
                 drop advance(s);

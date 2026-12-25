@@ -188,6 +188,31 @@ with open(folder + "/types.c", "w") as f:
     f.write("".join(f"v = *({t} *)0;\n" if "(" not in t else f"v = ({t})0;\n" for t in types) + "}\n")
 told = [re.findall(p, run(folder, *c, "-std=gnu17", "-ferror-limit=0", "-c", "types.c", "-o", "no.o")[2]) for c, p in (((NCC,), r' from "(.*?)" to'), (("clang-20",), r"incompatible type '(.*?)'\n"))]
 check("types in messages", len(told[0]) == len(types) and told[0] == told[1], str([x for x in zip(types, *told) if x[1] != x[2]]) + str([len(t) for t in told]))
+# Which names other libraries can see, as Clang has it.
+SEEN = """#pragma GCC visibility push(hidden)
+int a = 1; int f(void) { return a; } extern int g(void); __attribute__((visibility("default"))) int shown = 2;
+#pragma GCC visibility push(default)
+int b = 1; void h(void) { g(); }
+#pragma GCC visibility pop
+static __attribute__((visibility("hidden"))) int s = 5; int *t = &s;
+#pragma GCC visibility pop
+int c = 3; __attribute__((visibility("protected"))) int p = 3; extern int e; int n(void) { return e; }
+"""
+for more in [], ["-fvisibility=hidden"], ["-fvisibility=default"]:
+    told = []
+    for compiler in NCC, "clang-20":
+        typed(SEEN, compiler, "-w", "-fPIC", *more, "-x", "c", "-c", "-", "-o", "seen.o")
+        rows = [line.split() for line in run(folder, "readelf", "-sW", "seen.o")[1].splitlines()]
+        told.append(sorted((r[7], r[5]) for r in rows if len(r) == 8 and r[4] == "GLOBAL"))
+    check("who sees what " + " ".join(more), len(told[0]) >= 11 and told[0] == told[1], str(told))
+# What ncc can't do is refused, and not left out without a word.
+for option in ("-m32", "-funsigned-char", "-fshort-enums", "-fexec-charset=latin1", "-mcmodel=large", "-fsanitize=address", "-fprofile-arcs", "-fpack-struct", "-ftrapv"):
+    code, _, err = typed("int x;\n", NCC, option, "-x", "c", "-c", "-", "-o", "no.o")
+    check(option + " is refused", code != 0 and option in err and not os.path.exists(folder + "/no.o"), err)
+for option in ("-fexec-charset=UTF-8", "-mcmodel=small", "-march=native", "-fstack-protector-strong", "-ffunction-sections", "-O9"):
+    check(option + " is taken", typed("int x;\n", NCC, option, "-x", "c", "-c", "-", "-o", "yes.o")[0] == 0)
+TOP = "int f(int x) { volatile int a[4]; a[x] = 1; return a[0]; }\n"
+check("-mno-red-zone", ["sub" in typed(TOP, NCC, "-O2", *o, "-x", "c", "-S", "-", "-o", "-")[1] for o in ([], ["-mno-red-zone"])] == [False, True])
 check("--version", run(folder, NCC, "--version")[1].startswith("ncc"))
 check("-dumpmachine", run(folder, NCC, "-dumpmachine")[1] == "x86_64-linux-gnu\n")
 shutil.rmtree(folder)

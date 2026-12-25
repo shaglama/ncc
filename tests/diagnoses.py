@@ -17,7 +17,7 @@ TESTS = ROOT + "/build/suites/gcc-tests/gcc/testsuite/gcc.dg"
 NCC = ROOT + "/build/ncc"
 HERE = re.compile(r"x86_64|i\?86|\*-\*-\*|linux|lp64|int32|native|\|\|")
 NOT_HERE = re.compile(r"dg-require-effective-target\s+(\{?\s*)(dfp|lto|int128|vect|ilp32|bitint|offload|size20|tls_run|pie_enabled|powerpc|arm|mips|sparc|label_values_x)")
-KEPT = re.compile(r"-(std=|ansi|D|O|U|funsigned|fsigned|include|trigraphs|fwrapv|fno-common|fcommon|fgnu89|ffree|fno-built|lm|w$|pedantic)")
+KEPT = re.compile(r"-(std=|ansi|D|O|U|funsigned|fsigned|include|trigraphs|fwrapv|fno-common|fcommon|fgnu89|fms-ext|fplan9|ffree|fno-built|lm|w$|pedantic)")
 
 
 def options(text):

@@ -46,7 +46,9 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     v.is_extern = p.storage == Storage.Extern;
     v.only_inline = p.is_inline && p.storage != Storage.Extern;
     v.is_register = p.storage == Storage.Register;
+    if (v.visibility == Visibility.Unsaid && s.scope == 0i64) { v.visibility = s.shown; }
     v.transparent = a.transparent;
+    if (a.weakref && p.storage != Storage.Static && p.storage != Storage.Typedef) { drop err(s, v.loc, TYP + 137i64, `"&{raw name_of(s, v.name)}" is a weakref, so it has to be "static"`); }
     if (a.weakref && v.alias.i != 0i64) {
         // Another name for a function that needn't be there.
         v.link_name = v.alias;
@@ -180,6 +182,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     v.ty = raw sound_type(s, v, true);
     v.defined = true;
     v.is_constexpr = p.is_constexpr;
+    if (p.tls && p.storage == Storage.None) { drop err(s, v.loc, SYN + 65i64, `a thread's own variable has to be "static" or "extern" in a function`); }
     if (p.is_constexpr && !has_value) { drop err(s, v.loc, CEV + 4i64, "a constexpr has to have a value that's known now"); }
     if (p.storage == Storage.Static || p.tls) {
         v.lasting = true;
@@ -356,6 +359,16 @@ func:as_promised = bool(Session->:s, QT:was, QT:new, DOp:op) never fails {
     pass true;
 };
 
+// Is one of the parameters of `op`, written the old way, neither what the prototype `d` said nor what's passed for that?
+func:not_as_said = bool(Session->:s, TypeDesc:d, DOp:op) never fails {
+    for (int64:i in 0i64...op.count) {
+        QT:said = raw unqual(s.params[d.first + i]);
+        QT:here = raw unqual(s.decls[s.pdecls[op.first + i].i].ty);
+        if (!(raw compatible(s, said, here)) && !(raw compatible(s, said, raw default_promoted(s, here)))) { pass true; }
+    }
+    pass false;
+};
+
 func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     Decl:v = given;
     int64:sizes = s.sizes.count;
@@ -368,6 +381,10 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
         TypeDesc:said_so = raw desc(s, s.decls[was.i].ty);
         if (said_so.kind == TKind.Function && said_so.proto == Proto.Fixed && said_so.count != op.count) {
             drop err(s, v.loc, TYP + 43i64, `"&{raw name_of(s, v.name)}" had &{said_so.count} parameters before, and has &{op.count} here`);
+            drop note_first(s, was);
+        }
+        else if (said_so.kind == TKind.Function && said_so.proto == Proto.Fixed && raw not_as_said(s, said_so, op)) {
+            drop err(s, v.loc, TYP + 43i64, `"&{raw name_of(s, v.name)}" was a "&{raw type_text(s, s.decls[was.i].ty)}", and its parameters have other types here`);
             drop note_first(s, was);
         }
     }

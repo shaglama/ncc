@@ -3,6 +3,7 @@
 mod:directives;
 
 use "../../.nitpick/lib/nio.npk".*;
+use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
@@ -450,6 +451,27 @@ func:pack = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+// #pragma GCC visibility push(hidden), and pop
+func:visibility = NIL(Session->:s) never fails {
+    Token:t = raw lex(s);
+    Word:w = raw word_of(s, t);
+    if (w == Word.Pop) {
+        if (s.shown_stack.count > 0i64) { s.shown = raw list_pop(@s.shown_stack); }
+        else { drop warn(s, t.loc, PP + 33i64, "there's no #pragma GCC visibility push for this"); }
+        pass NIL;
+    }
+    Token:open = raw lex(s);
+    string:which = raw spelling(s, raw lex(s));
+    if (w != Word.Push || open.kind != Tok.LParen) { pass raw warn(s, t.loc, PP + 31i64, "this #pragma isn't one that ncc knows, and is ignored"); }
+    drop list_push(@s.shown_stack, s.shown);
+    if (raw which.eq("default")) { s.shown = Visibility.Default; }
+    else if (raw which.eq("hidden")) { s.shown = Visibility.Hidden; }
+    else if (raw which.eq("internal")) { s.shown = Visibility.Internal; }
+    else if (raw which.eq("protected")) { s.shown = Visibility.Protected; }
+    else { drop warn(s, t.loc, PP + 31i64, `"&{which}" is no visibility`); }
+    pass NIL;
+};
+
 // A #pragma, after that word. What isn't known is ignored, as C17 6.10.6 has it.
 func:pragma = NIL(Session->:s) never fails {
     Token:t = raw lex(s);
@@ -464,7 +486,11 @@ func:pragma = NIL(Session->:s) never fails {
             SymId:name = raw named_in_string(s);
             if (name.i != 0i64) { drop pop_macro(s, name); }
         },
-        (Word.Gcc) { if (raw word_of(s, raw lex(s)) == Word.SystemHeader) { s.files[s.now.file.i].system = true; } },
+        (Word.Gcc) {
+            Word:w = raw word_of(s, raw lex(s));
+            if (w == Word.SystemHeader) { s.files[s.now.file.i].system = true; }
+            if (w == Word.Visibility) { drop visibility(s); }
+        },
         (*) { }
     }
     pass NIL;
