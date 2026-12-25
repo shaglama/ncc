@@ -43,6 +43,7 @@ step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other 
 step "sums with complex numbers, against Clang" tests/complex.py $(pick 2000 40000)
 step "macros and #if, against Clang and GCC" tests/random_pp.py $(pick 100 1000)
 step "types in messages, against Clang" tests/type_texts.py $(pick 1000 10000)
+step "what GCC only compiles" tests/compiles.py $(pick 1/12 1/1)
 step "long programs that programs write" tests/long.py $(pick 3000 20000)
 step "which operator goes first, against Clang" tests/precedence.py $(pick 1000 5000)
 step "types beside types, against Clang" tests/type_pairs.py $(pick 3000 40000)

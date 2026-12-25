@@ -95,7 +95,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         drop push_argument(s, @args, v, h);
     }
     if (x.count <= d.count) { c.sig.fixed_count = args.count; }
-    if (d.proto == Proto.Open) { c.sig.fixed_count = 0i64; }
+    if (d.proto == Proto.Open) { c.sig.fixed_count = is (back.way == Way.Memory) : 1i64 : 0i64; }
     c.sig.variadic = d.proto != Proto.Fixed;
     c.sig.ext = back.ext;
     if (s.cir.ins[f].op == IOp.Global) {

@@ -14,7 +14,30 @@ pub struct:TypeNode = { QT:ty; int64:node; };
 #[derive(Copy)]
 pub struct:DeclNode = { int64:decl; int64:node; };
 
+// A step of how a type was written, over the one that `base` is the number of. See sema/written.npk.
+#[derive(Copy)]
+pub enum:WKind = { Name; Pointer; Array; Function; };
+
+#[derive(Copy)]
+pub struct:Written = {
+    WKind:kind;
+    int64:base;
+    int64:first;            // a Name's typedef, or a Function's first parameter in `written_params`
+    int64:count;
+    int64:next;             // the next with the same hash
+};
+
+// The node of a type that was written in a certain way.
+#[derive(Copy)]
+pub struct:WrittenNode = { int64:written; QT:ty; int64:node; int64:next; };
+
 pub struct:DebugState = {
+    List<Written>:written;  // from 1
+    List<int64>:written_heads;
+    List<int64>:written_params;
+    List<WrittenNode>:named;
+    List<int64>:named_heads;
+    bool:for_all;           // the type that's asked for belongs to something outside of functions
     int64:next;             // the next node's number
     List<uint8>:shared;     // the text of the nodes that are for the whole module
     List<uint8>:own;        // and of those that belong to functions
@@ -32,7 +55,9 @@ pub struct:DebugState = {
 
 pub func:blank_debug = DebugState() never fails {
     pass DebugState{
-        next: 20i64, shared: raw list_init::<uint8>(0i64), own: raw list_init::<uint8>(0i64), files: raw list_init::<NamedNode>(0i64),
+        written: raw list_init::<Written>(0i64), written_heads: raw list_init::<int64>(0i64), written_params: raw list_init::<int64>(0i64),
+        named: raw list_init::<WrittenNode>(0i64), named_heads: raw list_init::<int64>(0i64),
+        for_all: false, next: 20i64, shared: raw list_init::<uint8>(0i64), own: raw list_init::<uint8>(0i64), files: raw list_init::<NamedNode>(0i64),
         quals: raw list_init::<TypeNode>(0i64), types: raw list_init::<int64>(0i64), waiting: raw list_init::<TypeNode>(0i64), variables: raw list_init::<int64>(0i64), lengths: raw list_init::<DeclNode>(0i64),
         line: 0i64, column: 0i64, line_scope: 0i64, line_node: 0i64 };
 };

@@ -179,11 +179,18 @@ func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     Real:r = raw real_of(s, e);
     if (to_float) { pass raw float_expr(s, raw quieted(r), ty, x.loc); }
     if (raw number_kind(s, ty) == TKind.Bool) { pass raw int_expr(s, is (r.class == Class.Zero) : 0u128 : 1u128, ty, x.loc); }
-    // One that doesn't fit is undefined, so nothing is worked out here.
     Whole:w = raw to_integer(r);
-    if (!w.fits || raw fitted(s, w.value, ty) != w.value) { pass NO_EXPR; }
-    if (raw is_unsigned(s, ty) && r.neg && w.value != 0u128) { pass NO_EXPR; }
-    pass raw int_expr(s, w.value, ty, x.loc);
+    bool:uns = raw is_unsigned(s, ty);
+    if (w.fits && raw fitted(s, w.value, ty) == w.value && !(uns && r.neg && w.value != 0u128)) { pass raw int_expr(s, w.value, ty, x.loc); }
+    // C leaves open what one that doesn't fit gives. It's the nearest that does, as GCC has it, and 0 for a NaN.
+    drop warn(s, x.loc, TYP + 177i64, `this number doesn't fit in "&{raw type_text(s, ty)}"`);
+    int64:bits = raw size_of(s, ty) * 8i64;
+    uint128:v = 0u128;
+    if (r.class != Class.Nan) {
+        if (uns) { v = is (r.neg) : 0u128 : raw fitted(s, ~0u128, ty); }
+        else { v = is (r.neg) : 0u128 -% (1u128 << ((bits - 1i64) =>! uint128)) : (1u128 << ((bits - 1i64) =>! uint128)) - 1u128; }
+    }
+    pass raw int_expr(s, v, ty, x.loc);
 };
 
 // To or from a complex number, where that needs no work when the program runs: C17 6.3.1.6 and 7. None if it does.

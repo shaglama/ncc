@@ -9,7 +9,7 @@ int f7(void) { return 1 +; }    //~ error SYN-*
 int f8(void) { return @; }      //~ error SYN-*
 int f9(int a b);                //~ error SYN-*
 int f10(void) { for (;;; ) ; }  //~ error SYN-* SYN-*
-struct { int a } s1;            //~ error SYN-*
+struct { int a } s1;            //~ warning SYN-001
 enum { A, , B } s2;             //~ error SYN-*
 int f11(void) { else ; }        //~ error SYN-*
 int = 3;                        //~ error SYN-*

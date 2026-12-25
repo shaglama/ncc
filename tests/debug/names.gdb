@@ -1,0 +1,50 @@
+break names.c:51
+run
+print one
+print u
+print k
+info args
+backtrace
+whatis here
+whatis p
+whatis k
+whatis row
+whatis one
+whatis u
+ptype u
+ptype one
+whatis n
+whatis t
+whatis list
+whatis f
+ptype f
+whatis m
+whatis o
+whatis hue
+ptype hue
+whatis total
+whatis origin
+whatis g
+whatis way
+ptype way
+whatis all
+ptype all
+whatis less
+ptype less
+whatis work
+whatis u.more
+whatis u.how
+whatis u.to_block
+whatis u.deep
+ptype point
+ptype nodes
+ptype cbyte
+ptype table
+whatis u.b.bits
+finish
+break names.c:31
+continue
+info args
+whatis f
+whatis g
+ptype through

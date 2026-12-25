@@ -33,6 +33,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     Decl:v = a.d;
     v.name = d.name;
     v.ty = d.ty;
+    v.written = d.written;
     v.loc = d.loc;
     if (p.at.mode == 0i64 && a.mode != 0i64) { v.ty = raw of_mode(s, d.ty, a.mode); }
     if (lanes != 0i64) { v.ty = raw vector_over(s, v.ty, lanes, d.loc); }
@@ -242,7 +243,7 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c) {
     if (raw accept(s, Tok.Semi)) { pass NIL; }
     while (true) unbounded {                    // each turn reads a declarator
         Attrs:a = raw no_attrs();
-        Declared:d = relay declarator(s, p.ty, true, @a);
+        Declared:d = relay declarator(s, p.ty, p.written, true, @a);
         drop link_sizes(s, c, sizes);
         relay asm_name(s, @a);
         relay attributes(s, @a);
@@ -296,7 +297,7 @@ func:old_parameters = NIL(Session->:s, DOp:op) {
         while (true) unbounded {
             int64:first = s.dops.count;
             Attrs:a = raw no_attrs();
-        Declared:d = relay declarator(s, p.ty, true, @a);
+        Declared:d = relay declarator(s, p.ty, p.written, true, @a);
             bool:found = false;
             for (int64:i in 0i64...op.count) {
                 DeclId:v = s.pdecls[op.first + i];
@@ -305,6 +306,7 @@ func:old_parameters = NIL(Session->:s, DOp:op) {
                 if (s.decls[v.i].ty.t.i != 0i64) { drop err(s, d.loc, TYP + 41i64, `"&{raw name_of(s, d.name)}" is declared twice`); }
                 QT:ty = raw adjusted(s, d.ty, 0i64);
                 s.decls[v.i].ty = ty;
+                s.decls[v.i].written = d.written;
                 s.decls[v.i].is_register = p.storage == Storage.Register;
             }
             if (!found) { drop err(s, d.loc, TYP + 149i64, `"&{raw name_of(s, d.name)}" isn't one of the parameters`); }
@@ -341,6 +343,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:v, DOp:op) {
     }
     s.decls[f.i].defined = true;
     s.decls[f.i].loc = v.loc;
+    s.decls[f.i].written = v.written;
     s.decls[f.i].old_style = op.names_only;
     // This is what the body goes by, whatever was said before.
     QT:said = s.decls[f.i].ty;
@@ -400,7 +403,7 @@ func:external_declaration = NIL(Session->:s) {
     bool:first = true;
     while (true) unbounded {                    // each turn reads a declarator
         Attrs:a = raw no_attrs();
-        Declared:d = relay declarator(s, p.ty, true, @a);
+        Declared:d = relay declarator(s, p.ty, p.written, true, @a);
         relay asm_name(s, @a);
         relay attributes(s, @a);
         Decl:v = raw draft(s, @p, d, @a);

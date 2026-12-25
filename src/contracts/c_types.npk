@@ -97,6 +97,7 @@ pub struct:Member = {
     int64:width;        // a bit-field's, in bits
     int64:bit;          // and its first bit, from `offset`
     int64:align;
+    int64:written;      // how its type was written, for a debugger
 };
 
 pub struct:Record = {

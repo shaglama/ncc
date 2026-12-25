@@ -100,6 +100,15 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     s.cir.here = s.tok.loc;                 // the last }
     if (s.cir.now != 0i64) { drop return_value(s, NO_EXPR); }
     if (s.stopped) { pass NIL; }
+    // A label whose address is taken can be in a part that's never lowered: `1 ? 1 : ({ a: 1; })`.
+    for (int64:i in 1i64...s.labels.count) {
+        if (!s.labels[i].taken) { continue; }
+        int64:b = raw block_of(s, i);
+        if (s.cir.blocks[b].placed) { continue; }
+        drop start_block(s, b);
+        s.cir.blocks[b].taken = true;
+        drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64));
+    }
     drop find_reached(s);
     drop verify(s, f);
     pass raw write_function(s, f, notes);

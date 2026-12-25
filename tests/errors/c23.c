@@ -7,3 +7,4 @@ int one = {
 };
 #embed "c23.c" suffix([1        //~ error PP-061
 #embed "c23.c" limit(-1)        //~ error PP-063
+[[123]] int oddly;             //~ error SYN-003

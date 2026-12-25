@@ -10,6 +10,7 @@ mod:declarator;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
+use "../contracts/debug_state.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
@@ -17,6 +18,7 @@ use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
+use "../sema/written.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./attributes.npk".*;
@@ -32,6 +34,7 @@ pub struct:Declared = {
     Loc:loc;
     int64:first_op;     // its steps, in the session's `dops`: the first is the one next to the name
     int64:op_count;
+    int64:written;      // how it was written
 };
 
 func:pointer_words = int64(Session->:s, Attrs->:a) {
@@ -108,7 +111,7 @@ func:parameter = DeclId(Session->:s) {
     if (p.storage != Storage.None && p.storage != Storage.Register) { drop err(s, p.loc, SYN + 20i64, `a parameter can be "register", and nothing else of that sort`); }
     int64:first = s.dops.count;
     Attrs:a = raw no_attrs();
-    Declared:d = relay declarator(s, p.ty, false, @a);
+    Declared:d = relay declarator(s, p.ty, p.written, false, @a);
     relay attributes(s, @a);
     int64:q = 0i64;
     if (d.op_count > 0i64 && s.dops[first].kind == DOpKind.Array) { q = s.dops[first].q; }
@@ -117,6 +120,7 @@ func:parameter = DeclId(Session->:s) {
     v.kind = DKind.Var;
     v.name = d.name;
     v.ty = raw adjusted(s, d.ty, q);
+    v.written = d.written;
     v.loc = d.loc;
     v.param = true;
     v.defined = true;
@@ -321,12 +325,32 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
     pass ty;
 };
 
-// A declarator on `base`. `named` is whether it has to have a name. The attributes in it go to `a`.
-pub func:declarator = Declared(Session->:s, QT:base, bool:named, Attrs->:a) {
-    Declared:d = Declared{ name: NO_SYM, ty: base, loc: s.tok.loc, first_op: s.dops.count, op_count: 0i64 };
+func:written_with = int64(Session->:s, int64:base, int64:from, int64:count) never fails {
+    int64:w = base;
+    int64:i = from + count;
+    while (i > from) decreases i {
+        i -= 1i64;
+        DOp:op = s.dops[i];
+        pick (op.kind) {
+            (DOpKind.Pointer) { w = raw written_over(s, WKind.Pointer, w); },
+            (DOpKind.Array) { w = raw written_over(s, WKind.Array, w); },
+            (DOpKind.Function) {
+                int64:n = is (op.names_only) : 0i64 : op.count;
+                for (int64:k in 0i64...n) { drop list_push(@s.dbg.written_params, s.decls[s.pdecls[op.first + k].i].written); }
+                w = raw written_function(s, w, n);
+            }
+        }
+    }
+    pass w;
+};
+
+// A declarator on `base`, which was written as `written` says. `named` is whether it has to have a name. The attributes in it go to `a`.
+pub func:declarator = Declared(Session->:s, QT:base, int64:written, bool:named, Attrs->:a) {
+    Declared:d = Declared{ name: NO_SYM, ty: base, loc: s.tok.loc, first_op: s.dops.count, op_count: 0i64, written: 0i64 };
     relay steps_of(s, @d, named, a);
     d.op_count = s.dops.count - d.first_op;
     d.ty = raw apply(s, base, d.first_op, d.op_count);
+    if (s.opt.debug) { d.written = raw written_with(s, written, d.first_op, d.op_count); }
     pass d;
 };
 
@@ -335,7 +359,7 @@ pub func:type_name = QT(Session->:s) {
     Spec:p = relay specifiers(s, false);
     if (p.infer) { relay wrong(s, 15i64, "there's no type here"); }
     Attrs:a = raw no_attrs();
-    Declared:d = relay declarator(s, p.ty, false, @a);
+    Declared:d = relay declarator(s, p.ty, p.written, false, @a);
     drop list_truncate(@s.dops, d.first_op);
     if (a.vector != 0i64) { d.ty = raw vector_over(s, d.ty, a.vector, d.loc); }
     if (d.name.i != 0i64) { drop err(s, d.loc, SYN + 22i64, "a type alone has no name in it"); }

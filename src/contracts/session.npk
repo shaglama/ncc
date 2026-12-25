@@ -232,7 +232,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         tag: NO_SYM, ty: NO_TYPE, is_union: false, is_enum: false, complete: false, packed: false, flexible: false, transparent: false,
         first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM });
     drop list_push(@s.members, Member{
-        name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64 });
+        name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64 });
     drop list_push(@s.decls, BLANK_DECL);
     drop list_push(@s.strs, StrLit{ at: 0i64, len: 0i64, width: 1i64, used: false });
     drop list_push(@s.inits, Init{ at: 0i64, len: 0i64, first: 0i64, count: 0i64 });

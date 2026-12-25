@@ -157,6 +157,7 @@ pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
         QT:one = raw composite(s, o.ty, new.ty);
         s.decls[was.i].ty = one;
     }
+    if (new.defined || new.tentative || s.decls[was.i].written == 0i64) { s.decls[was.i].written = new.written; }
     if (new.linkage == Linkage.Internal && o.linkage != Linkage.Internal) {
         drop err(s, new.loc, TYP + 44i64, `"&{name}" is "static" here, and wasn't before`);
         drop note_first(s, was);

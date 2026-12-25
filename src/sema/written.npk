@@ -1,0 +1,55 @@
+// How a type was written, for a debugger: `uint8_t *` and not `unsigned char *`. To C they're
+// the same, and the rest of ncc only knows the second. So this is kept beside a type, and
+// only with -g: 0 means that it was written with C's own words.
+//
+// It says no more than where the names are. Lengths, qualifiers and everything else come from
+// the type itself, and where the two don't fit together (a parameter that was an array), the
+// type is right.
+
+mod:written;
+
+use "../contracts/c_types.npk".*;
+use "../contracts/debug_state.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+
+fixed int64:HEADS = 4096i64;
+
+func:kept_written = int64(Session->:s, Written:w) never fails {
+    while (s.dbg.written_heads.count < HEADS) decreases HEADS - s.dbg.written_heads.count { drop list_push(@s.dbg.written_heads, 0i64); }
+    int64:kind = is (w.kind == WKind.Name) : 1i64 : (is (w.kind == WKind.Pointer) : 2i64 : (is (w.kind == WKind.Array) : 3i64 : 4i64));
+    int64:h = (w.base % 100000000i64 * 31i64 + w.first % 100000000i64 * 7i64 + kind) % HEADS;
+    int64:i = s.dbg.written_heads[h];
+    // Two functions are never taken for the same: their parameters would have to be compared.
+    while (i != 0i64 && w.kind != WKind.Function) unbounded {       // the chain ends
+        Written:o = s.dbg.written[i];
+        if (o.kind == w.kind && o.base == w.base && o.first == w.first) { pass i; }
+        i = o.next;
+    }
+    if (s.dbg.written.count == 0i64) { drop list_push(@s.dbg.written, w); }     // 0 is none
+    Written:mine = w;
+    mine.next = s.dbg.written_heads[h];
+    drop list_push(@s.dbg.written, mine);
+    s.dbg.written_heads[h] = s.dbg.written.count - 1i64;
+    pass s.dbg.written.count - 1i64;
+};
+
+// The name of a typedef.
+pub func:written_name = int64(Session->:s, DeclId:d) never fails {
+    if (!s.opt.debug) { pass 0i64; }
+    pass raw kept_written(s, Written{ kind: WKind.Name, base: 0i64, first: d.i, count: 0i64, next: 0i64 });
+};
+
+pub func:written_over = int64(Session->:s, WKind:kind, int64:base) never fails {
+    if (base == 0i64) { pass 0i64; }
+    pass raw kept_written(s, Written{ kind: kind, base: base, first: 0i64, count: 0i64, next: 0i64 });
+};
+
+// A function, whose `count` parameters are the last on the list `written_params`.
+pub func:written_function = int64(Session->:s, int64:returns, int64:count) never fails {
+    int64:first = s.dbg.written_params.count - count;
+    bool:some = returns != 0i64;
+    for (int64:i in first...first + count) { if (s.dbg.written_params[i] != 0i64) { some = true; } }
+    if (!some) { drop list_truncate(@s.dbg.written_params, first); pass 0i64; }
+    pass raw kept_written(s, Written{ kind: WKind.Function, base: returns, first: first, count: count, next: 0i64 });
+};

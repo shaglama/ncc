@@ -14,6 +14,7 @@ use "../sema/layout.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
+use "../sema/written.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./attributes.npk".*;
@@ -32,12 +33,13 @@ pub struct:Spec = {
     bool:is_inline;
     bool:is_constexpr;
     bool:infer;         // __auto_type, or C23's `auto` with no type
+    int64:written;      // how the type was written: a typedef's name
     Attrs:at;
     Loc:loc;
 };
 
 func:no_spec = Spec(Loc:loc) never fails {
-    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_constexpr: false, infer: false, at: raw no_attrs(), loc: loc };
+    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_constexpr: false, infer: false, written: 0i64, at: raw no_attrs(), loc: loc };
 };
 
 func:set_storage = NIL(Session->:s, Spec->:p, Storage:which) never fails {
@@ -119,7 +121,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         // A struct or union with no name: its members are this one's.
         if (raw is_record(s, p.ty)) {
             Field:f = Field{
-                m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64 },
+                m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64 },
                 asked: p.at.d.align, packed: p.at.packed, loc: p.loc };
             drop check_member(s, @f, false);
             if (raw is_record(s, f.m.ty) && raw clashes(s, fields, f.m.ty)) { drop err(s, p.loc, TYP + 66i64, "one of these members has a name that's here already"); }
@@ -132,10 +134,10 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
     while (true) unbounded {                    // each turn reads a member
         Loc:loc = s.tok.loc;
         Attrs:a = raw no_attrs();
-        Declared:d = Declared{ name: NO_SYM, ty: p.ty, loc: loc, first_op: 0i64, op_count: 0i64 };
-        if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, true, @a); drop list_truncate(@s.dops, d.first_op); }
+        Declared:d = Declared{ name: NO_SYM, ty: p.ty, loc: loc, first_op: 0i64, op_count: 0i64, written: p.written };
+        if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, p.written, true, @a); drop list_truncate(@s.dops, d.first_op); }
         Field:f = Field{
-            m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64 },
+            m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written },
             asked: 0i64, packed: false, loc: d.loc };
         if (raw accept(s, Tok.Colon)) { relay bit_width(s, @f); }
         relay attributes(s, @a);
@@ -152,6 +154,8 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         drop list_push(fields, f);
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
+    // Everybody else only warns about the last one's.
+    if (raw at(s, Tok.RBrace)) { pass raw warn(s, s.tok.loc, SYN + 1i64, `there should be ";" before "}"`); }
     pass relay expect(s, Tok.Semi, `";"`);
 };
 
@@ -211,6 +215,7 @@ func:record_specifier = QT(Session->:s, Attrs->:_~outer) {
             drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has its members already`);
             r = raw new_record(s, tag, is_union, false, loc);
         }
+        s.records[r.i].loc = loc;
         drop advance(s);
         relay members(s, r, @a);
     }
@@ -251,6 +256,7 @@ func:enum_specifier = QT(Session->:s) {
         r = raw new_record(s, tag, false, true, loc);
         t = s.records[r.i].ty.i;
     }
+    s.records[r.i].loc = loc;
     drop advance(s);
     s.records[r.i].first = s.decls.count;
     uint128:next = 0u128;
@@ -489,6 +495,7 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
                 if (worded || p.ty.t.i != 0i64 || p.infer || !(raw is_type_name(s, t))) { break words; }
                 Decl:d = s.decls[s.syms[t.sym.i].decl.i];
                 p.ty = d.ty;
+                p.written = raw written_name(s, s.syms[t.sym.i].decl);
             },
             (*) { break words; }
         }

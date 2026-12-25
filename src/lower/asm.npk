@@ -165,6 +165,13 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
     pass w;
 };
 
+// What a register takes. A struct as wide as one goes in it as an integer.
+func:asm_machine = int64(Session->:s, QT:ty) never fails {
+    int64:m = raw machine(s, ty);
+    if (m != M_NONE) { pass m; }
+    pick (raw size_of(s, ty)) { (1i64) { pass M_I8; }, (2i64) { pass M_I16; }, (4i64) { pass M_I32; }, (8i64) { pass M_I64; }, (16i64) { pass M_I128; }, (*) { pass M_NONE; } }
+};
+
 pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     AsmStmt:x = s.asms[n];
     string:list = "";
@@ -179,7 +186,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
         AsmOperand:o = s.asm_operands[x.first + i];
         Wanted:w = raw constraint(s, o, true, s.exprs[o.e.i].loc);
         Place:p = raw place_of(s, o.e);
-        int64:m = raw machine(s, p.ty);
+        int64:m = raw asm_machine(s, p.ty);
         if (list.len > 0i64) { list = list + ","; }
         list = list + "=" + w.text;
         if (w.memory || m == M_NONE) {
@@ -190,7 +197,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
         }
         if (w.both) {
             late_list = late_list + `,&{i}`;
-            drop list_push(@late, raw pass_of(raw read_place(s, p), m));
+            drop list_push(@late, raw pass_of(is (raw machine(s, p.ty) == M_NONE) : raw load_m(s, m, p.at, 1i64, false) : raw read_place(s, p), m));
         }
         if (result_count > 0i64) { returns = returns + ", "; }
         returns = returns + raw machine_name(m);
@@ -217,11 +224,13 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
             continue;
         }
         int64:v = raw value(s, is (s.exprs[o.e.i].lval) : raw value_of(s, o.e) : o.e);
+        int64:held = raw asm_machine(s, s.exprs[o.e.i].ty);
+        if (raw machine(s, s.exprs[o.e.i].ty) == M_NONE && held != M_NONE) { v = raw load_m(s, held, v, 1i64, false); }
         // One that's tied to a result has to be as wide.
         if (w.tied) {
             int64:which = (s.text[o.at] => int64) - 48i64;
             if (which >= 0i64 && which < x.outs) {
-                int64:m = raw machine(s, s.exprs[s.asm_operands[x.first + which].e.i].ty);
+                int64:m = raw asm_machine(s, s.exprs[s.asm_operands[x.first + which].e.i].ty);
                 if (raw is_int_m(m) && raw is_int_m(raw type_m(s, v))) { v = raw resized(s, v, m, true); }
             }
         }
@@ -267,8 +276,10 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
 func:keep_results = NIL(Session->:s, int64:r, List<Place>:to) never fails {
     for (int64:i in 0i64...to.count) {
         Place:p = to[i];
-        int64:v = is (to.count == 1i64) : r : raw extract(s, r, i, raw machine(s, p.ty));
-        discard(raw write_place(s, p, v));
+        int64:m = raw asm_machine(s, p.ty);
+        int64:v = is (to.count == 1i64) : r : raw extract(s, r, i, m);
+        if (raw machine(s, p.ty) == M_NONE) { drop store_m(s, p.at, v, 1i64, false); }
+        else { discard(raw write_place(s, p, v)); }
     }
     pass NIL;
 };

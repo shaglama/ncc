@@ -150,10 +150,10 @@ pub func:fill_named_types = NIL(Session->:s) never fails {
     RecordId:r = raw new_record(s, raw intern(s, "__va_list_tag"), false, false, NO_LOC);
     int64:first = s.members.count;
     QT:p = raw pointer_to(s, raw plain(T_VOID));
-    drop list_push(@s.members, Member{ name: raw intern(s, "gp_offset"), ty: raw plain(T_UINT), offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64 });
-    drop list_push(@s.members, Member{ name: raw intern(s, "fp_offset"), ty: raw plain(T_UINT), offset: 4i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64 });
-    drop list_push(@s.members, Member{ name: raw intern(s, "overflow_arg_area"), ty: p, offset: 8i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64 });
-    drop list_push(@s.members, Member{ name: raw intern(s, "reg_save_area"), ty: p, offset: 16i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64 });
+    drop list_push(@s.members, Member{ name: raw intern(s, "gp_offset"), ty: raw plain(T_UINT), offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64, written: 0i64 });
+    drop list_push(@s.members, Member{ name: raw intern(s, "fp_offset"), ty: raw plain(T_UINT), offset: 4i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64, written: 0i64 });
+    drop list_push(@s.members, Member{ name: raw intern(s, "overflow_arg_area"), ty: p, offset: 8i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64, written: 0i64 });
+    drop list_push(@s.members, Member{ name: raw intern(s, "reg_save_area"), ty: p, offset: 16i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64, written: 0i64 });
     s.records[r.i].first = first;
     s.records[r.i].count = 4i64;
     s.records[r.i].complete = true;

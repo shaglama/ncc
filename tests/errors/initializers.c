@@ -18,3 +18,4 @@ struct p p4 = { 1, .x = 2, .y = 3 };
 struct { int a : 3; } b1 = { 9 }; //~ warning TYP-122
 struct later l1 = { 1 };        //~ error TYP-142
 int fine;
+int beyond = 1e30;              //~ warning TYP-177

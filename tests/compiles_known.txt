@@ -1,0 +1,83 @@
+# mistakes that GCC only warns about, or did once: Clang has errors for them too
+20021120-1
+20021120-2
+20060109-1
+20050215-1
+20050215-2
+20050215-3
+20000120-2
+950919-1
+20041119-1
+mipscop-1
+mipscop-2
+mipscop-3
+mipscop-4
+20010903-2
+20011023-1
+nested-3
+pr99324
+20001116-1
+
+# functions written inside others, which Clang doesn't have either
+20010226-1
+20020309-1
+20021204-1
+20030418-1
+20030716-1
+20031011-1
+20040310-1
+20040317-3
+20040323-1
+20050119-1
+20050122-2
+920415-1
+930506-2
+951116-1
+nested-2
+pr21728
+pr27889
+pr35006
+
+# members whose length isn't constant, which Clang doesn't have either
+20010605-1
+20020210-1
+20030224-1
+20050801-2
+920428-4
+920501-16
+nested-1
+pr39394
+pr42956
+pr77754-6
+pr82564
+
+# deeper, or larger, than ncc goes
+limits-pointer
+pr65680
+limits-declparen
+limits-exprparen
+limits-structnest
+
+# void where C wants a value
+pr83547
+pr48767
+
+# instructions of another processor
+920521-1
+920520-1
+
+# Windows' own attributes
+dll
+
+# SSSE3 and later
+pr110386-2
+
+# an attribute that stands before a parameter's type, right after a "("
+20010313-1
+
+# it includes a file of another suite
+pr88347
+
+# a constant that only GCC's optimizer would know
+pr38789
+

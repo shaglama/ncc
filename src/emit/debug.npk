@@ -30,6 +30,14 @@ func:put_in = NIL(List<uint8>->:to, string:t) never fails {
 func:shared = NIL(Session->:s, int64:n, string:t) never fails { pass raw put_in(@s.dbg.shared, `!&{n} = &{t}` + "\n"); };
 func:own = NIL(Session->:s, int64:n, string:t) never fails { pass raw put_in(@s.dbg.own, `!&{n} = &{t}` + "\n"); };
 
+// A list of nodes, straight into the text: it can be a hundred thousand long.
+func:put_list = NIL(Session->:s, int64:n, List<int64>->:nodes, bool:shared_one) never fails {
+    List<uint8>->:to = is (shared_one) : @s.dbg.shared : @s.dbg.own;
+    drop put_in(to, `!&{n} = !{`);
+    for (int64:i in 0i64...nodes.count) { drop put_in(to, (is (i > 0i64) : ", " : "") + raw node((<-nodes)[i])); }
+    pass raw put_in(to, "}\n");
+};
+
 // For a type: one that has a variable in it belongs to the function that the variable is in.
 func:has_length = bool(Session->:s, QT:t) never fails {
     TypeDesc:d = s.types[t.t.i];
@@ -45,7 +53,7 @@ func:has_length = bool(Session->:s, QT:t) never fails {
 };
 
 func:for_type = NIL(Session->:s, QT:t, int64:n, string:words) never fails {
-    if (raw has_length(s, t)) { drop own(s, n, words); } else { drop shared(s, n, words); }
+    if (!s.dbg.for_all && raw has_length(s, t)) { drop own(s, n, words); } else { drop shared(s, n, words); }
     pass NIL;
 };
 
@@ -92,9 +100,16 @@ func:at_words = string(Session->:s, Loc:loc) never fails {
     pass `, file: !&{raw file_node(s, p.name)}, line: &{p.line}`;
 };
 
+// A line can be longer than LLVM can say. Then it's only the line that's told.
+func:place_for = Place(Session->:s, Loc:loc) never fails {
+    Place:p = raw place_of(s, loc);
+    if (p.column > 65535i64) { p.column = 0i64; }
+    pass p;
+};
+
 // `loc` in the scope that's open now.
 pub func:here = int64(Session->:s, Loc:loc, int64:scope) never fails {
-    Place:p = raw place_of(s, loc);
+    Place:p = raw place_for(s, loc);
     if (p.line == s.dbg.line && p.column == s.dbg.column && scope == s.dbg.line_scope) { pass s.dbg.line_node; }
     int64:n = raw new_node(s);
     drop own(s, n, `!DILocation(line: &{p.line}, column: &{p.column}, scope: !&{scope})`);
@@ -124,7 +139,7 @@ func:basic_words = string(Session->:s, TypeDesc:d, QT:t) never fails {
 };
 
 func:member_node = int64(Session->:s, Member:m, int64:of, Loc:loc) never fails {
-    int64:ty = raw type_node(s, m.ty);
+    int64:ty = raw written_node(s, m.written, m.ty);
     int64:n = raw new_node(s);
     int64:size = is (m.is_bits) : m.width : raw size_of(s, m.ty) * 8i64;
     int64:offset = m.offset * 8i64 + (is (m.is_bits) : m.bit : 0i64);
@@ -143,20 +158,20 @@ func:record_text = string(Session->:s, TypeDesc:d, int64:n) never fails {
     string:tag = is (r.is_union) : "DW_TAG_union_type" : "DW_TAG_structure_type";
     string:words = `distinct !DICompositeType(tag: &{tag}, &{raw name_word(s, r.tag)}` + (string_slice(raw at_words(s, r.loc) + ", ", 2i64, (raw at_words(s, r.loc)).len + 2i64) ?| "");
     if (!r.complete) { pass words + "flags: DIFlagFwdDecl)"; }
-    string:list = "";
+    List<int64>:list = raw list_init::<int64>(r.count + 1i64);
     for (int64:i in 0i64...r.count) {
         Member:m = s.members[r.first + i];
         if (m.is_bits && m.name.i == 0i64) { continue; }
-        list = list + (is (list.len > 0i64) : ", " : "") + `!&{raw member_node(s, m, n, r.loc)}`;
+        drop list_push(@list, raw member_node(s, m, n, r.loc));
     }
     int64:all = raw new_node(s);
-    drop shared(s, all, `!{&{list}}`);
+    drop put_list(s, all, @list, true);
     pass words + `size: &{d.size * 8i64}, elements: !&{all})`;
 };
 
 func:enum_text = string(Session->:s, TypeDesc:d) never fails {
     Record:r = s.records[d.rec.i];
-    string:list = "";
+    List<int64>:list = raw list_init::<int64>(r.count + 1i64);
     for (int64:i in r.first...r.first + r.count) {
         Decl:c = s.decls[i];
         if (c.kind != DKind.EnumConst || c.same != d.rec.i) { continue; }
@@ -164,10 +179,10 @@ func:enum_text = string(Session->:s, TypeDesc:d) never fails {
         bool:uns = raw is_unsigned(s, c.ty);
         string:v = is (uns) : `&{(c.v & ((~0u64) => uint128)) =>! uint64}` : `&{(c.v =>! int128) =>! int64}`;
         drop shared(s, n, `!DIEnumerator(&{raw name_word(s, c.name)}value: &{v}&{is (uns) : ", isUnsigned: true" : ""})`);
-        list = list + (is (list.len > 0i64) : ", " : "") + `!&{n}`;
+        drop list_push(@list, n);
     }
     int64:all = raw new_node(s);
-    drop shared(s, all, `!{&{list}}`);
+    drop put_list(s, all, @list, true);
     pass `!DICompositeType(tag: DW_TAG_enumeration_type, &{raw name_word(s, r.tag)}baseType: &{raw node(raw type_node(s, d.elem))}, size: &{d.size * 8i64}, elements: !&{all})`;
 };
 
@@ -181,62 +196,82 @@ func:length_node = int64(Session->:s, DeclId:d) never fails {
 };
 
 // int a[2][3] is one array with two lengths.
-func:array_text = string(Session->:s, QT:t) never fails {
-    string:list = "";
+func:array_text = string(Session->:s, QT:t, int64:written) never fails {
+    List<int64>:list = raw list_init::<int64>(2i64);
     QT:e = t;
+    int64:w = written;
     int64:left = s.types[t.t.i].depth + 1i64;
     bool:is_one = raw is_vector(s, t);
-    while ((raw is_array(s, e) || is_one && e.t.i == t.t.i) && left > 0i64) decreases left {
+    while ((raw is_array(s, e) || is_one && e.t.i == t.t.i) && (e.t.i == t.t.i || (raw step_of(s, w)) != WKind.Name) && left > 0i64) decreases left {
         left -= 1i64;
         TypeDesc:d = raw desc(s, e);
         int64:n = raw new_node(s);
-        string:count = is (d.len == VLA_LEN) : `!&{raw length_node(s, DeclId{ i: s.decls[d.vla.i].same })}` : (is (d.len >= 0i64) : `&{d.len}` : "-1");
+        string:count = is (d.len == VLA_LEN && !s.dbg.for_all) : `!&{raw length_node(s, DeclId{ i: s.decls[d.vla.i].same })}` : (is (d.len >= 0i64) : `&{d.len}` : "-1");
         drop for_type(s, t, n, `!DISubrange(count: &{count})`);
-        list = list + (is (list.len > 0i64) : ", " : "") + `!&{n}`;
+        drop list_push(@list, n);
         e = d.elem;
+        w = is (w == 0i64) : 0i64 : s.dbg.written[w].base;
     }
     int64:all = raw new_node(s);
-    drop for_type(s, t, all, `!{&{list}}`);
+    drop put_list(s, all, @list, s.dbg.for_all || !(raw has_length(s, t)));
     string:size = is (raw is_complete(s, t) && !(raw is_variable(s, t))) : `, size: &{raw size_of(s, t) * 8i64}` : "";
-    pass `!DICompositeType(tag: DW_TAG_array_type, baseType: &{raw node(raw type_node(s, e))}&{size}&{is (is_one) : ", flags: DIFlagVector" : ""}, elements: !&{all})`;
+    pass `!DICompositeType(tag: DW_TAG_array_type, baseType: &{raw node(raw written_node(s, w, e))}&{size}&{is (is_one) : ", flags: DIFlagVector" : ""}, elements: !&{all})`;
 };
 
-func:function_type_text = string(Session->:s, TypeDesc:d, QT:t) never fails {
-    string:list = raw node(raw type_node(s, d.elem));
-    for (int64:i in 0i64...d.count) { list = list + ", " + raw node(raw type_node(s, s.params[d.first + i])); }
-    if (d.proto != Proto.Fixed) { list = list + ", null"; }
+func:function_type_text = string(Session->:s, TypeDesc:d, QT:t, int64:written) never fails {
+    Written:w = Written{ kind: WKind.Function, base: 0i64, first: 0i64, count: 0i64, next: 0i64 };
+    if (written != 0i64) { w = s.dbg.written[written]; }
+    List<int64>:list = raw list_init::<int64>(d.count + 2i64);
+    drop list_push(@list, raw written_node(s, w.base, d.elem));
+    for (int64:i in 0i64...d.count) {
+        int64:one = is (i < w.count) : s.dbg.written_params[w.first + i] : 0i64;
+        drop list_push(@list, raw written_node(s, one, s.params[d.first + i]));
+    }
+    if (d.proto != Proto.Fixed) { drop list_push(@list, 0i64); }
     int64:all = raw new_node(s);
-    drop for_type(s, t, all, `!{&{list}}`);
+    drop put_list(s, all, @list, s.dbg.for_all || !(raw has_length(s, t)));
     pass `!DISubroutineType(types: !&{all})`;
+};
+
+// The one that's said last, of some.
+func:first_word = int64(int64:q) never fails {
+    if ((q & Q_ATOMIC) != 0i64) { pass Q_ATOMIC; }
+    if ((q & Q_RESTRICT) != 0i64) { pass Q_RESTRICT; }
+    if ((q & Q_VOLATILE) != 0i64) { pass Q_VOLATILE; }
+    pass Q_CONST;
+};
+
+func:word_tag = string(int64:one) never fails {
+    if (one == Q_ATOMIC) { pass "DW_TAG_atomic_type"; }
+    if (one == Q_RESTRICT) { pass "DW_TAG_restrict_type"; }
+    pass is (one == Q_VOLATILE) : "DW_TAG_volatile_type" : "DW_TAG_const_type";
 };
 
 func:type_node = int64(Session->:s, QT:t) never fails {
     if (raw is_void(s, t) && (t.q & (Q_CONST | Q_VOLATILE)) == 0i64) { pass 0i64; }
+    // One that has a variable in it isn't kept for others when it's outside of the function.
+    bool:alone = s.dbg.for_all && raw has_length(s, t);
     int64:q = t.q & (Q_CONST | Q_VOLATILE | Q_RESTRICT | Q_ATOMIC);
     if (q != 0i64) {
         // One word at a time, each found again when the same is asked for.
-        for (int64:i in 0i64...s.dbg.quals.count) { if (raw same(s.dbg.quals[i].ty, QT{ t: t.t, q: q })) { pass s.dbg.quals[i].node; } }
-        int64:one = Q_CONST;
-        string:tag = "DW_TAG_const_type";
-        if ((q & Q_VOLATILE) != 0i64) { one = Q_VOLATILE; tag = "DW_TAG_volatile_type"; }
-        if ((q & Q_RESTRICT) != 0i64) { one = Q_RESTRICT; tag = "DW_TAG_restrict_type"; }
-        if ((q & Q_ATOMIC) != 0i64) { one = Q_ATOMIC; tag = "DW_TAG_atomic_type"; }
+        for (int64:i in 0i64...s.dbg.quals.count) { if (!alone && raw same(s.dbg.quals[i].ty, QT{ t: t.t, q: q })) { pass s.dbg.quals[i].node; } }
+        int64:one = raw first_word(q);
         int64:base = raw type_node(s, QT{ t: t.t, q: q & ~one });
         int64:n = raw new_node(s);
-        drop for_type(s, t, n, `!DIDerivedType(tag: &{tag}, baseType: &{raw node(base)})`);
-        drop list_push(@s.dbg.quals, TypeNode{ ty: QT{ t: t.t, q: q }, node: n });
+        drop for_type(s, t, n, `!DIDerivedType(tag: &{raw word_tag(one)}, baseType: &{raw node(base)})`);
+        if (!alone) { drop list_push(@s.dbg.quals, TypeNode{ ty: QT{ t: t.t, q: q }, node: n }); }
         pass n;
     }
     while (s.dbg.types.count <= t.t.i) unbounded { drop list_push(@s.dbg.types, 0i64); }
-    if (s.dbg.types[t.t.i] != 0i64) { pass s.dbg.types[t.t.i]; }
+    if (s.dbg.types[t.t.i] != 0i64 && !alone) { pass s.dbg.types[t.t.i]; }
     TypeDesc:d = raw desc(s, t);
     int64:n = raw new_node(s);
-    s.dbg.types[t.t.i] = n;
+    if (!alone) { s.dbg.types[t.t.i] = n; }
     string:text = "";
     pick (d.kind) {
         (TKind.Pointer) { text = `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: &{raw node(raw type_node(s, d.elem))}, size: 64)`; },
-        (TKind.Array, TKind.Vector) { text = raw array_text(s, raw unqual(t)); },
-        (TKind.Function) { text = raw function_type_text(s, d, t); },
+        (TKind.Array, TKind.Vector) { text = raw array_text(s, raw unqual(t), 0i64); },
+        (TKind.Function) { text = raw function_type_text(s, d, t, 0i64); },
         (TKind.Record, TKind.Enum) {
             // Its members' types can be structs too, in chains of any length, and it can be written
             // out later than this. So it's done at the end.
@@ -249,20 +284,84 @@ func:type_node = int64(Session->:s, QT:t) never fails {
     pass n;
 };
 
+// How the last step was written. Without a typedef's name in it, it's a Function here, which
+// is nothing that any caller asks about.
+func:step_of = WKind(Session->:s, int64:w) never fails { pass is (w == 0i64) : WKind.Function : s.dbg.written[w].kind; };
+
+fixed int64:HEADS = 4096i64;
+
+// The same with the names of typedefs, as the program has them.
+func:written_node = int64(Session->:s, int64:w, QT:t) never fails {
+    if (w == 0i64) { pass raw type_node(s, t); }
+    if (s.dbg.for_all && raw has_length(s, t)) { pass raw new_written_node(s, w, t); }
+    while (s.dbg.named_heads.count < HEADS) decreases HEADS - s.dbg.named_heads.count { drop list_push(@s.dbg.named_heads, 0i64); }
+    if (s.dbg.named.count == 0i64) { drop list_push(@s.dbg.named, WrittenNode{ written: 0i64, ty: NO_QT, node: 0i64, next: 0i64 }); }
+    int64:h = (w % 100000000i64 * 131i64 + t.t.i % 100000000i64 * 7i64 + t.q) % HEADS;
+    int64:i = s.dbg.named_heads[h];
+    while (i != 0i64) unbounded {               // the chain ends
+        WrittenNode:o = s.dbg.named[i];
+        if (o.written == w && raw same(o.ty, t)) { pass o.node; }
+        i = o.next;
+    }
+    int64:n = raw new_written_node(s, w, t);
+    drop list_push(@s.dbg.named, WrittenNode{ written: w, ty: t, node: n, next: s.dbg.named_heads[h] });
+    s.dbg.named_heads[h] = s.dbg.named.count - 1i64;
+    pass n;
+};
+
+func:new_written_node = int64(Session->:s, int64:w, QT:t) never fails {
+    Written:x = s.dbg.written[w];
+    TypeDesc:d = raw desc(s, t);
+    int64:q = t.q & (Q_CONST | Q_VOLATILE | Q_RESTRICT | Q_ATOMIC);
+    if (x.kind == WKind.Name) {
+        Decl:named = s.decls[x.first];
+        TKind:was = (raw desc(s, named.ty)).kind;
+        // `path way = { ... }` has the length that `path` doesn't, and `path p` is a pointer in a list of parameters.
+        if (named.ty.t.i != t.t.i && was == TKind.Array && (d.kind == TKind.Array || d.kind == TKind.Pointer)) { pass raw written_node(s, named.written, t); }
+        if (d.kind == TKind.Pointer && d.elem.t.i == named.ty.t.i && was == TKind.Function && q == 0i64) {
+            int64:to = raw written_node(s, w, d.elem);
+            int64:n = raw new_node(s);
+            drop for_type(s, t, n, `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: &{raw node(to)}, size: 64)`);
+            pass n;
+        }
+        if (named.ty.t.i != t.t.i || (named.ty.q & ~t.q) != 0i64) { pass raw type_node(s, t); }
+        q = q & ~named.ty.q;
+        if (q == 0i64) {
+            int64:base = raw written_node(s, named.written, named.ty);
+            int64:n = raw new_node(s);
+            drop for_type(s, t, n, `!DIDerivedType(tag: DW_TAG_typedef, &{raw name_word(s, named.name)}baseType: &{raw node(base)}&{raw at_words(s, named.loc)})`);
+            pass n;
+        }
+    }
+    if (q != 0i64) {
+        int64:one = raw first_word(q);
+        int64:base = raw written_node(s, w, QT{ t: t.t, q: t.q & ~one });
+        int64:n = raw new_node(s);
+        drop for_type(s, t, n, `!DIDerivedType(tag: &{raw word_tag(one)}, baseType: &{raw node(base)})`);
+        pass n;
+    }
+    string:text = "";
+    if (d.kind == TKind.Pointer) {
+        // A parameter that was written as an array or a function is a pointer to what that has, or to that.
+        int64:to = is (x.kind == WKind.Function) : w : x.base;
+        text = `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: &{raw node(raw written_node(s, to, d.elem))}, size: 64)`;
+    }
+    else if (d.kind == TKind.Array && x.kind == WKind.Array) { text = raw array_text(s, raw unqual(t), w); }
+    else if (d.kind == TKind.Function && x.kind == WKind.Function) { text = raw function_type_text(s, d, t, w); }
+    else { pass raw type_node(s, t); }
+    int64:n = raw new_node(s);
+    drop for_type(s, t, n, text);
+    pass n;
+};
+
 func:finish_types = NIL(Session->:s) never fails {
+    s.dbg.for_all = true;
     int64:i = 0i64;
     while (i < s.dbg.waiting.count) unbounded {         // each turn takes one, and there are only so many types
         QT:t = s.dbg.waiting[i].ty;
         int64:n = s.dbg.waiting[i].node;
         i += 1i64;
         TypeDesc:d = raw desc(s, t);
-        SymId:known = s.records[d.rec.i].known_as;
-        if (s.records[d.rec.i].tag.i == 0i64 && known.i != 0i64) {
-            // It has no name but a typedef's.
-            int64:body = raw new_node(s);
-            drop shared(s, n, `!DIDerivedType(tag: DW_TAG_typedef, &{raw name_word(s, known)}baseType: !&{body}&{raw at_words(s, s.records[d.rec.i].loc)})`);
-            n = body;
-        }
         drop shared(s, n, is (d.kind == TKind.Enum) : raw enum_text(s, d) : raw record_text(s, d, n));
     }
     pass NIL;
@@ -276,10 +375,11 @@ pub func:open_function = int64(Session->:s, DeclId:f) never fails {
     s.dbg.line = 0i64;
     drop list_truncate(@s.dbg.lengths, 0i64);
     int64:n = raw new_node(s);
+    s.cir.function = n;                     // the types of its parameters can have variables in them
     Decl:d = s.decls[f.i];
     Place:p = raw place_of(s, d.loc);
     int64:file = raw file_node(s, p.name);
-    int64:ty = raw type_node(s, d.ty);
+    int64:ty = raw written_node(s, d.written, d.ty);
     int64:none = raw new_node(s);
     drop own(s, none, "!{}");
     string:flags = is ((raw desc(s, d.ty)).proto == Proto.Open) : "" : ", flags: DIFlagPrototyped";
@@ -291,7 +391,7 @@ pub func:open_function = int64(Session->:s, DeclId:f) never fails {
 };
 
 pub func:open_block = int64(Session->:s, Loc:loc, int64:outer) never fails {
-    Place:p = raw place_of(s, loc);
+    Place:p = raw place_for(s, loc);
     int64:n = raw new_node(s);
     drop own(s, n, `distinct !DILexicalBlock(scope: !&{outer}, file: !&{raw file_node(s, p.name)}, line: &{p.line}, column: &{p.column})`);
     pass n;
@@ -303,8 +403,8 @@ pub func:variable_line = string(Session->:s, int64:d, int64:slot, int64:number, 
     if (v.name.i == 0i64) { pass ""; }
     int64:scope = is (v.scope != 0i64) : v.scope : function;
     int64:n = raw new_node(s);
-    string:arg = is (number > 0i64) : `arg: &{number}, ` : "";
-    drop own(s, n, `!DILocalVariable(&{raw name_word(s, v.name)}&{arg}scope: !&{scope}&{raw at_words(s, v.loc)}, type: &{raw node(raw type_node(s, v.ty))})`);
+    string:arg = is (number > 0i64 && number <= 65535i64) : `arg: &{number}, ` : "";
+    drop own(s, n, `!DILocalVariable(&{raw name_word(s, v.name)}&{arg}scope: !&{scope}&{raw at_words(s, v.loc)}, type: &{raw node(raw written_node(s, v.written, v.ty))})`);
     // An array of variable length is where the slot points.
     string:words = is (raw is_variable(s, v.ty)) : "DW_OP_deref" : "";
     pass `    #dbg_declare(ptr %s&{slot}, !&{n}, !DIExpression(&{words}), !&{raw here(s, v.loc, scope)})` + "\n";
@@ -322,11 +422,14 @@ pub func:length_line = string(Session->:s, int64:d, int64:slot, int64:function) 
 // The words after a variable that isn't on the stack.
 pub func:lasting_words = string(Session->:s, int64:d) never fails {
     Decl:v = s.decls[d];
+    s.dbg.for_all = true;
+    int64:ty = raw written_node(s, v.written, v.ty);
+    s.dbg.for_all = false;
     int64:m = raw new_node(s);
     int64:n = raw new_node(s);
     int64:scope = is (v.scope != 0i64 && s.decls[v.owner].needed) : v.scope : UNIT;
     string:local = is (v.linkage == Linkage.Internal) : "true" : "false";
-    drop shared(s, m, `distinct !DIGlobalVariable(&{raw name_word(s, v.name)}scope: !&{scope}&{raw at_words(s, v.loc)}, type: &{raw node(raw type_node(s, v.ty))}, isLocal: &{local}, isDefinition: true)`);
+    drop shared(s, m, `distinct !DIGlobalVariable(&{raw name_word(s, v.name)}scope: !&{scope}&{raw at_words(s, v.loc)}, type: &{raw node(ty)}, isLocal: &{local}, isDefinition: true)`);
     drop shared(s, n, `!DIGlobalVariableExpression(var: !&{m}, expr: !DIExpression())`);
     drop list_push(@s.dbg.variables, n);
     pass `, !dbg !&{n}`;
@@ -338,7 +441,6 @@ pub func:unit_text = string(Session->:s) never fails {
     SymId:main = s.files[s.main_file.i].name;
     int64:file = raw file_node(s, main);
     string:t = `!llvm.dbg.cu = !{!&{UNIT}}` + "\n" + `!&{UNIT} = distinct !DICompileUnit(language: DW_LANG_C11, file: !&{file}, producer: "ncc", isOptimized: &{is (s.opt.optimize) : "true" : "false"}, runtimeVersion: 0, emissionKind: FullDebug, globals: !&{VARIABLES}, splitDebugInlining: false, nameTableKind: None)` + "\n";
-    string:list = "";
-    for (int64:i in 0i64...s.dbg.variables.count) { list = list + (is (i > 0i64) : ", " : "") + `!&{s.dbg.variables[i]}`; }
-    pass t + `!&{VARIABLES} = !{&{list}}` + "\n";
+    drop put_list(s, VARIABLES, @s.dbg.variables, true);
+    pass t;
 };

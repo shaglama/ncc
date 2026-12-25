@@ -306,6 +306,16 @@ pub func:default_promoted = QT(Session->:s, QT:t) never fails {
     pass raw unqual(t);
 };
 
+// GNU's transparent union is passed as its members are, so a declaration with one of those is
+// about the same function: `sendto` is declared like that in many programs.
+func:one_of = bool(Session->:s, QT:u, QT:t) never fails {
+    TypeDesc:d = s.types[u.t.i];
+    if (d.kind != TKind.Record || !s.records[d.rec.i].transparent) { pass false; }
+    Record:r = s.records[d.rec.i];
+    for (int64:i in 0i64...r.count) { if (raw compatible(s, raw unqual(s.members[r.first + i].ty), t)) { pass true; } }
+    pass false;
+};
+
 pub func:compatible = bool(Session->:s, QT:a, QT:b) never fails {
     if ((a.q & ~Q_ALIGN) != (b.q & ~Q_ALIGN)) { pass false; }
     if (a.t.i == b.t.i) { pass true; }
@@ -333,7 +343,9 @@ pub func:compatible = bool(Session->:s, QT:a, QT:b) never fails {
         }
         if (x.proto != y.proto || x.count != y.count) { pass false; }
         for (int64:i in 0i64...x.count) {
-            if (!(raw compatible(s, raw unqual(s.params[x.first + i]), raw unqual(s.params[y.first + i])))) { pass false; }
+            QT:p = raw unqual(s.params[x.first + i]);
+            QT:o = raw unqual(s.params[y.first + i]);
+            if (!(raw compatible(s, p, o)) && !(raw one_of(s, p, o)) && !(raw one_of(s, o, p))) { pass false; }
         }
         pass true;
     }

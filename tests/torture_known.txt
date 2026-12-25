@@ -71,9 +71,6 @@ va-arg-pack-1.c
 # it writes a llabs of its own, and expects a call to it to be the built-in one all the same
 20021127-1.c
 
-# what a conversion gives when the number is too large: C leaves it open, and GCC expects its own answer
-20031003-1.c
-
 # a struct larger than ncc's largest
 991014-1.c
 
