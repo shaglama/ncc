@@ -13,7 +13,7 @@ use "../.nitpick/lib/nproc.npk".*;
 error:Failed;                       // it has been said why
 
 fixed string:VERSION = "ncc 0.1 (experimental), a C compiler written in Nitpick\nTarget: x86_64-linux-gnu";
-fixed string:USAGE = "usage: ncc [options] file...\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  -MD -MMD -M -MM -MF FILE -MT NAME -MP   what the file is made from, for make\n  --target=x86_64-linux-musl   with musl's headers and library\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
+fixed string:USAGE = "usage: ncc [options] file...        (-x c - reads a program from standard input)\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess (with -dM: list the macros there are at the end)\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  -MD -MMD -M -MM -MF FILE -MT NAME -MP   what the file is made from, for make\n  --target=x86_64-linux-musl   with musl's headers and library\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
 
 // --- text ------------------------------------------------------------------------------------------
 
@@ -169,10 +169,13 @@ func:language_of = string(string:path, string:said) never fails {
 
 func:read_words = NIL(Work->:w, cstring[]:argv) {
     int64:i = 1i64;
+    bool:typed = false;         // the program is what's typed in, and nothing says that it's C
     while (i < argv.len) unbounded {                        // each turn reads a word
         string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
         i += 1i64;
-        if (!(raw starts(a, "-")) || raw a.eq("-")) { drop list_push(@w.files, a + ""); drop list_push(@w.kinds, w.language + ""); drop list_push(@w.link, move(a)); continue; }
+        if (!(raw starts(a, "-")) || raw a.eq("-")) {
+            if (raw a.eq("-") && w.language.len == 0i64) { typed = true; }
+            drop list_push(@w.files, a + ""); drop list_push(@w.kinds, w.language + ""); drop list_push(@w.link, move(a)); continue; }
         if (raw a.eq("-c")) { w.stage = Stage.Object; }
         else if (raw a.eq("-S")) { w.stage = Stage.Assembly; }
         else if (raw a.eq("-E")) { w.stage = Stage.Preprocess; drop list_push(@w.core, move(a)); }
@@ -235,6 +238,10 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             if (raw starts(a, "-fno-pi") || raw starts(a, "-fno-PI")) { w.pic = false; w.pie = false; }
             drop list_push(@w.core, move(a));
         }
+    }
+    if (typed) {
+        if (w.stage != Stage.Preprocess) { drop say("ncc: a program from standard input needs -x c before the -"); fail Failed; }
+        for (int64:k in 0i64...w.files.count) { if (raw w.files[k].eq("-") && w.kinds[k].len == 0i64) { w.kinds[k] = "c"; } }
     }
     pass NIL;
 };
@@ -308,6 +315,18 @@ async func:front = NIL(Work->:w, string:path, string:to) {
     for (int64:i in 0i64...w.core.count) { drop list_push(@words, w.core[i] + ""); }
     drop list_push(@words, "-fdebug-compilation-dir=" + raw setting(w, "PWD"));
     drop include_words(w, @words);
+    string:from = path + "";
+    if (raw path.eq("-")) {
+        // What ncc runs has no standard input, so it's put in a file for it.
+        from = w.room + "/stdin.c";
+        Result<string>:typed = read_stdin();
+        if (typed.is_error) { drop say("ncc: standard input can't be read"); fail Failed; }
+        NioW:f = nio_create(to_cstring(from) ?! Failed, NioEnding.Lf) ?! Failed;
+        f.mode = NioMode.Full;
+        nio_put(@f, typed.value) ?! Failed;
+        nio_end(@f) ?! Failed;
+        drop list_push(@words, "--called=<stdin>");
+    }
     if (w.deps) {
         // The rule is for what comes of the file, and it goes beside that.
         string:made = raw named_after(path, ".o");
@@ -328,7 +347,7 @@ async func:front = NIL(Work->:w, string:path, string:to) {
     if (w.shared && !w.pic) { drop list_push(@words, "-fPIC"); }
     if (!w.pie && !w.pic && !w.shared) { drop list_push(@words, "-fno-pic"); }
     if (to.len > 0i64) { drop list_push(@words, "-o"); drop list_push(@words, to + ""); }
-    drop list_push(@words, path + "");
+    drop list_push(@words, move(from));
     pass relay await run(w, w.home + "/ncc_core", @words);
 };
 

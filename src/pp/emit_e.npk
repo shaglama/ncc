@@ -6,6 +6,7 @@ use "../../.nitpick/lib/nio.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
 use "./macro_expand.npk".*;
@@ -29,6 +30,39 @@ func:would_join = bool(Session->:s, Token:a, Token:b) never fails {
         || x == 58u8 || x == 42u8 || x == 33u8 || x == 94u8;
     bool:py = y == x || y == 61u8 || y == 62u8 || y == 58u8 || y == 37u8 || y == 42u8;
     pass px && py;
+};
+
+// What -dM writes in place of the text: every macro there is at the end of it.
+pub func:emit_macros = NIL(Session->:s, NioW->:out) {
+    while ((raw pp_next(s)).kind != Tok.Eof) unbounded { }           // the file ends
+    for (int64:i in 1i64...s.syms.count) {
+        MacroId:id = s.syms[i].macro_id;
+        if (id.i == 0i64 || s.macros[id.i].special != Special.Ordinary) { continue; }
+        Macro:m = s.macros[id.i];
+        relay nio_put(out, "#define " + raw name_of(s, m.name));
+        if (m.is_function) {
+            relay nio_put(out, "(");
+            for (int64:k in 0i64...m.params) {
+                if (k > 0i64) { relay nio_put(out, ","); }
+                bool:rest = m.variadic && k == m.params - 1i64;
+                if (!rest || m.gnu_rest) { relay nio_put(out, raw name_of(s, s.macro_params[m.first_param + k])); }
+                if (rest) { relay nio_put(out, "..."); }
+            }
+            relay nio_put(out, ")");
+        }
+        relay nio_put(out, " ");
+        for (int64:k in 0i64...m.count) {
+            Token:t = s.macro_body[m.first + k];
+            bool:pasted = k > 0i64 && (s.macro_body[m.first + k - 1i64].flags & PASTE_LEFT) != 0i64;
+            if ((t.flags & AFTER_WS) != 0i64 && !pasted) { relay nio_put(out, " "); }
+            if ((t.flags & STRINGIFY) != 0i64) { relay nio_put(out, "#"); }
+            relay nio_put(out, raw text_of(s, t.at, t.len));
+            if (t.kind == Tok.VaOpt) { relay nio_put(out, "("); }
+            if ((t.flags & PASTE_LEFT) != 0i64) { relay nio_put(out, " ## "); }
+        }
+        relay nio_put(out, "\n");
+    }
+    pass NIL;
 };
 
 pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {

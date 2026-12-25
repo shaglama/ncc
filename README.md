@@ -35,7 +35,7 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | Proofs | [Z3 proves](tests/proofs.py) that every operator on every pair of C's integer types gives what the standard says, for all values, and that 6,720 writes to bit-fields and packed members leave the same memory as Clang's code. Of ncc's own arithmetic for `float` and `double` constants, comparing and converting are proved, and adding, multiplying and dividing aren't yet |
 | Debugging | gdb says the same of ncc's programs as of Clang's, word for word, in [two long talks](tests/debug) about lines, scopes, variables and types |
 | [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads ncc's code. Its own 436 tests in C have the right answers, but for two where [ncc's code says more or less than Clang's](tests/nikos.py) |
-| Broken C | 296 mistakes get the right message on the right line, and of 55,000 files damaged at random, 4 made ncc itself fail. Both causes are corrected |
+| Broken C | 312 mistakes get the right message on the right line, and of 55,000 files damaged at random, 4 made ncc itself fail. Both causes are corrected |
 
 Programs built by ncc run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. ncc itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
 

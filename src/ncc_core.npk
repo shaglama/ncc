@@ -27,9 +27,11 @@ fixed string:USAGE = "usage: ncc_core [-E | -fsyntax-only] [-o FILE] [-std=c17|g
 
 struct:Job = {
     bool:only_pp;
+    bool:only_macros;           // -dM
     bool:only_check;
     bool:marks;                 // -E says where lines come from
     string:input;
+    string:called;              // its name in messages, when that's another
     string:output;
     string:deps;                // the file that says what this one is made from, or nothing
     string:deps_for;            // and what it says that of
@@ -138,6 +140,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             continue;
         }
         if (raw a.eq("-E")) { job.only_pp = true; }
+        else if (raw a.eq("-dM")) { job.only_macros = true; }
+        else if (raw starts(a, "--called=")) { job.called = raw part(a, 9i64, a.len); }
         else if (raw starts(a, "--deps=")) { job.deps = raw part(a, 7i64, a.len); }
         else if (raw starts(a, "--deps-for=")) { job.deps_for = raw part(a, 11i64, a.len); }
         else if (raw a.eq("--deps-own")) { job.deps_own = true; }
@@ -197,7 +201,7 @@ func:start = NIL(Session->:s, Job->:job) never fails {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_check: false, marks: true, input: "", output: "", deps: "", deps_for: "", deps_own: false, deps_phony: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", deps_own: false, deps_phony: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.input.len == 0i64) {
         nio_line(@s.err, USAGE) ?! CannotWrite;
@@ -219,7 +223,7 @@ func:main = int32(cstring[]:argv) {
         // They come first, and the file still starts at line 1.
         content = lines + "#line 1\n" + content;
     }
-    SymId:name = raw intern(@s, job.input);
+    SymId:name = raw intern(@s, is (job.called.len > 0i64) : job.called + "" : job.input + "");
     s.opt.keep_pragmas = job.only_pp;
     drop start_main(@s, raw add_file(@s, name, name, content, -1i64, false, NO_LOC));
     if (!job.only_pp) {
@@ -233,7 +237,8 @@ func:main = int32(cstring[]:argv) {
         if (job.deps_only) { job.output = "/dev/null"; }
         NioW:out = is (job.output.len == 0i64 || raw job.output.eq("-")) : raw nio_stdout() : nio_create(to_cstring(job.output) ?! CannotWrite, NioEnding.Lf) ?! CannotWrite;
         out.mode = NioMode.Full;
-        if (job.only_pp) { emit_preprocessed(@s, @out, job.marks) ?! CannotWrite; } else { write_module(@s, @out) ?! CannotWrite; }
+        if (job.only_pp && job.only_macros) { emit_macros(@s, @out) ?! CannotWrite; }
+        else if (job.only_pp) { emit_preprocessed(@s, @out, job.marks) ?! CannotWrite; } else { write_module(@s, @out) ?! CannotWrite; }
         nio_end(@out) ?! CannotWrite;
     }
     if (job.deps.len > 0i64 && s.errors == 0i64) {

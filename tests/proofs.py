@@ -11,8 +11,9 @@ bits       Bit-fields and packed members: after a write and a read, ncc's code a
 floats     The arithmetic that ncc does itself, when it works out constants: `float` and
            `double` numbers compared, and turned into each other and into whole numbers,
            against Z3's own idea of IEEE 754.
-hard       The same for adding, multiplying and dividing. Z3 hasn't answered these yet, in
-           20 minutes each, so they're only asked by name. (tests/softfloat.py tries a million.)
+hard       The same for adding, multiplying and dividing. Z3 had no answer for one `float`
+           addition after 25 minutes, so these are only asked by name. What's known of them
+           is what tests/softfloat.py tries, against Clang.
 
 A proof needs z3's Python package. It says something of ncc's code before LLVM changes it:
 LLVM is trusted with the rest.

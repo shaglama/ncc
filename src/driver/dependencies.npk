@@ -33,7 +33,7 @@ pub func:dependencies = string(Session->:s, string:target, bool:own, bool:phony)
         if (i == 0i64 || own && s.files[i].system) { continue; }
         int64:path = s.files[i].path.i;
         string:name = raw name_of(s, s.files[i].path);
-        if (raw name.eq("<built-in>") || raw name.eq("<command line>")) { continue; }
+        if (raw name.eq("<built-in>") || raw name.eq("<command line>") || raw name.eq("<stdin>")) { continue; }
         bool:again = false;
         for (int64:j in 0i64...seen.count) { if (seen[j] == path) { again = true; } }
         if (again) { continue; }

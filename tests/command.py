@@ -100,6 +100,33 @@ with open(folder + "/s.S", "w") as f:
 code, out, err = run(folder, NCC, "-E", "-P", "s.S")
 theirs = run(folder, "clang-20", "-E", "-P", "s.S")[1]
 check("-E of assembly", out.split() == theirs.split(), f"{out!r}, and Clang {theirs!r}")
+# A program from standard input, and the macros that -dM lists.
+def typed(text, *words, cwd=folder):
+    r = subprocess.run(words, cwd=cwd, input=text, capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout, r.stderr
+
+
+code, out, err = typed('#include "sub/c.h"\nint main(void) { return __LINE__ + 5; }\n', NCC, "-x", "c", "-", "-o", "from-stdin")
+check("-x c -", code == 0 and run(folder, "./from-stdin")[0] == 7, err[:200])
+code, out, err = typed("int x = y;\n", NCC, "-c", "-xc", "-", "-o", "no.o")
+check("a mistake in -", code == 1 and err.startswith("<stdin>:1:9: error: ") and not os.path.exists(folder + "/no.o"), err[:200])
+code, out, err = typed("int x;\n", NCC, "-c", "-")
+check("- alone", code == 2 and "-x c" in err, err[:200])
+check("-MM -", typed('#include "b h.h"\n', NCC, "-E", "-MM", "-")[1] == typed('#include "b h.h"\n', "clang-20", "-E", "-MM", "-")[1])
+macros = """#define a(x, y...) #x y ## x  #y
+#define b( x , ... ) __VA_OPT__( (x) , ) x+ +x ## __VA_ARGS__ ## 3 "a  b" /* c */ z
+#define c() (1)
+#define d -1
+#define e
+#define f(x) f (x)
+#define f2(...) , ## __VA_ARGS__
+#define g 1
+#undef g
+#define A B
+"""
+told = [sorted(line.rstrip() for line in typed(macros, c, "-E", "-dM", "-")[1].split("\n") if re.match(r"#define ([a-z]\d?|A)\b", line)) for c in (NCC, "clang-20")]
+check("-dM", told[0] == told[1] and len(told[0]) == 8, f"\n  ncc   {told[0]}\n  Clang {told[1]}")
+check("-dM of nothing", "#define __x86_64__ 1\n" in typed("", NCC, "-E", "-dM", "-")[1])
 for limit, fine in (("999999999", True), ("1000000000", False), ("", False), ("1x", False), ("0", True)):
     code, out, err = run(folder, NCC, "-c", "o.c", "-ferror-limit=" + limit)
     check("-ferror-limit=" + limit, (code == 0) == fine and (fine or "needs a number" in err), err[:200])
