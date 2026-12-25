@@ -32,6 +32,9 @@ void tests(int n, register int r)
     ip = &3;                    //~ error TYP-017
     ip = &n++;                  //~ error TYP-017
     ip = &s.b;                  //~ error TYP-018
+    ip = (int *)sizeof s.b;     //~ error TYP-111
+    ip = (int *)_Alignof(s.b);  //~ error TYP-111
+    ip = (int *)__builtin_offsetof(__typeof__(s), b); //~ error TYP-018
     ip = &r;                    //~ error TYP-019
     n = ip == cp;               //~ warning TYP-021
     n = ip == 5;                //~ warning TYP-022

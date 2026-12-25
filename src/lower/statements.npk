@@ -66,7 +66,7 @@ func:needs_undo = bool(Session->:s, int64:d) never fails {
 
 // Which thing is around each label, before any goto needs to know. The walk is the one
 // that lowering does. The answer is what's around whatever comes after.
-func:place_labels = int64(Session->:s, StmtId:first, int64:around) never fails {
+pub func:place_labels = int64(Session->:s, StmtId:first, int64:around) never fails {
     int64:now = around;
     StmtId:i = first;
     while (i.i != 0i64) unbounded {             // the chain ends

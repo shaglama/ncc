@@ -44,6 +44,7 @@ step "sums with complex numbers, against Clang" tests/complex.py $(pick 2000 400
 step "macros and #if, against Clang and GCC" tests/random_pp.py $(pick 100 1000)
 step "types beside types, against Clang" tests/type_pairs.py $(pick 3000 40000)
 step "SSE and SSE2, against Clang" tests/sse.py $(pick 4 30)
+step "every way out of a block, against Clang and GCC" tests/leaving.py $(pick 150 1500)
 step "work with vectors, against Clang" tests/vectors.py $(pick 2000 40000)
 step "how far things are promised to be aligned, against Clang" tests/aligned.py $(pick 2000 20000)
 step "what gdb sees, against Clang" tests/debug.py

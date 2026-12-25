@@ -67,6 +67,7 @@ TESTS = [
     ("vectors", 60, "tests/vectors.py 1000"),
     ("macros", 60, "tests/random_pp.py 60"),
     ("SSE", 60, "tests/sse.py 2"),
+    ("ways out", 60, "tests/leaving.py 100"),
     ("types", 60, "tests/type_pairs.py 2000"),
     ("random programs", 90, "tests/random_c.py 30 -j 1"),
     ("the debugger", 60, "tests/debug.py"),

@@ -189,6 +189,7 @@ pub func:fill_keywords = NIL(Session->:s) never fails {
     drop key(s, "__alignof", Tok.KwAlignof); drop key(s, "__alignof__", Tok.KwAlignof); drop key(s, "__asm", Tok.KwAsm);
     drop key(s, "__asm__", Tok.KwAsm); drop key(s, "__attribute", Tok.KwAttribute); drop key(s, "__attribute__", Tok.KwAttribute);
     drop key(s, "__extension__", Tok.KwExtension); drop key(s, "__thread", Tok.KwThreadLocal); drop key(s, "__int128", Tok.KwInt128);
+    drop key(s, "__float128", Tok.KwFloat128);
     drop key(s, "__int128_t", Tok.KwInt128); drop key(s, "__label__", Tok.KwLabel); drop key(s, "__auto_type", Tok.KwAutoType);
     drop key(s, "__func__", Tok.KwFuncName); drop key(s, "__FUNCTION__", Tok.KwFuncName); drop key(s, "__PRETTY_FUNCTION__", Tok.KwFuncName);
     drop key(s, "__complex__", Tok.KwComplex); drop key(s, "__complex", Tok.KwComplex);

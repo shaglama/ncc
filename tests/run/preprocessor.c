@@ -90,6 +90,7 @@ ned"); /* a // b */ puts("after"); // /* not \
 0 #else
     puts("not this");
 #endif
+#ident "which one it is"
 #if __has_include("included.h") && !__has_include(<no/such.h>)
     puts("there");
 #endif

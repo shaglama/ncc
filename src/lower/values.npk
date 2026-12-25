@@ -535,6 +535,7 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
         (EOp.Call) { pass raw call(s, x); },
         (EOp.StmtExpr) {
             int64:outer = s.cir.undo_now;
+            discard(raw place_labels(s, s.stmts[x.n].s1, outer));       // the walk over the function's doesn't come here
             drop statements(s, s.stmts[x.n].s1);
             int64:v = is (x.a.i != 0i64) : raw value(s, x.a) : 0i64;
             drop undo_to(s, outer);
