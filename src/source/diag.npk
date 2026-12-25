@@ -28,14 +28,15 @@ func:three_digits = string(int64:n) never fails {
 };
 
 func:show_line = NIL(Session->:s, Place:p) {
-    int64:at = s.files[p.file.i].at + p.line_start;
+    // Up to the end of the line; of a long line, 200 characters around the place.
+    int64:skipped = is (p.column > 180i64) : p.column - 100i64 : 0i64;
+    int64:at = s.files[p.file.i].at + p.line_start + skipped;
     int64:n = 0i64;
-    // Up to the end of the line; a line longer than 200 is cut.
     while (n < 200i64 && s.text[at + n] != 10u8 && s.text[at + n] != 0u8) decreases 200i64 - n { n += 1i64; }
     relay nio_line(@s.err, `&{raw padded(p.line, 6i64)} | &{raw text_of(s, at, n)}`);
     string:under = "       | ";
     int64:i = 0i64;
-    while (i < p.column - 1i64 && i < n) decreases n - i {
+    while (i < p.column - 1i64 - skipped && i < n) decreases n - i {
         under = under + (is (s.text[at + i] == 9u8) : "\t" : " ");
         i += 1i64;
     }

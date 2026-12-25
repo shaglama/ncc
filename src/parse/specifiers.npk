@@ -256,6 +256,11 @@ func:enum_specifier = QT(Session->:s) {
     QT:last = is (stated.t.i != 0i64) : stated : raw plain(T_INT);
     while (!(raw at(s, Tok.RBrace))) unbounded {            // each turn reads a constant
         Loc:at_name = s.tok.loc;
+        if (!(raw at(s, Tok.Ident))) {
+            drop err(s, at_name, SYN + 2i64, `there should be the name of a constant here, and not "&{raw spelling(s, s.tok)}"`);
+            while (!(raw at(s, Tok.RBrace)) && !(raw at(s, Tok.Eof))) unbounded { drop advance(s); }        // the file ends
+            break;
+        }
         SymId:name = relay expect_name(s, "the name of a constant");
         Attrs:mine = raw no_attrs();
         relay attributes(s, @mine);

@@ -1,0 +1,13 @@
+// Constraints that ncc doesn't know, which are looked at last.
+int f(int n)
+{
+    asm("" : "=!"(n));          //~ error SYN-091
+    asm("" : "=r"(n) : "?"(n)); //~ error SYN-091
+    asm("" : "=r"(n));
+    asm("" : "=i"(n));          //~ error SYN-091
+    asm("" : : "i"(n));         //~ error SYN-093
+    asm("%1" : "=r"(n));        //~ error SYN-094
+    asm("%[m]" : [n] "=r"(n));  //~ error SYN-094
+    asm("%[n]" : [n] "=r"(n));
+    return n;
+}

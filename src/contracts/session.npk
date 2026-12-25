@@ -33,6 +33,7 @@ pub struct:Options = {
     bool:pie;                   // and it's for a program
     bool:optimize;              // something after ncc will: only __OPTIMIZE__ tells
     bool:wrapv;                 // signed arithmetic goes round
+    bool:common;                // a variable without a value can be in several files
     bool:debug;
     bool:no_builtin;            // a function called memcpy can be anyone's
     string:date;                // what __DATE__ and __TIME__ say
@@ -149,7 +150,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, debug: false, no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
+        wrapv: false, common: false, debug: false, no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
     };
 };
 

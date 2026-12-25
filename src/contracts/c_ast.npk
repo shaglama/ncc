@@ -278,6 +278,7 @@ pub struct:AsmStmt = {
     int64:label_count;
     bool:is_volatile;
     bool:basic;         // no colons: `%` means itself
+    Loc:loc;
 };
 
 // A library function that __builtin_NAME stands for. In `kinds` is a letter for what it

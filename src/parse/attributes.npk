@@ -67,7 +67,7 @@ func:mode_size = NIL(Session->:s, Attrs->:a, SymId:name) never fails {
     if (raw sym_reads(s, name, "SI") || raw sym_reads(s, name, "__SI__") || raw sym_reads(s, name, "SF") || raw sym_reads(s, name, "__SF__")) { a.mode = 4i64; }
     if (raw sym_reads(s, name, "DI") || raw sym_reads(s, name, "__DI__") || raw sym_reads(s, name, "DF") || raw sym_reads(s, name, "__DF__") || raw sym_reads(s, name, "word") || raw sym_reads(s, name, "__word__") || raw sym_reads(s, name, "pointer") || raw sym_reads(s, name, "__pointer__")) { a.mode = 8i64; }
     if (raw sym_reads(s, name, "TI") || raw sym_reads(s, name, "__TI__") || raw sym_reads(s, name, "XF") || raw sym_reads(s, name, "__XF__")) { a.mode = 16i64; }
-    if (a.mode == 0i64) { drop warn(s, s.tok.loc, TYP + 51i64, `ncc doesn't know the mode "&{t}"`); }
+    if (a.mode == 0i64) { drop err(s, s.tok.loc, TYP + 51i64, `ncc doesn't know the mode "&{t}"`); }
     pass NIL;
 };
 

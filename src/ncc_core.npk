@@ -71,6 +71,29 @@ func:add_root = NIL(Session->:s, string:path, RootKind:kind) never fails {
     pass NIL;
 };
 
+// The number after an option's `=`, from 0 to a thousand million.
+func:number_after = int64(Session->:s, string:a, int64:from) never fails {
+    int64:v = 0i64;
+    fixed uint8[]:b = string_bytes(a);
+    bool:good = b.len > from && b.len <= from + 9i64;
+    for (int64:i in 0i64...b.len) {
+        if (i < from || !good) { continue; }
+        good = b[i] >= 48u8 && b[i] <= 57u8;
+        if (good) { v = v * 10i64 + ((b[i] - 48u8) => int64); }
+    }
+    if (!good) { drop complain(s, `"&{a}" needs a number after the =`); pass 0i64; }
+    pass v;
+};
+
+// These change what a program means, so doing nothing about them would be wrong.
+func:is_beyond = bool(string:a) never fails {
+    string[13]:known = [
+        "-funsigned-char", "-fshort-enums", "-fpack-struct", "-fgnu89-inline", "-fsanitize", "-fopenmp", "-fnested-functions",
+        "-fshort-wchar", "-m32", "-mx32", "-m16", "-mlong-double", "-ftrapv" ];
+    for (int64:i in 0i64...13i64) { if (raw starts(a, known[i])) { pass true; } }
+    pass false;
+};
+
 func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     // The folders are looked in by kind: every -iquote, then every -I, then every -isystem.
     List<Root>:roots = raw list_init::<Root>(8i64);
@@ -116,12 +139,17 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-std=")) { drop set_standard(s, raw part(a, 5i64, a.len)); }
         else if (raw starts(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); }
         else if (raw a.eq("-fwrapv")) { s.opt.wrapv = true; }
+        else if (raw a.eq("-fcommon")) { s.opt.common = true; }
         else if (raw a.eq("-ffreestanding")) { s.opt.freestanding = true; s.opt.no_builtin = true; }
         else if (raw a.eq("-fno-builtin")) { s.opt.no_builtin = true; }
         else if (raw a.eq("-fpic") || raw a.eq("-fPIC")) { s.opt.pic = true; s.opt.pie = false; }
         else if (raw a.eq("-fpie") || raw a.eq("-fPIE")) { s.opt.pic = true; s.opt.pie = true; }
         else if (raw a.eq("-fno-pic") || raw a.eq("-fno-PIC") || raw a.eq("-fno-pie") || raw a.eq("-fno-PIE")) { s.opt.pic = false; s.opt.pie = false; }
         else if (raw a.eq("-trigraphs")) { s.opt.trigraphs = true; }
+        else if (raw starts(a, "-ferror-limit=")) { int64:n = raw number_after(s, a, 14i64); s.opt.max_errors = is (n == 0i64) : 1000000000i64 : n; }
+        else if (raw starts(a, "-fmax-errors=")) { int64:n = raw number_after(s, a, 13i64); s.opt.max_errors = is (n == 0i64) : 1000000000i64 : n; }
+        else if (raw starts(a, "--max-expansions=")) { s.opt.max_steps = raw number_after(s, a, 17i64); }
+        else if (raw is_beyond(a)) { drop complain(s, `ncc doesn't do what "&{a}" asks for`); }
         else if (raw starts(a, "-W") || raw starts(a, "-f") || raw starts(a, "-m") || raw a.eq("-pedantic") || raw a.eq("-pipe")) { }      // nothing ncc does depends on it
         else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `ncc_core doesn't know the option "&{a}"`); }
         else if (job.input.len > 0i64) { drop complain(s, `one file at a time: "&{job.input}", and not "&{a}" too`); }

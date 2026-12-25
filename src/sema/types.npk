@@ -5,9 +5,14 @@ mod:types;
 
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+
+// Types are written out, and compared, from the outside in.
+fixed int64:MAX_TYPE_DEPTH = 1000i64;
 
 fixed int64:HASH_SLOTS = 1024i64;
 
@@ -105,6 +110,15 @@ func:find_type = TypeId(Session->:s, TypeDesc:d) never fails {
         i = o.next;
     }
     TypeDesc:n = d;
+    // A function is as deep as the deepest of what it returns and takes.
+    for (int64:k in 0i64...d.count) {
+        int64:deep = s.types[s.params[d.first + k].t.i].depth + 1i64;
+        if (deep > n.depth) { n.depth = deep; }
+    }
+    if (n.depth > MAX_TYPE_DEPTH) {
+        drop fatal(s, s.tok.loc, SYN + 91i64, `a type is more than &{MAX_TYPE_DEPTH} steps deep`);
+        pass T_BAD;
+    }
     n.next = s.type_slots[slot];
     drop list_push(@s.types, n);
     s.type_slots[slot] = s.types.count - 1i64;
@@ -337,29 +351,31 @@ func:joined_text = string(string:a, string:b) never fails {
 };
 
 // `inner` is what stands where the name would.
-func:text_around = string(Session->:s, QT:t, string:inner) never fails {
+// `deep` is how many lists of parameters this is inside of. Past a few, "..." is enough of them.
+func:text_around = string(Session->:s, QT:t, string:inner, int64:deep) never fails {
     TypeDesc:d = s.types[t.t.i];
     string:q = raw qualifier_text(t.q);
     pick (d.kind) {
         (TKind.Pointer) {
             string:mine = raw star_text(t.q, inner);
             TKind:to = s.types[d.elem.t.i].kind;
-            if (to == TKind.Array || to == TKind.Function) { pass raw text_around(s, d.elem, `(&{mine})`); }
-            pass raw text_around(s, d.elem, mine);
+            if (to == TKind.Array || to == TKind.Function) { pass raw text_around(s, d.elem, `(&{mine})`, deep); }
+            pass raw text_around(s, d.elem, mine, deep);
         },
         (TKind.Array) {
             string:n = is (d.len >= 0i64) : `[&{d.len}]` : (is (d.len == VLA_LEN) : "[*]" : "[]");
-            pass raw text_around(s, d.elem, inner + n);
+            pass raw text_around(s, d.elem, inner + n, deep);
         },
         (TKind.Function) {
             string:list = "";
             for (int64:i in 0i64...d.count) {
                 if (i > 0i64) { list = list + ", "; }
-                list = list + raw text_around(s, s.params[d.first + i], "");
+                if (deep > 5i64 || list.len > 300i64) { list = list + "..."; break; }
+                list = list + raw text_around(s, s.params[d.first + i], "", deep + 1i64);
             }
             if (d.proto == Proto.Variadic) { list = list + (is (d.count > 0i64) : ", ..." : "..."); }
             if (d.proto == Proto.Fixed && d.count == 0i64) { list = "void"; }
-            pass raw text_around(s, d.elem, `&{inner}(&{list})`);
+            pass raw text_around(s, d.elem, `&{inner}(&{list})`, deep);
         },
         (TKind.Record, TKind.Enum) {
             Record:r = s.records[d.rec.i];
@@ -394,4 +410,4 @@ func:basic_name = string(TKind:k) never fails {
     }
 };
 
-pub func:type_text = string(Session->:s, QT:t) never fails { pass raw text_around(s, t, ""); };
+pub func:type_text = string(Session->:s, QT:t) never fails { pass raw text_around(s, t, "", 0i64); };

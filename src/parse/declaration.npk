@@ -169,6 +169,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     }
     v.ty = raw sound_type(s, v, true);
     v.defined = true;
+    if (p.is_constexpr && !has_value) { drop err(s, v.loc, CEV + 4i64, "a constexpr has to have a value that's known now"); }
     if (p.storage == Storage.Static || p.tls) {
         v.lasting = true;
         v.linkage = Linkage.Internal;
@@ -194,6 +195,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
             drop advance(s);
             if (raw is_variable(s, v.ty) && !(raw at(s, Tok.LBrace) && (raw peek(s)).kind == Tok.RBrace)) {
                 drop err(s, loc, TYP + 147i64, "an array whose length isn't constant can't have values from the start");
+                v.ty = raw array_of(s, raw elem_of(s, v.ty), UNKNOWN_LEN);       // as many as there are
             }
             QT:ty = v.ty;
             st.item = relay initializer(s, @ty);
@@ -246,8 +248,9 @@ func:file_variable = NIL(Session->:s, Spec->:p, Decl:given) {
     v.ty = raw sound_type(s, v, has_value);
     v.lasting = true;
     if (raw is_modified(s, v.ty)) { v.ty = raw plain(T_BAD); }
-    if (p.storage == Storage.Static) { v.linkage = Linkage.Internal; }
+    if (p.storage == Storage.Static || p.is_constexpr) { v.linkage = Linkage.Internal; }
     else if (p.storage != Storage.Extern) { v.linkage = Linkage.External; }
+    if (p.is_constexpr && !has_value) { drop err(s, v.loc, CEV + 4i64, "a constexpr has to have a value that's known now"); }
     if (p.storage == Storage.Auto || p.storage == Storage.Register) { drop err(s, v.loc, SYN + 62i64, "only a function has variables like this"); }
     if (p.is_inline) { drop err(s, v.loc, SYN + 63i64, `only a function can be "inline"`); }
     v.tentative = defines && !has_value;

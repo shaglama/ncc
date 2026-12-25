@@ -243,6 +243,9 @@ func:write_variable = NIL(Session->:s, NioW->:out, int64:n) {
     string:weak = is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "");
     List<Piece>:p = raw variable_pieces(s, d);
     string:kind = is (raw is_fixed(s, d.ty)) : "constant " : "global ";
+    if (s.opt.common && d.tentative && d.init == 0i64 && d.linkage == Linkage.External && !d.weak && !d.tls && d.section.i == 0i64 && !(raw is_fixed(s, d.ty))) {
+        weak = "common ";
+    }
     relay nio_put(out, `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, true)}&{tls}&{kind}`);
     if (p.count == 0i64) { relay nio_put(out, "[0 x i8] zeroinitializer"); }
     else if (p.count == 1i64) { relay write_piece(s, out, s.inits[d.init], p[0i64]); }

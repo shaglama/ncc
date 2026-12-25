@@ -88,7 +88,9 @@ func:case_label = StmtId(Session->:s) {
     if (s.switches == 0i64) { relay wrong(s, 50i64, `"case" belongs in a switch`); }
     int64:of = s.switches;
     QT:ty = raw type_of(s, s.stmts[of].a);
+    int64:errors = s.errors;
     ExprId:e = relay constant(s, "a case");
+    bool:counts = s.errors == errors;           // not when it's wrong, or a range with nothing in it
     Case:c = Case{ low: 0u128, high: 0u128, label: raw new_label(s, NO_SYM, loc), next: s.stmts[of].n, loc: loc };
     if (raw is_integer(s, ty)) {
         c.low = raw fitted(s, s.exprs[e.i].v, ty);
@@ -99,11 +101,13 @@ func:case_label = StmtId(Session->:s) {
         ExprId:h = relay constant(s, "a case");
         if (raw is_integer(s, ty)) { c.high = raw fitted(s, s.exprs[h.i].v, ty); }
         bool:upside_down = is (raw is_unsigned(s, ty)) : c.high < c.low : (c.high =>! int128) < (c.low =>! int128);
-        if (upside_down) { drop warn(s, loc, TYP + 131i64, "this range has nothing in it"); c.high = c.low; }
+        if (upside_down) { drop warn(s, loc, TYP + 131i64, "this range has nothing in it"); counts = false; }
     }
     relay expect(s, Tok.Colon, `":"`);
-    drop list_push(@s.cases, c);
-    s.stmts[of].n = s.cases.count - 1i64;
+    if (counts) {
+        drop list_push(@s.cases, c);
+        s.stmts[of].n = s.cases.count - 1i64;
+    }
     pass relay labeled(s, c.label, loc);
 };
 
@@ -128,8 +132,10 @@ func:check_cases = NIL(Session->:s, int64:first, bool:uns) never fails {
     }
     for (int64:k in 1i64...n) {
         if ((sorted[k].low ^ flip) <= (sorted[k - 1i64].high ^ flip)) {
-            drop err(s, sorted[k].loc, TYP + 132i64, "this switch has the same case twice");
-            drop note(s, sorted[k - 1i64].loc, "the other is here");
+            Loc:p = sorted[k - 1i64].loc;
+            Loc:q = sorted[k].loc;
+            drop err(s, is (p.v > q.v) : p : q, TYP + 132i64, "this switch has the same case twice");
+            drop note(s, is (p.v > q.v) : q : p, "the other is here");
         }
     }
     pass NIL;
@@ -262,7 +268,7 @@ func:asm_colon = bool(Session->:s, bool->:half) never fails {
 pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
     AsmStmt:x = AsmStmt{
         at: 0i64, len: 0i64, first: s.asm_operands.count, outs: 0i64, ins: 0i64, clobbers: s.asm_clobbers.count, clobber_count: 0i64,
-        labels: s.asm_labels.count, label_count: 0i64, is_volatile: false, basic: true };
+        labels: s.asm_labels.count, label_count: 0i64, is_volatile: false, basic: true, loc: loc };
     while (raw at(s, Tok.KwVolatile) || raw at(s, Tok.KwInline) || raw at(s, Tok.KwGoto)) unbounded {
         if (raw at(s, Tok.KwVolatile)) { x.is_volatile = true; }
         drop advance(s);

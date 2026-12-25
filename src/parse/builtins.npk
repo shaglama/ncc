@@ -342,7 +342,8 @@ func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:co
     int64:first = is (b == Builtin.FpClassify) : 5i64 : 0i64;
     for (int64:i in 0i64...first) { drop converted(s, args, i, raw plain(T_INT)); }
     for (int64:i in first...count) {
-        if (!(raw is_number(s, raw type_of(s, (<-args)[i])))) {
+        QT:one = raw type_of(s, (<-args)[i]);
+        if (!(raw is_number(s, one)) || count == first + 1i64 && !(raw is_float(s, one))) {
             drop err(s, loc, TYP + 162i64, `this is about floating point, and here's a "&{raw type_text(s, raw type_of(s, (<-args)[i]))}"`);
             fail BadArguments;
         }

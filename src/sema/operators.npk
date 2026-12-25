@@ -353,7 +353,17 @@ pub func:binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never
     if (ty.t.i == 0i64) { pass raw wrong_pair(s, op, a, b, loc); }
     a = raw cast_to(s, a, ty);
     b = is (op == EOp.Shl || op == EOp.Shr) : raw promoted(s, b) : raw cast_to(s, b, ty);
+    if (!(raw is_int(s, a))) { drop check_shift(s, op, a, b, loc); }
     pass raw made(s, op, a, b, is (compares) : raw plain(T_INT) : ty, loc);
+};
+
+// A shift by a constant that's no number of places, when what's shifted isn't known.
+func:check_shift = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
+    if (op != EOp.Shl && op != EOp.Shr || !(raw is_int(s, b))) { pass NIL; }
+    int64:bits = raw bits_of(s, raw type_of(s, a));
+    int64:by = raw small_value(s, b);
+    if (by < 0i64 || by >= bits) { drop warn(s, loc, TYP + 11i64, `this shifts by a number that isn't from 0 to &{bits - 1i64}`); }
+    pass NIL;
 };
 
 pub func:logical = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never fails {
@@ -505,6 +515,7 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
     if (work.t.i == 0i64) { pass raw wrong_pair(s, op, was, b, loc); }
     e.ty2 = work.t;
     e.b = is (op == EOp.Shl || op == EOp.Shr) : raw promoted(s, b) : raw cast_to(s, b, work);
+    drop check_shift(s, op, raw promoted(s, was), e.b, loc);
     pass raw add_expr(s, e);
 };
 

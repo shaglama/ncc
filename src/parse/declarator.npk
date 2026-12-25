@@ -191,6 +191,15 @@ func:parameter_list = NIL(Session->:s, DOp->:op, List<DeclId>->:mine) {
         drop list_push(mine, relay parameter(s));
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
+    // One `void` without a name means that there are none, even when a typedef says it.
+    if (mine.count == 1i64 && op.proto == Proto.Fixed && raw is_void(s, s.decls[(<-mine)[0i64].i].ty)) { drop list_truncate(mine, 0i64); }
+    for (int64:i in 0i64...mine.count) {
+        Decl:v = s.decls[(<-mine)[i].i];
+        if (raw is_void(s, v.ty)) {
+            drop err(s, v.loc, TYP + 83i64, `a parameter can't be "void"`);
+            s.decls[(<-mine)[i].i].ty = raw plain(T_INT);
+        }
+    }
     pass relay expect(s, Tok.RParen, `"," or ")"`);
 };
 

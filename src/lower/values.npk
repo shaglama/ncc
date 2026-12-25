@@ -76,6 +76,36 @@ func:variable_place = Place(Session->:s, int64:n, QT:ty) never fails {
     pass Place{ at: at, ty: ty, align: align, width: 0i64, bit: 0i64 };
 };
 
+func:height_of = int64(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].height; };
+func:least = int64(int64:a, int64:b) pure never fails { pass is (a < b) : a : b; };
+
+// How far the thing at `e` is sure to be aligned, when that's less than its type asks for:
+// a packed record's members, and the elements of an array that's one of them.
+func:place_align = int64(Session->:s, ExprId:e) never fails decreases s.exprs[e.i].height {
+    Expr:x = s.exprs[e.i];
+    int64:own = raw align_of(s, x.ty);
+    pick (x.op) {
+        (EOp.Member) {
+            if (raw height_of(s, x.a) >= x.height) { pass own; }
+            pass raw lowest_bit(raw place_align(s, x.a) | s.members[x.n].offset | 1073741824i64);
+        },
+        (EOp.Deref) {
+            // Through the additions, down to the address that something has.
+            ExprId:p = x.a;
+            int64:top = x.height;
+            while (s.exprs[p.i].op == EOp.PtrAdd && raw height_of(s, p) < top) decreases top {
+                top = raw height_of(s, p);
+                if (s.exprs[p.i].c.i == 0i64) { own = raw least(own, raw lowest_bit(s.exprs[p.i].n | 1073741824i64)); }
+                p = s.exprs[p.i].a;
+            }
+            ExprId:q = s.exprs[p.i].a;
+            if (s.exprs[p.i].op != EOp.AddrOf || raw height_of(s, q) >= x.height) { pass own; }
+            pass raw least(own, raw place_align(s, q));
+        },
+        (*) { pass own; }
+    }
+};
+
 pub func:place_of = Place(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     Place:p = Place{ at: 0i64, ty: x.ty, align: raw align_of(s, x.ty), width: 0i64, bit: 0i64 };
@@ -86,7 +116,10 @@ pub func:place_of = Place(Session->:s, ExprId:e) never fails {
             i.n = x.n;
             p.at = raw add(s, i);
         },
-        (EOp.Deref) { p.at = raw value(s, x.a); },
+        (EOp.Deref) {
+            p.at = raw value(s, x.a);
+            p.align = raw place_align(s, e);
+        },
         (EOp.Member) {
             Member:m = s.members[x.n];
             Place:of = raw thing(s, x.a);
