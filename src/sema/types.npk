@@ -416,6 +416,7 @@ func:text_around = string(Session->:s, QT:t, string:inner, int64:deep) never fai
         (TKind.Record, TKind.Enum) {
             Record:r = s.records[d.rec.i];
             string:word = is (r.is_enum) : "enum" : (is (r.is_union) : "union" : "struct");
+            if (r.tag.i == 0i64 && r.known_as.i != 0i64) { pass raw joined_text(`&{q}&{raw name_of(s, r.known_as)}`, inner); }      // a typedef's
             string:name = is (r.tag.i == 0i64) : "with no name" : raw name_of(s, r.tag);
             pass raw joined_text(`&{q}&{word} &{name}`, inner);
         },
@@ -427,13 +428,12 @@ func:text_around = string(Session->:s, QT:t, string:inner, int64:deep) never fai
 };
 
 func:star_text = string(int64:q, string:inner) never fails {
-    if (q == 0i64) { pass "*" + inner; }
-    string:words = "";
-    if ((q & Q_CONST) != 0i64) { words = words + " const"; }
-    if ((q & Q_VOLATILE) != 0i64) { words = words + " volatile"; }
-    if ((q & Q_RESTRICT) != 0i64) { words = words + " restrict"; }
-    if ((q & Q_ATOMIC) != 0i64) { words = words + " _Atomic"; }
-    pass "*" + words + (is (inner.len > 0i64) : " " + inner : "");
+    string:t = "*";
+    if ((q & Q_CONST) != 0i64) { t = t + "const"; }
+    if ((q & Q_VOLATILE) != 0i64) { t = t + (is (t.len > 1i64) : " " : "") + "volatile"; }
+    if ((q & Q_RESTRICT) != 0i64) { t = t + (is (t.len > 1i64) : " " : "") + "restrict"; }
+    if ((q & Q_ATOMIC) != 0i64) { t = t + (is (t.len > 1i64) : " " : "") + "_Atomic"; }
+    pass t + (is (t.len > 1i64 && inner.len > 0i64) : " " : "") + inner;
 };
 
 func:basic_name = string(TKind:k) never fails {

@@ -19,6 +19,8 @@ enum { LOW = 1, HIGH = 4000000000 }; enum { INNER = 7000000000, HOLDS = sizeof(e
 enum { UNDER = -1, OVER = 4000000000 };
 struct __attribute__((packed)) last { char c; unsigned a : 3, b : 13; };
 struct __attribute__((packed)) lone { char c[2]; int a : 8; };
+typedef union { const int *i; const char *c; struct lone *l; } any __attribute__((transparent_union));
+static long whatever(any a, int k) { return a.i == 0 ? -1 : k == 0 ? *a.i : k == 1 ? *a.c : a.l->c[1]; }
 int main(void) {
     int five[5] = { 0, 0, 0, 0, 40 }; char six[6] = "abcde\2";
     takes = sized;
@@ -35,6 +37,8 @@ int main(void) {
     printf("%d%d%d%d\n", known[0], known[1], known[2], known[3]);
     char low = -3; short less = -300; _Bool yes = 1; float half = 0.5f;
     printf("%d %d %d %g %ld\n", low, less, yes, half, older(half, less));
+    struct lone at = { "xy", 1 }; void *hidden = &less; any direct = { .c = "w" };
+    printf("%ld %ld %ld %ld %ld %ld\n", whatever(&five[4], 0), whatever("quick", 1), whatever(&at, 2), whatever(0, 0), whatever(hidden, 1), whatever(direct, 1));
     const char16_t *u = u"\U0001F600z\U0010FFFF"; const char32_t *w = U"\U0001F600";
     printf("%x %x %x %x %x %d %x\n", u[0], u[1], u[2], u[3], u[4], u[5], (unsigned)w[0]);
     // At the very end of what can be read: a bit-field is read with no byte more than it has.

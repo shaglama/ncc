@@ -16,10 +16,10 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 1. Planted faults: mistakes put into ncc on purpose, to see that the tests notice.
 2. Proofs with Z3: the operators, bit-fields and conversions of constants are done. Not yet: adding, multiplying and dividing constants, and the calling rules.
 3. More random programs, more damaged ones.
-4. `<emmintrin.h>`, on GNU's vectors.
+4. `asm goto`, typedefs' names in debug information, and `__builtin_expect`'s weights.
 
 After that: a game inspired by DOOM, once in Nitpick and once in C, with the C built by ncc and by a standard compiler, and all of them compared.
 
 ## The contracts
 
-The plan freezes `src/contracts/` with a tag, `v0.1.0-ncc-contracts`. They've carried a whole compiler now, but `<emmintrin.h>` can still add to them, so nothing is frozen yet. Tags can't be pushed from where ncc is being built.
+The plan freezes `src/contracts/` with a tag, `v0.1.0-ncc-contracts`. They've carried a whole compiler now, but the list above can still add to them, so nothing is frozen yet. Tags can't be pushed from where ncc is being built.

@@ -373,7 +373,7 @@ func:to_transparent = ExprId(Session->:s, ExprId:a, QT:to, Loc:loc) never fails 
     for (int64:i in 0i64...r.count) {
         QT:m = raw unqual(s.members[r.first + i].ty);
         QT:from = raw type_of(s, a);
-        bool:fits = m.t.i == from.t.i || raw is_pointer(s, m) && (raw is_null(s, a) || raw is_pointer(s, from) && (raw is_void(s, raw elem_of(s, m))
+        bool:fits = m.t.i == from.t.i || raw is_pointer(s, m) && (raw is_null(s, a) || raw is_pointer(s, from) && (raw is_void(s, raw elem_of(s, m)) || raw is_void(s, raw elem_of(s, from))
             || raw compatible(s, raw unqual(raw elem_of(s, m)), raw unqual(raw elem_of(s, from)))));
         if (fits) {
             pass raw made_union(s, a, to, m, loc);

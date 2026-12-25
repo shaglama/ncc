@@ -164,6 +164,15 @@ in.h:1:5: note: it was first declared here
        |     ^
 """
 check("the words of a message", said == want, "\n" + said)
+# How a type is spelled in a message: as Clang spells it, but for what's given here.
+types = """int *|const char *const **|int (*)[3]|void (*)(int, char *, ...)|int (*(*)(void))[5]|unsigned long|anon|enum e|_Complex float|int (*)()|const volatile long double *
+const int (*const *)[2][3]|struct no_way *|__int128|int *restrict *|_Bool|union u *|int (**)(struct s, float)|int (*)[]|void (*(*)(int))(void)|unsigned char *const *volatile *|const anon *
+unsigned short (*(*(*)(int (*)(char)))[2])(long, ...)|signed char|unsigned __int128 *|long long|unsigned long long (*)(unsigned int)|union u|double *restrict volatile *""".replace("\n", "|").split("|")
+with open(folder + "/types.c", "w") as f:
+    f.write("struct s { int a; }; typedef struct { int z; } anon; enum e { Q }; union u { int x; };\nvoid f(void) {\nstruct s v; struct no_way *n;\n")
+    f.write("".join(f"v = *({t} *)0;\n" if "(" not in t else f"v = ({t})0;\n" for t in types) + "}\n")
+told = [re.findall(p, run(folder, *c, "-std=gnu17", "-ferror-limit=0", "-c", "types.c", "-o", "no.o")[2]) for c, p in (((NCC,), r' from "(.*?)" to'), (("clang-20",), r"incompatible type '(.*?)'\n"))]
+check("types in messages", len(told[0]) == len(types) and told[0] == told[1], str([x for x in zip(types, *told) if x[1] != x[2]]) + str([len(t) for t in told]))
 check("--version", run(folder, NCC, "--version")[1].startswith("ncc"))
 check("-dumpmachine", run(folder, NCC, "-dumpmachine")[1] == "x86_64-linux-gnu\n")
 shutil.rmtree(folder)
