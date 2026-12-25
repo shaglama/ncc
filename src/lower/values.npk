@@ -81,6 +81,14 @@ func:variable_place = Place(Session->:s, int64:n, QT:ty) never fails {
 func:height_of = int64(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].height; };
 pub func:least = int64(int64:a, int64:b) pure never fails { pass is (a < b) : a : b; };
 
+// `a[i]` as an address, where `a` is an array of arrays.
+func:is_row = bool(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op != EOp.Cast || !raw is_pointer(s, x.ty)) { pass false; }
+    QT:from = s.exprs[x.a.i].ty;
+    pass raw is_pointer(s, from) && raw is_array(s, raw elem_of(s, from));
+};
+
 // How far the thing at `e` is sure to be aligned, when that's less than its type asks for:
 // a packed record's members, and the elements of an array that's one of them.
 func:place_align = int64(Session->:s, ExprId:e) never fails decreases s.exprs[e.i].height {
@@ -99,9 +107,9 @@ func:place_align = int64(Session->:s, ExprId:e) never fails decreases s.exprs[e.
             // Through the additions, down to the address that something has.
             ExprId:p = x.a;
             int64:top = x.height;
-            while (s.exprs[p.i].op == EOp.PtrAdd && raw height_of(s, p) < top) decreases top {
+            while ((s.exprs[p.i].op == EOp.PtrAdd || raw is_row(s, p)) && raw height_of(s, p) < top) decreases top {
                 top = raw height_of(s, p);
-                if (s.exprs[p.i].c.i == 0i64) { own = raw least(own, raw lowest_bit(s.exprs[p.i].n | 1073741824i64)); }
+                if (s.exprs[p.i].op == EOp.PtrAdd && s.exprs[p.i].c.i == 0i64) { own = raw least(own, raw lowest_bit(s.exprs[p.i].n | 1073741824i64)); }
                 p = s.exprs[p.i].a;
             }
             ExprId:q = s.exprs[p.i].a;

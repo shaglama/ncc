@@ -326,10 +326,9 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         (IOp.Call) { drop put(s, made); made = ""; t = raw call_text(s, x); },
         (IOp.Intrinsic) { t = raw intrinsic_text(s, x); },
         (IOp.Extract) { t = `extractvalue &{raw whole_name(s, x.a)} &{raw operand(s, x.a)}, &{x.n}`; },
-        (IOp.Rmw) { t = `atomicrmw &{raw rmw_name(x.which)} &{raw typed(s, x.a)}, &{raw typed(s, x.b)} &{raw order_name(x.order)}`; },
+        (IOp.Rmw) { t = "atomicrmw " + vol + `&{raw rmw_name(x.which)} &{raw typed(s, x.a)}, &{raw typed(s, x.b)} &{raw order_name(x.order)}`; },
         (IOp.Cas) {
-            Order:other = is (x.order == Order.AcqRel) : Order.Acquire : (is (x.order == Order.Release) : Order.Relaxed : x.order);
-            t = `cmpxchg &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)} &{raw order_name(x.order)} &{raw order_name(other)}`;
+            t = "cmpxchg " + vol + `&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)} &{raw order_name(x.order)} &{raw order_name(x.otherwise)}`;
         },
         (IOp.Fence) { t = "fence " + (is (x.wraps) : `syncscope("singlethread") ` : "") + raw order_name(x.order); },
         (IOp.Asm, IOp.AsmGoto) {

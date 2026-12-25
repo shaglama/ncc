@@ -137,6 +137,7 @@ pub struct:Ins = {
     Test:test;
     Intrin:which;
     Order:order;
+    Order:otherwise;    // a Cas's, when it doesn't swap
     bool:is_volatile;
     bool:wraps;         // signed arithmetic that may go round
     Sig:sig;            // of a call
@@ -158,7 +159,7 @@ pub fixed Sig:NO_SIG = Sig{ variadic: false, fixed_count: 0i64, ext: 0i64, noret
 
 pub fixed Ins:BLANK_INS = Ins{
     op: IOp.None, ty: 0i64, ty2: 0i64, a: 0i64, b: 0i64, c: 0i64, n: 0i64, m: 0i64, count: 0i64, v: 0u128, test: Test.None,
-    which: Intrin.None, order: Order.None, is_volatile: false, wraps: false, sig: NO_SIG, loc: NO_LOC, scope: 0i64
+    which: Intrin.None, order: Order.None, otherwise: Order.None, is_volatile: false, wraps: false, sig: NO_SIG, loc: NO_LOC, scope: 0i64
 };
 
 // An argument of a call, or a parameter.

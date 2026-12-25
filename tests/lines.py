@@ -54,10 +54,13 @@ def answers(compiler, text, folder, number):
     told = []
     for level in "-O0", "-O2":
         exe = f"{folder}/{number}.{os.path.basename(compiler)}{level}"
-        r = subprocess.run([compiler, "-w", "-std=gnu17", level, source, "-o", exe], capture_output=True, text=True, errors="replace", timeout=60)
+        r = subprocess.run([compiler, "-w", "-std=gnu17", level, source, "-o", exe] + ["-latomic"] * (compiler == "gcc"), capture_output=True, text=True, errors="replace", timeout=60)
         if r.returncode:
             return "refused"
-        r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
+        try:
+            r = subprocess.run([exe], capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:           # Clang's `_Atomic _Bool b; b++` never ends
+            return "goes on and on"
         told.append(r.stdout + (f"and status {r.returncode}" if r.returncode else ""))
     return told[0] if told[0] == told[1] else " ".join(told)
 

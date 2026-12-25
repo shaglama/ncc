@@ -204,10 +204,12 @@ pub func:exchange = int64(Session->:s, Intrin:which, int64:at, int64:v, Order:o)
 };
 
 // If `was` is there, `new` goes there. The answer is a pair: what was there, and whether it did.
-pub func:compare_swap = int64(Session->:s, int64:at, int64:was, int64:new, Order:o) never fails {
+pub func:compare_swap = int64(Session->:s, int64:at, int64:was, int64:new, Order:o, Order:otherwise) never fails {
     Ins:i = raw step(IOp.Cas, raw type_m(s, was), at, was);
     i.c = new;
-    i.order = is (o == Order.Relaxed) : Order.Relaxed : o;
+    i.order = o;
+    // It only reads then, so there's nothing to release.
+    i.otherwise = is (otherwise == Order.AcqRel) : Order.Acquire : (is (otherwise == Order.Release) : Order.Relaxed : otherwise);
     pass raw add(s, i);
 };
 
@@ -239,7 +241,28 @@ func:step_op = IOp(Intrin:i) pure never fails {
     }
 };
 
+func:one_step = Intrin(EOp:op) pure never fails {
+    pick (op) {
+        (EOp.Add) { pass Intrin.FetchAdd; }, (EOp.Sub) { pass Intrin.FetchSub; }, (EOp.BitAnd) { pass Intrin.FetchAnd; },
+        (EOp.BitOr) { pass Intrin.FetchOr; }, (EOp.BitXor) { pass Intrin.FetchXor; }, (*) { pass Intrin.None; }
+    }
+};
+
+// What `first` and later steps do to memory at once is volatile too.
+pub func:make_volatile = NIL(Session->:s, int64:first) never fails {
+    for (int64:i in first...s.cir.ins.count) { if (s.cir.ins[i].order != Order.None) { s.cir.ins[i].is_volatile = true; } }
+    pass NIL;
+};
+
 func:atomically = int64(Session->:s, Expr:x) never fails {
+    int64:first = s.cir.ins.count;
+    int64:v = raw at_once(s, x);
+    QT:p = raw type_of(s, s.elist[x.n]);
+    if (raw is_pointer(s, p) && raw has_q(raw elem_of(s, p), Q_VOLATILE)) { drop make_volatile(s, first); }
+    pass v;
+};
+
+func:at_once = int64(Session->:s, Expr:x) never fails {
     int64:m = raw whole_type(s, x.ty2);                         // what it's done on
     int64:t = raw machine(s, raw plain(x.ty2));                 // and what the program sees
     if (t == M_NONE) { t = m; }
@@ -275,7 +298,7 @@ func:atomically = int64(Session->:s, Expr:x) never fails {
             int64:wanted = raw arg(s, x, 2i64);
             int64:new = is (x.bi == Builtin.AtomicCas) : raw load_m(s, m, wanted, 1i64, false) : raw to_whole(s, wanted);
             o = raw order_of(s, s.elist[x.n + 4i64]);
-            int64:pair = raw compare_swap(s, at, raw load_m(s, m, expected, 1i64, false), new, o);
+            int64:pair = raw compare_swap(s, at, raw load_m(s, m, expected, 1i64, false), new, o, raw order_of(s, s.elist[x.n + 5i64]));
             int64:was = raw extract(s, pair, 0i64, m);
             int64:did = raw extract(s, pair, 1i64, M_I1);
             // When it didn't, the program is told what's there.
@@ -290,7 +313,7 @@ func:atomically = int64(Session->:s, Expr:x) never fails {
         (Builtin.SyncBoolCas, Builtin.SyncValCas) {
             int64:was = raw to_whole(s, raw arg(s, x, 1i64));
             int64:new = raw to_whole(s, raw arg(s, x, 2i64));
-            int64:pair = raw compare_swap(s, at, was, new, o);
+            int64:pair = raw compare_swap(s, at, was, new, o, o);
             if (x.bi == Builtin.SyncBoolCas) { pass raw as_int(s, raw extract(s, pair, 1i64, M_I1), M_I8); }
             pass raw from_whole(s, raw extract(s, pair, 0i64, m), t);
         },
@@ -315,9 +338,27 @@ func:atomically = int64(Session->:s, Expr:x) never fails {
 
 // `a` op= `b` on an _Atomic: tried again until nothing came between.
 pub func:updated_atomically = int64(Session->:s, Expr:x, Place:p, int64:b, bool:post) never fails {
+    int64:first = s.cir.ins.count;
+    int64:v = raw updated_at_once(s, x, p, b, post);
+    if (raw has_q(p.ty, Q_VOLATILE)) { drop make_volatile(s, first); }
+    pass v;
+};
+
+func:updated_at_once = int64(Session->:s, Expr:x, Place:p, int64:b, bool:post) never fails {
     QT:ty = raw unqual(p.ty);
     int64:t = raw machine(s, ty);
     int64:m = raw size_of(s, ty) * 8i64;
+    // The processor has a step of its own for whole numbers.
+    Intrin:which = raw one_step(x.op2);
+    QT:work = raw plain(x.ty2);
+    if (which != Intrin.None && raw is_integer(s, ty) && raw is_integer(s, work) && raw number_kind(s, ty) != TKind.Bool && raw number_kind(s, ty) != TKind.BitInt) {
+        int64:by = raw converted_m(s, b, work, ty);
+        int64:held = raw exchange(s, which, p.at, by, Order.SeqCst);
+        if (post) { pass held; }
+        Ins:i = raw step(raw step_op(which), m, held, by);
+        i.wraps = true;
+        pass raw add(s, i);
+    }
     int64:seen = raw scratch(s, m);
     drop store_m(s, seen, raw atomic_load(s, p.at, m, Order.SeqCst), m / 8i64, false);
     int64:again = raw new_block(s);
@@ -327,7 +368,7 @@ pub func:updated_atomically = int64(Session->:s, Expr:x, Place:p, int64:b, bool:
     int64:raw_was = raw load_m(s, m, seen, m / 8i64, false);
     int64:was = raw from_whole(s, raw_was, t);
     int64:now = raw next_value(s, x, was, b, ty);
-    int64:pair = raw compare_swap(s, p.at, raw_was, raw to_whole(s, now), Order.SeqCst);
+    int64:pair = raw compare_swap(s, p.at, raw_was, raw to_whole(s, now), Order.SeqCst, Order.SeqCst);
     drop go_if(s, raw extract(s, pair, 1i64, M_I1), done, no);
     drop start_block(s, no);
     drop store_m(s, seen, raw extract(s, pair, 0i64, m), m / 8i64, false);

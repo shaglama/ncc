@@ -33,7 +33,7 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | SQLite 3.50.4 | gives the same answers as when Clang builds it, and passes its `fuzzcheck` |
 | [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |
 | zlib, zstd, Brotli, cJSON, Jansson, Expat, PCRE2, libpng, LibTomMath, QuickJS, Janet, Wren, Tcl 9.2, Redis, and TinyCC | pass [their own tests](tests/projects.sh), at `-O0` and `-O2`: all of them, or the larger part that's run here. Redis is tested by the Tcl that npkcee built. In TinyCC's `tcctest.c` there's one `asm` that LLVM's assembler refuses |
-| Python 3.12, git 2.47, Mbed TLS 3.6 | pass [their own tests](tests/projects.sh) at `-O2`: the 29,420 of git's that run here, all 26,960 of Mbed TLS's, and 489 of Python's 490 files of tests. The last one, about sockets, fails on the machine that was used when GCC builds Python as well |
+| Python 3.12, git 2.47, Mbed TLS 3.6 | pass [their own tests](tests/projects.sh) at `-O0` and `-O2`: the 29,420 of git's that run here, all 26,960 of Mbed TLS's, and 489 of Python's 490 files of tests. The last one, about sockets, fails on the machine that was used when GCC builds Python as well. At `-O0` nine of them need more than the usual stack, as they do with Clang |
 | Headers | Of the 3,070 on the machine that was used, there's none that Clang takes and npkcee doesn't |
 | [DOOM](https://github.com/ozkl/doomgeneric), with [Freedoom](https://freedoom.github.io)'s data | five games of 3,000 pictures each, and [every picture](tests/doom.py) is the same as when Clang builds it |
 | Structs, calls and `...` | 10,000 random functions, called between npkcee's code and Clang's in both directions: no difference |
@@ -45,13 +45,16 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | Vectors | 40,000 random statements give what Clang's do, and vectors go in and out of 8,000 random functions as Clang's and GCC's do |
 | SSE and SSE2 | [each of the 322 functions](tests/sse.py) in `<xmmintrin.h>` and `<emmintrin.h>` gives what Clang's gives, for 15,000 values. Those that go by way of MMX's registers aren't there |
 | Ways out of a block | break, continue, goto and return in 1,200 random functions with cleanups and arrays of variable length do what Clang's and GCC's do, in the same order |
-| Random programs | 3,000 of npkcee's own and 1,400 by Csmith, each run as npkcee and Clang build it. They found one mistake in npkcee, now corrected |
+| Random programs | 10,000 of npkcee's own and 1,400 by Csmith, each run as npkcee and Clang build it. They found one mistake in npkcee, now corrected |
 | What variables hold | 72,000 with random types and values: the same bytes in the object file as Clang's, after three mistakes were corrected |
 | Proofs | [Z3 proves](tests/proofs.py) that every operator on every pair of C's integer types gives what the standard says, for all values, and that 6,720 writes to bit-fields and packed members leave the same memory as Clang's code. Of npkcee's own arithmetic for `float` and `double` constants, comparing and converting are proved, and adding, multiplying and dividing aren't yet |
 | Debugging | gdb says the same of npkcee's programs as of Clang's, word for word, in [two long talks](tests/debug) about lines, scopes, variables and types |
 | [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads npkcee's code. Its own 436 tests in C have the right answers, but for two where [npkcee's code says more or less than Clang's](tests/nikos.py) |
-| Programs of one line | [549 of them](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for six that are marked with the reason |
-| Broken C | 449 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Atomic work, and what LLVM is told about memory | [765 kinds of atomic work](tests/atomics.py) keep the order that Clang's code keeps, and [86,000 random accesses](tests/accesses.py) are as wide as Clang's and promise no more about their address. Mistakes in these are seldom seen when a program runs: one was found in each, and both are corrected |
+| Assembly in C | [4,000 random `asm` statements](tests/asm_words.py) ask LLVM for the same registers, memory and constants as Clang's |
+| Names in the object file | [2,592 mixes](tests/linkage.py) of `static`, `extern`, `inline` and attributes: the same names, bound in the same way, as in Clang's or GCC's file |
+| Programs of one line | [556 of them](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for six that are marked with the reason |
+| Broken C | 453 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
 

@@ -48,6 +48,10 @@ step "types in messages, against Clang" tests/type_texts.py $(pick 1000 10000)
 step "what GCC only compiles" tests/compiles.py $(pick 1/12 1/1)
 step "what GCC takes and refuses" tests/diagnoses.py $(pick 1/25 1/1)
 step "long programs that programs write" tests/long.py $(pick 3000 20000)
+step "what atomic work promises, against Clang" tests/atomics.py
+step "what accesses to memory promise" tests/accesses.py 500
+step "what asm asks for" tests/asm_words.py 500
+step "which names a file has" tests/linkage.py 200
 step "which operator goes first, against Clang" tests/precedence.py $(pick 1000 5000)
 step "types beside types, against Clang" tests/type_pairs.py $(pick 3000 40000)
 step "SSE and SSE2, against Clang" tests/sse.py $(pick 4 30)

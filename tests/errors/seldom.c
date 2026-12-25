@@ -31,3 +31,4 @@ int uses(int n, ...)
     __builtin_va_end(l);
     return SECOND;
 }
+static __attribute__((weak)) int mine;      //~ error TYP-178

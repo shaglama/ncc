@@ -70,6 +70,7 @@ func:template_text = string(Session->:s, AsmStmt:x, int64:before, Loc:loc) never
         c = s.text[x.at + i];
         i += 1i64;
         if (c == 37u8 || c == 123u8 || c == 125u8 || c == 124u8) { t = t + raw one_byte(s, x.at + i - 1i64); continue; }
+        if (c == 61u8) { t = t + `$&{"{"}:uid&{"}"}`; continue; }        // %= is another number each time
         // %0, %w0, %[name], %w[name]
         string:how_shown = "";
         if (!(raw digits_at(c)) && c != 91u8 && i < x.len) {
@@ -103,6 +104,23 @@ func:register_name = string(uint8:c) never fails {
     }
 };
 
+// Which constants a letter stands for: a shift's count, a port, what an instruction has room for.
+func:has_room = bool(uint8:c, uint128:v) never fails {
+    int64:n = v =>! int64;
+    pick (c) {
+        (73u8) { pass n >= 0i64 && n <= 31i64; },                                       // I
+        (74u8) { pass n >= 0i64 && n <= 63i64; },                                       // J
+        (75u8) { pass n >= -128i64 && n <= 127i64; },                                   // K
+        (76u8) { pass n == 255i64 || n == 65535i64 || n == 4294967295i64; },            // L
+        (77u8) { pass n >= 0i64 && n <= 3i64; },                                        // M
+        (78u8) { pass n >= 0i64 && n <= 255i64; },                                      // N
+        (79u8) { pass n >= 0i64 && n <= 127i64; },                                      // O
+        (101u8) { pass n >= -2147483648i64 && n <= 2147483647i64; },                    // e
+        (90u8) { pass n >= 0i64 && n <= 4294967295i64; },                               // Z
+        (*) { pass true; }
+    }
+};
+
 struct:Wanted = { string:text; bool:memory; bool:both; bool:tied; };
 
 // A register's name, without the % that it can have.
@@ -118,6 +136,7 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
     Wanted:w = Wanted{ text: "", memory: false, both: false, tied: false };
     bool:reg = false;
     bool:immediate = false;
+    bool:room = false;
     bool:early = false;
     int64:i = 0i64;
     while (i < o.len) decreases o.len - i {
@@ -134,28 +153,44 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
         }
         if ((raw register_name(c)).len > 0i64) { w.text = raw register_name(c); reg = true; continue; }
         pick (c) {
-            (114u8, 113u8, 81u8, 82u8, 108u8) { w.text = is (c == 113u8 || c == 81u8) : "q" : "r"; reg = true; },
-            (103u8) { w.text = "r"; reg = true; immediate = true; },
+            // r q Q R l: any register, one with a name for its lowest byte, one of a b c d, one of the first eight, any
+            (114u8, 113u8, 81u8, 82u8, 108u8) {
+                // The widest of what's given: "Qr" is any.
+                if (!reg || c == 114u8 || w.text.len != 1i64) { w.text = is (c == 108u8) : "r" : raw one_byte(s, o.at + i - 1i64); }
+                reg = true;
+            },
+            (103u8) { w.text = "r"; reg = true; immediate = true; room = true; w.memory = true; },
             (109u8, 111u8, 86u8) { w.memory = true; },
-            (105u8, 110u8, 73u8, 74u8, 75u8, 76u8, 77u8, 78u8, 79u8, 101u8, 90u8) { immediate = true; },
+            (105u8, 110u8, 73u8, 74u8, 75u8, 76u8, 77u8, 78u8, 79u8, 101u8, 90u8) {
+                immediate = true;
+                room = room || !(raw is_constant(s, o.e)) || raw has_room(c, s.exprs[o.e.i].v);
+            },
             (120u8) { w.text = "x"; reg = true; },
             (88u8) { w.text = is (is_out) : "r" : "X"; reg = true; },         // anything
 
             (112u8) { w.text = "p"; reg = true; },                 // an address, for what works one out or goes there
-            (115u8) { immediate = true; },
+            (115u8) { immediate = true; room = true; },
             (116u8) { w.text = "{st}"; reg = true; },
             (117u8) { w.text = "{st(1)}"; reg = true; },
             (102u8) { w.text = "f"; reg = true; },
             (*) { drop err(s, loc, SYN + 91i64, `npkcee doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
         }
     }
+    QT:ty = s.exprs[o.e.i].ty;
+    if (reg && raw asm_machine(s, ty) == M_NONE && !(raw is_array(s, ty) && !is_out) && !(raw is_bad(ty))) {
+        // No register holds this one.
+        if (!w.memory) { drop err(s, loc, SYN + 93i64, `a "&{raw type_text(s, ty)}" doesn't go into a register`); }
+        reg = false;
+        w.memory = true;
+    }
     if (reg || w.tied) { w.memory = false; }                    // a register does whenever it may
     if (!reg && !w.tied && !w.memory) {
         if (!immediate || is_out) { drop err(s, loc, SYN + 91i64, `npkcee doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
         else if (!s.opt.optimize && !(raw is_constant(s, o.e)) && !(raw fixed_value(s, o.e)).fine) { drop err(s, loc, SYN + 93i64, "this has to be a constant, and it isn't one that's known now"); }
+        else if (!room) { drop err(s, loc, SYN + 93i64, `this constant is outside of what "&{raw text_of(s, o.at, o.len)}" stands for`); }
         w.text = "i";
     }
-    if (immediate && reg && raw is_constant(s, o.e)) { w.text = "i"; }
+    if (immediate && room && reg && raw is_constant(s, o.e)) { w.text = "i"; }
     if (w.memory) { w.text = "*m"; }
     // `register long x __asm__("r10")`
     Expr:e = s.exprs[o.e.i];
@@ -193,6 +228,8 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
             Pass:a = raw pass_of(p.at, M_PTR);
             a.byval = raw size_of(s, p.ty);                     // what's there: asm has no other use for this
             drop list_push(@args, a);
+            // With a `+` it's read there as well.
+            if (w.both) { late_list = late_list + ",*m"; drop list_push(@late, a); }
             continue;
         }
         if (w.both) {
@@ -216,8 +253,11 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
             if (s.exprs[o.e.i].lval) { a.val = (raw place_of(s, o.e)).at; }
             else {
                 int64:v = raw value(s, o.e);
-                a.val = raw scratch(s, raw type_m(s, v));
-                drop store_m(s, a.val, v, 1i64, false);
+                if (raw machine(s, ty) == M_NONE) { a.val = v; }            // where a struct is
+                else {
+                    a.val = raw scratch(s, raw type_m(s, v));
+                    drop store_m(s, a.val, v, 1i64, false);
+                }
             }
             a.byval = raw size_of(s, ty);
             drop list_push(@args, a);

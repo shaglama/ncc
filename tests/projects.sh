@@ -122,9 +122,11 @@ one() {         # NAME -O0 or -O2
     mbedtls)
         copied && rm -rf "$P/source/framework" && cp -r $S/mbedtls-framework "$P/source/framework" && make -C "$P/source" -j4 CC="$P/cc" lib > "$P/log" 2>&1 &&
         passes "Mbed TLS $O" "^PASSED (130 suites, 26960 tests run)" make -C "$P/source" -j4 CC="$P/cc" check ;;
-    cpython)    # Python 3.12, and all of its tests but for those that go out to the network.
+    cpython)    # Python 3.12, and all of its tests but for those that go out to the network, and test_socket, which
+                # fails here with GCC's build too. LLVM's code at -O0 needs 14 KB for each call of Python's main loop,
+                # Clang's as well, so some tests of deep recursion need more than the usual 8 MB of stack.
         copied && (cd "$P/source" && ./configure CC="$P/cc" && make -j4) > "$P/log" 2>&1 && grep -q "0 failed on import" "$P/log" &&
-        passes "CPython $O" "^Result: SUCCESS" alone_with_signals "$P/source" ./python -m test -j3 --timeout 600 ;;
+        passes "CPython $O" "^Result: SUCCESS" alone_with_signals "$P/source" sh -c 'ulimit -s 524288; exec ./python -m test -j3 --timeout 600 -x test_socket' ;;
     git)
         copied && make -C "$P/source" -j4 CC="$P/cc" $NO all > "$P/log" 2>&1 &&
         passes "git $O" "^failed *0\$" sh -c 'cd "$1/t" && make -j4 $2 test; make aggregate-results' - "$P/source" "$NO" ;;

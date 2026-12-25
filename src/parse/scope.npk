@@ -126,6 +126,7 @@ func:keep = NIL(Decl->:to, Decl:from) never fails {
     to.is_extern = to.is_extern || from.is_extern;
     to.only_inline = to.only_inline && from.only_inline;
     to.gnu_inline = to.gnu_inline || from.gnu_inline;
+    to.inline_alone = to.inline_alone || from.inline_alone;
     to.noreturn = to.noreturn || from.noreturn;
     to.inline_always = to.inline_always || from.inline_always;
     to.inline_never = to.inline_never || from.inline_never;
@@ -137,7 +138,7 @@ func:keep = NIL(Decl->:to, Decl:from) never fails {
     to.common = to.common || from.common;
     if (from.ctor != 0i64) { to.ctor = from.ctor; }
     if (from.dtor != 0i64) { to.dtor = from.dtor; }
-    if (from.visibility != Visibility.Unsaid) { to.visibility = from.visibility; }
+    if (to.visibility == Visibility.Unsaid) { to.visibility = from.visibility; }
     if (from.align > to.align) { to.align = from.align; }
     if (from.section.i != 0i64) { to.section = from.section; }
     if (from.alias.i != 0i64) { to.alias = from.alias; }

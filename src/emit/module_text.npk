@@ -55,6 +55,7 @@ pub func:end_of_file = NIL(Session->:s) never fails {
     for (int64:i in 0i64...s.globals.count) { drop settle_variable(s, s.globals[i].i); }
     for (int64:i in 0i64...s.globals.count) {
         Decl:v = s.decls[s.globals[i].i];
+        if (v.weak && v.linkage == Linkage.Internal) { drop err(s, v.loc, TYP + 178i64, `"&{raw name_of(s, v.name)}" is "static", so no other file can have a stronger one: it can't be weak`); }
         if (v.alias.i == 0i64) { continue; }
         DeclId:to = s.syms[v.alias.i].shared;
         // The other one can go by the name the linker knows.
@@ -71,7 +72,7 @@ pub func:end_of_file = NIL(Session->:s) never fails {
 // and GNU's older rule, by which `extern inline` says so.
 func:only_here_too = bool(Session->:s, Decl:d) never fails {
     if (d.kind != DKind.Func || d.linkage == Linkage.Internal || !d.is_inline) { pass false; }
-    if (d.gnu_inline || s.opt.gnu_inline) { pass d.is_extern; }
+    if (d.by_gnu) { pass d.copy_only && !d.inline_alone; }
     pass d.only_inline;
 };
 
@@ -153,8 +154,9 @@ func:look = string(Session->:s, Decl:d, bool:here) never fails {
     if (v == Visibility.Hidden || v == Visibility.Internal) { t = "hidden "; }
     if (v == Visibility.Protected) { t = "protected "; }
     // Nothing from elsewhere can take its place.
-    if (here && (!s.opt.pic || s.opt.pie) && !d.weak) { t = "dso_local " + t; }
-    if (!here && !s.opt.pic && !d.weak) { t = "dso_local " + t; }
+    if (here && (!s.opt.pic || s.opt.pie)) { t = "dso_local " + t; }
+    // A library can have it all the same. The linker makes up for that, but not for what each thread has.
+    if (!here && !s.opt.pic && !d.weak && !d.tls) { t = "dso_local " + t; }
     pass t;
 };
 
@@ -178,8 +180,9 @@ func:write_variable = NIL(Session->:s, NioW->:out, int64:n) {
     }
     string:weak = is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "");
     string:kind = is (raw is_fixed(s, d.ty)) : "constant " : "global ";
-    if ((s.opt.common && !d.nocommon || d.common) && d.tentative && d.init == 0i64 && d.linkage == Linkage.External && !d.weak && !d.tls && d.section.i == 0i64 && !(raw is_fixed(s, d.ty))) {
+    if ((s.opt.common && !d.nocommon || d.common) && d.tentative && d.init == 0i64 && d.linkage == Linkage.External && !d.weak && !d.tls && d.section.i == 0i64) {
         weak = "common ";
+        kind = "global ";
     }
     relay nio_put(out, `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, true)}&{tls}&{kind}`);
     relay write_data(s, out, d);
@@ -262,7 +265,7 @@ func:write_used = NIL(Session->:s, NioW->:out) {
     int64:count = 0i64;
     for (int64:i in 0i64...s.globals.count) {
         Decl:d = s.decls[s.globals[i].i];
-        if (!d.used || !d.defined) { continue; }
+        if (!d.used || !d.defined || !d.needed || d.kind == DKind.Func && !(raw has_text(s, d))) { continue; }
         t = t + (is (count > 0i64) : ", " : "") + "ptr " + raw global_name(s, s.globals[i].i);
         count += 1i64;
     }

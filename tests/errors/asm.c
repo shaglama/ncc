@@ -11,5 +11,10 @@ int f(int n)
     asm goto("%l3 %l0" : : : : out); //~ error SYN-094
 out:;
     asm("%[n]" : [n] "=r"(n));
+    struct { char a[3]; } odd;
+    asm("" : "=r"(odd));        //~ error SYN-093
+    asm("" : : "r"(odd));       //~ error SYN-093
+    asm("" : : "N"(300));       //~ error SYN-093
+    asm("" : : "Nr"(300), "g"(odd));
     return n;
 }

@@ -47,3 +47,9 @@ _Complex double z = 1 + 2i; P((int)__real__ z); P((int)__imag__ z); z *= z; P((i
 typedef int v4 __attribute__((vector_size(16))); v4 a = { 1, 2, 3, 4 }, b = a + 1; P(b[3]); b *= a; P(b[2]); v4 m = a > 2; P(m[0]); P(m[3]); a[1] = 9; P(a[1]); P((a << 2)[1]); P(sizeof a); v4 c = -a; P(c[0]);
 int i = 2; void *t[] = { &&a, &&b, &&c }; goto *t[i]; a: P(1); b: P(2); goto d; c: P(3); i = 1; goto *t[i]; d: P(4);
 long double l = 1; for (int i = 1; i <= 25; i++) l *= i; P((int)(l / 1e20L)); P(l == 15511210043330985984000000.0L); P((float)l == (float)1.5511210043330986e25); l = 1 / 3.0L; P(l == 1 / 3.0); P((long)(l * 1e18L));
+_Atomic char a = 100; P(a += 100); P(a); P(a++); P(--a); P(a |= 0x81); P(a &= 0xf0); P(a ^= -1); P(a -= 3.5); P(a <<= 1); P(a *= 3);
+_Atomic unsigned short a = 1; P(a -= 2); P(a--); P(a += 70000L); P(a = a + 1); P(a |= 1ull << 40 | 2); _Atomic _Bool b = 1; P(b++); P(b--); P(b); P(b |= 2); P(b += 3); P(b ^= 1);
+_Atomic(int *) p; int v[9]; p = v; p++; P(p - v); p += 3; P(p - v); P(p-- - v); P((p -= 2) - v); _Atomic double d = 1.5; d += 1; P((int)(d * 10)); d++; P((int)(d * 10)); d /= 2; P((int)(d * 100));
+_Atomic long a = 1; int n = -5; P(a += n); P(a -= n); unsigned u = -1; P(a += u); P(a &= u); P(a++ + a++); volatile _Atomic int w = 3; P(w += 4); P(w++); P(w); enum e { X, Y = 7 }; _Atomic enum e e = Y; P(e |= 8); P(e++); P(e);
+int x = 5, y = 5; P(__atomic_compare_exchange_n(&x, &y, 9, 0, __ATOMIC_RELAXED, __ATOMIC_ACQUIRE)); P(x); P(__atomic_compare_exchange_n(&x, &y, 7, 1, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)); P(y); P(x); P(__atomic_nand_fetch(&x, 6, 5)); P(__atomic_fetch_nand(&x, 6, 5)); P(x);
+struct __attribute__((packed)) s { char c; __int128 a[3][3]; }; static struct s g; struct s *volatile p = &g; struct s *q = p; volatile int i = 1, j = 2; int a = i, b = j; q->a[a][b] = 77; q->a[b][a] = q->a[a][b]; P((int)g.a[2][1]); P(((long)&q->a[1][1] - (long)q));

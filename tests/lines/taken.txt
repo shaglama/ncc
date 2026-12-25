@@ -267,3 +267,4 @@ enum { A = 1 / 0 };
 int x = 1 << 40;
 int x = 0 && 1 / 0;
 int x[2147483647 + 1];
+__attribute__((used)) inline int f(void) { return 1; } inline int f(void);

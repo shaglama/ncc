@@ -45,6 +45,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     v.is_inline = p.is_inline;
     v.is_extern = p.storage == Storage.Extern;
     v.only_inline = p.is_inline && p.storage != Storage.Extern;
+    v.inline_alone = v.only_inline;
     v.is_register = p.storage == Storage.Register;
     if (v.visibility == Visibility.Unsaid && s.scope == 0i64) { v.visibility = s.shown; }
     v.transparent = a.transparent;
@@ -375,8 +376,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     if (op.names_only) { relay old_parameters(s, op); }
     // GNU's `extern inline` gives way to one that's written out later for everybody.
     DeclId:was = s.syms[v.name.i].shared;
-    bool:gives_way = was.i != 0i64 && s.decls[was.i].is_extern && s.decls[was.i].is_inline && (s.decls[was.i].gnu_inline || s.opt.gnu_inline)
-        && !(p.is_inline && p.storage == Storage.Extern);
+    bool:gives_way = was.i != 0i64 && s.decls[was.i].by_gnu && s.decls[was.i].copy_only && !(p.is_inline && p.storage == Storage.Extern);
     if (op.names_only && was.i != 0i64) {
         TypeDesc:said_so = raw desc(s, s.decls[was.i].ty);
         if (said_so.kind == TKind.Function && said_so.proto == Proto.Fixed && said_so.count != op.count) {
@@ -397,6 +397,8 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
         drop err(s, v.loc, TYP + 150i64, `"&{raw name_of(s, v.name)}" has a body already`);
         drop note_first(s, f);
     }
+    s.decls[f.i].by_gnu = s.decls[f.i].gnu_inline || s.opt.gnu_inline;
+    s.decls[f.i].copy_only = p.is_inline && p.storage == Storage.Extern;
     s.decls[f.i].defined = true;
     s.decls[f.i].loc = v.loc;
     s.decls[f.i].written = v.written;
