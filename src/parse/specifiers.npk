@@ -314,6 +314,13 @@ func:enum_specifier = QT(Session->:s) {
             if (raw fitted(s, largest, ty) != largest || raw fitted(s, lowest, ty) != lowest && negative_one) { ty = raw plain(is (negative_one) : T_LONG : T_ULONG); }
         }
         drop complete_enum(s, t, ty);
+        QT:plain_int = raw plain(T_INT);
+        if (raw fitted(s, largest, plain_int) != largest || raw fitted(s, lowest, plain_int) != lowest && negative_one) {
+            // One of them doesn't fit in an int, so from here on none of them is one.
+            for (int64:i in s.records[r.i].first...s.decls.count) {
+                if (s.decls[i].kind == DKind.EnumConst && s.decls[i].same == r.i) { s.decls[i].ty = ty; }
+            }
+        }
     }
     s.records[r.i].complete = true;
     pass raw plain(TypeId{ i: t });
@@ -518,7 +525,7 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
 };
 
 func:typeof_specifier = QT(Session->:s) {
-    bool:bare = raw at(s, Tok.KwTypeofUnqual);
+    bool:without = raw at(s, Tok.KwTypeofUnqual);
     drop advance(s);
     relay expect(s, Tok.LParen, `"("`);
     QT:ty = NO_QT;
@@ -528,5 +535,5 @@ func:typeof_specifier = QT(Session->:s) {
         ty = raw type_of(s, e);
     }
     relay expect(s, Tok.RParen, `")"`);
-    pass is (bare) : raw unqual(ty) : ty;
+    pass is (without) : raw bare(s, ty) : ty;
 };

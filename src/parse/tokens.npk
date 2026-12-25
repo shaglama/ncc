@@ -20,8 +20,37 @@ pub error:Syntax;
 
 pub fixed int64:MAX_NEST = 400i64;
 
+// The bytes of an #embed are numbers with commas between them. One of those.
+func:from_blob = Token(Session->:s) never fails {
+    if (s.digits == 0i64) {
+        s.digits = s.text.count;
+        for (int64:i in 0i64...256i64) {
+            string:n = `&{i}`;
+            for (int64:k in 0i64...3i64) { drop list_push(@s.text, is (k < n.len) : string_bytes(n)[k] : 32u8); }
+        }
+    }
+    Token:t = NO_TOKEN;
+    t.loc = s.blob_loc;
+    s.blob_comma = !s.blob_comma;
+    if (!s.blob_comma) { t.kind = Tok.Comma; pass t; }
+    int64:v = s.text[s.blob_at] => int64;
+    s.blob_at += 1i64;
+    t.kind = Tok.Number;
+    t.at = s.digits + v * 3i64;
+    t.len = is (v > 99i64) : 3i64 : (is (v > 9i64) : 2i64 : 1i64);
+    pass t;
+};
+
 func:fetch = Token(Session->:s) never fails {
+    if (s.blob_at < s.blob_stop) { pass raw from_blob(s); }
     Token:t = raw pp_next(s);
+    if (t.kind == Tok.Blob) {
+        s.blob_at = s.blobs[t.at].at;
+        s.blob_stop = s.blob_at + s.blobs[t.at].len;
+        s.blob_comma = false;
+        s.blob_loc = t.loc;
+        pass raw from_blob(s);
+    }
     if (t.kind == Tok.Ident) { t.kind = s.syms[t.sym.i].tok; }
     pass t;
 };
@@ -32,6 +61,12 @@ pub func:advance = NIL(Session->:s) never fails {
     // After a message that ends it all, there's nothing more.
     if (s.stopped) { s.tok = NO_TOKEN; }
     pass NIL;
+};
+
+// When the parser is at a number of an #embed, and hasn't looked past it: how many there are from it on.
+pub func:in_blob = int64(Session->:s) never fails {
+    if (s.ahead.count > 0i64 || s.tok.kind != Tok.Number || !s.blob_comma || s.digits == 0i64 || s.tok.at < s.digits || s.tok.at >= s.digits + 768i64) { pass 0i64; }
+    pass s.blob_stop - s.blob_at + 1i64;
 };
 
 // The token after this one.

@@ -282,9 +282,7 @@ func:put_body = NIL(Session->:s, MacroId:m, int64:args, int64:exp, int64:from, i
                     bool:goes = a.absent || a.count == 0i64 && s.macros[m.i].params == 1i64 && s.opt.gnu;
                     if (!goes) { b.flags = b.flags & ~PASTE_LEFT; drop list_push(@s.out, b); }
                     if (a.count > 0i64) {
-                        int64:arg_at = s.out.count;
-                        drop put_from_pool(s, a.first, a.count);
-                        if (s.out.count > arg_at) { s.out[arg_at].flags = (s.out[arg_at].flags & ~SPACING) | (next.flags & SPACING); }
+                        drop put_from_pool(s, a.first, a.count);        // with the space it was written with
                     }
                     glued = (next.flags & PASTE_LEFT) != 0i64;
                     i += 1i64;

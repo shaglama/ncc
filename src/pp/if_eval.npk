@@ -267,6 +267,7 @@ pub func:bracketed_number = uint64?(Session->:s) never fails {
     Result<Num>:v = choice(s, @r, true);
     if (v.is_error) { pass NIL; }
     if (r.t.kind != Tok.RParen) { drop err(s, r.t.loc, PP + 41i64, `a ) belongs here, not "&{raw spelling(s, r.t)}"`); pass NIL; }
+    if (!v.value.uns && v.value.bits > 9223372036854775807u64) { drop err(s, r.t.loc, PP + 63i64, "a limit can't be below 0"); pass NIL; }
     pass v.value.bits;
 };
 

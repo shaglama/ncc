@@ -64,6 +64,8 @@ TESTS = [
     ("floating constants", 120, "scripts/build.sh tests/tools/softfloat_bits.npk && tests/softfloat.py 2000"),
     ("structs and calls", 60, "tests/abi.py 60 -j 1"),
     ("alignment", 60, "tests/aligned.py 2000"),
+    ("vectors", 60, "tests/vectors.py 1000"),
+    ("types", 60, "tests/type_pairs.py 2000"),
     ("random programs", 90, "tests/random_c.py 30 -j 1"),
     ("the debugger", 60, "tests/debug.py"),
     ("the command", 60, "tests/command.py"),

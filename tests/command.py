@@ -100,6 +100,26 @@ with open(folder + "/s.S", "w") as f:
 code, out, err = run(folder, NCC, "-E", "-P", "s.S")
 theirs = run(folder, "clang-20", "-E", "-P", "s.S")[1]
 check("-E of assembly", out.split() == theirs.split(), f"{out!r}, and Clang {theirs!r}")
+# What -E writes has to be read as the same tokens again, whatever a macro has put beside what.
+marks = "+ - & | < > = # / % : * ! ^ . , ; ( ) [ ] { } ~ ? ... -> ++ -- << >> <= >= == != && || += -= *= /= %= &= ^= |= <<= >>= ## <: :> <% %> %: 1 .5 a 0x1p 2e 'c' \"s\" L u8".split()
+with open(folder + "/t.c", "w") as f:
+    f.write("#define I(x) x\n#define N\n#define C(a, ...) a, ## __VA_ARGS__;a,__VA_ARGS__\nC(1,2) C( 1 , 2 ) C(1) C(1, )\n")
+    f.write("".join(f"x I({a}){b} {a}N {b}\n" for a in marks for b in marks if a not in "()," and b not in "(),"))
+code, out, err = run(folder, NCC, "-E", "-P", "t.c")
+with open(folder + "/t2.c", "w") as f:
+    f.write(out)
+tokens = [[l.split("\t")[0].replace("unknown", "hashhash") for l in run(folder, "clang-20", "-fsyntax-only", "-Xclang", "-dump-tokens", x)[2].split("\n") if "\t" in l] for x in ("t.c", "t2.c")]
+check("-E of marks side by side", code == 0 and len(tokens[0]) > 5000 and tokens[0] == tokens[1], str([(x, y) for x, y in zip(*tokens) if x != y][:3]) + err[:200])
+spaced = run(folder, NCC, "-E", "-P", "t.c")[1].split("\n")[0].strip(), run(folder, "clang-20", "-E", "-P", "t.c")[1].split("\n")[0].strip()
+check("the spaces of -E", spaced[0] == spaced[1], str(spaced))
+# A file whose last line doesn't end, and a line longer than what's shown of it.
+with open(folder + "/cut.h", "w") as f:
+    f.write("int cut;\n#define CUT 3")
+with open(folder + "/long.c", "w") as f:
+    f.write('#include "cut.h"\nint x = CUT;' + " " * 200 + "int y = z;" + " " * 200)
+code, out, err = run(folder, NCC, "-c", "long.c")
+lines = err.split("\n")
+check("a long line", lines[0].startswith("long.c:2:221: error: ") and lines[1][lines[2].index("^")] == "z" and len(lines[1]) < 220 and len(lines) == 4, err[:900])
 # A program from standard input, and the macros that -dM lists.
 def typed(text, *words, cwd=folder):
     r = subprocess.run(words, cwd=cwd, input=text, capture_output=True, text=True, timeout=60)

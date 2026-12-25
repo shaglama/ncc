@@ -73,6 +73,16 @@ func:read_strings = StrLit(Session->:s, Prefix->:which) never fails {
     pass StrLit{ at: at, len: s.bytes.count - at, width: width, used: false };
 };
 
+// The next `count` bytes of an #embed as one string, which is far less than a number for each.
+pub func:blob_string = ExprId(Session->:s, int64:count, QT:elem) never fails {
+    int64:from = s.blob_at - 1i64;
+    int64:at = s.bytes.count;
+    for (int64:i in 0i64...count) { drop list_push(@s.bytes, s.text[from + i]); }
+    drop list_push(@s.bytes, 0u8);
+    s.blob_at = from + count;
+    pass raw string_expr(s, StrLit{ at: at, len: count + 1i64, width: 1i64, used: false }, elem, s.tok.loc);
+};
+
 pub func:string_expr = ExprId(Session->:s, StrLit:lit, QT:elem, Loc:loc) never fails {
     drop list_push(@s.strs, lit);
     Expr:e = raw node(EOp.Str, raw array_of(s, elem, lit.len / lit.width), NO_EXPR, NO_EXPR, loc);

@@ -303,7 +303,7 @@ func:primary = ExprId(Session->:s) {
             relay expect(s, Tok.Comma, `","`);
             QT:b = relay type_name(s);
             relay expect(s, Tok.RParen, `")"`);
-            pass raw int_of(s, is (raw compatible(s, raw unqual(a), raw unqual(b))) : 1i64 : 0i64, T_INT, t.loc);
+            pass raw int_of(s, is (raw compatible(s, raw bare(s, a), raw bare(s, b))) : 1i64 : 0i64, T_INT, t.loc);
         },
         (Tok.KwBuiltinVaArg) {
             drop advance(s);

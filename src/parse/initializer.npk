@@ -23,6 +23,7 @@ use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./expression.npk".*;
 use "./scope.npk".*;
+use "./strings.npk".*;
 use "./tokens.npk".*;
 
 // Which member of a union has been given a value.
@@ -281,6 +282,13 @@ func:repeat = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range->:many, int64
 
 // --- braces ------------------------------------------------------------------------------------------------------
 
+// Are the parts of this one byte each, and any byte does?
+func:takes_bytes = bool(Session->:s, Step:p) never fails {
+    if (!(raw is_array(s, p.ty))) { pass false; }
+    QT:elem = raw elem_of(s, p.ty);
+    pass raw is_integer(s, elem) && raw size_of(s, elem) == 1i64 && raw number_kind(s, elem) != TKind.Bool;
+};
+
 // `{ ... }`, for a `ty` at `offset`. The answer is how many elements an array turned out to have.
 func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
     relay deeper(s);
@@ -337,6 +345,15 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
                     int64:stop = spot.offset + n * raw size_of(s, raw elem_of(s, spot.ty));
                     if (stop > f.extent) { f.extent = stop; }
                 }
+            }
+            else if (raw takes_bytes(s, steps[top]) && raw in_blob(s) >= 16i64) {
+                int64:room = steps[top].count - steps[top].next;
+                int64:n = is (raw in_blob(s) < room) : raw in_blob(s) : room;
+                QT:elem = raw unqual(spot.ty);
+                Spot:all = Spot{ ty: raw array_of(s, elem, n), offset: spot.offset, bit: 0i64, width: 0i64 };
+                drop put_item(s, f, @all, raw blob_string(s, n, elem));
+                steps[top].next += n - 1i64;
+                drop advance(s);
             }
             else {
                 ExprId:e = relay assignment(s);

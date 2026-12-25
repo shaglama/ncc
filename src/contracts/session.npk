@@ -95,6 +95,11 @@ pub struct:Session = {
     Loc:outer_end;              // the last token of the outermost macro's call
     int64:counter;
     List<Blob>:blobs;
+    int64:blob_at;              // of the #embed that the parser is reading: its next byte, in `text`
+    int64:blob_stop;
+    bool:blob_comma;            // and a comma comes before that
+    Loc:blob_loc;
+    int64:digits;               // where `text` has every byte's number, 3 places for each; or 0
 
     // what #pragma pack says now, 0 for nothing
     int64:pack;
@@ -192,7 +197,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         exps: raw list_init::<Expansion>(1024i64), contexts: raw list_init::<Context>(32i64),
         pool: raw list_init::<Token>(256i64), out: raw list_init::<Token>(256i64), args: raw list_init::<Arg>(32i64),
         has_unread: false, unread: NO_TOKEN, hold: 0i64, collecting: 0i64, carry: 0i64, depth: 0i64, steps: 0i64,
-        outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64),
+        outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64), blob_at: 0i64, blob_stop: 0i64, blob_comma: false, blob_loc: NO_LOC, digits: 0i64,
         pack: 0i64, pack_stack: raw list_init::<int64>(4i64),
         tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), nest: 0i64,
         types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),

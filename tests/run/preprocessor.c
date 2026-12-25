@@ -82,6 +82,14 @@ ned"); /* a // b */ puts("after"); // /* not \
 #undef INCLUDED_H
 #include NAME
     printf("%d\n", included); 
+#if 0
+/* before it */ #else
+    puts("after a comment");
+#endif
+#if 0
+0 #else
+    puts("not this");
+#endif
 #if __has_include("included.h") && !__has_include(<no/such.h>)
     puts("there");
 #endif
