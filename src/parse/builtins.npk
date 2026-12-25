@@ -98,6 +98,8 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_full(s, "__atomic_fetch_xor", Builtin.AtomicFetchXor); drop name_full(s, "__atomic_add_fetch", Builtin.AtomicAddFetch);
     drop name_full(s, "__atomic_sub_fetch", Builtin.AtomicSubFetch); drop name_full(s, "__atomic_and_fetch", Builtin.AtomicAndFetch);
     drop name_full(s, "__atomic_or_fetch", Builtin.AtomicOrFetch); drop name_full(s, "__atomic_xor_fetch", Builtin.AtomicXorFetch);
+    drop name_full(s, "__atomic_fetch_nand", Builtin.AtomicFetchNand); drop name_full(s, "__atomic_nand_fetch", Builtin.AtomicNandFetch);
+    drop name_full(s, "__sync_fetch_and_nand", Builtin.SyncFetchNand); drop name_full(s, "__sync_nand_and_fetch", Builtin.SyncNandFetch);
     drop name_full(s, "__atomic_test_and_set", Builtin.AtomicTestSet); drop name_full(s, "__atomic_clear", Builtin.AtomicClear);
     drop name_full(s, "__atomic_thread_fence", Builtin.AtomicThreadFence); drop name_full(s, "__atomic_signal_fence", Builtin.AtomicSignalFence);
     drop name_full(s, "__atomic_always_lock_free", Builtin.AtomicLockFree); drop name_full(s, "__atomic_is_lock_free", Builtin.AtomicLockFree);
@@ -336,6 +338,38 @@ func:not_a_number = ExprId(Session->:s, List<ExprId>->:args, TypeId:ty, bool:qui
     pass raw float_expr(s, r, raw plain(ty), loc);
 };
 
+// How many bytes there are from where `e` points to the end of the variable it's in, or -1.
+func:room_at = int64(Session->:s, ExprId:e) never fails {
+    ExprId:p = e;
+    int64:offset = 0i64;
+    bool:is_place = false;
+    int64:left = s.exprs[e.i].height + 1i64;
+    while (left > 0i64) decreases left {
+        left -= 1i64;
+        Expr:x = s.exprs[p.i];
+        pick (x.op) {
+            (EOp.Cast) { if (is_place || !(raw is_pointer(s, raw type_of(s, x.a)))) { pass -1i64; } p = x.a; },
+            (EOp.PtrAdd) {
+                if (is_place || !(raw is_int(s, x.b)) || x.c.i != 0i64) { pass -1i64; }
+                int64:by = raw small_value(s, x.b);
+                if (by < -1048576i64 || by > 1048576i64 || x.n > 1048576i64) { pass -1i64; }
+                offset += by * x.n;
+                p = x.a;
+            },
+            (EOp.AddrOf) { is_place = true; p = x.a; },
+            (EOp.Deref) { is_place = false; p = x.a; },
+            (EOp.Member) { if (!is_place) { pass -1i64; } offset += s.members[x.n].offset; p = x.a; },
+            (EOp.Var, EOp.Compound, EOp.Str) {
+                if (!is_place || !(raw is_complete(s, x.ty)) || raw is_variable(s, x.ty)) { pass -1i64; }
+                int64:all = raw size_of(s, x.ty);
+                pass is (offset < 0i64 || offset > all) : 0i64 : all - offset;
+            },
+            (*) { pass -1i64; }
+        }
+    }
+    pass -1i64;
+};
+
 // One that takes any kind of floating point.
 func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:count, Loc:loc) {
     relay count_args(s, args, count, count, loc);
@@ -541,6 +575,8 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
         (Builtin.ObjectSize) {
             relay count_args(s, args, 2i64, 2i64, loc);
             int64:which = raw small_value(s, (<-args)[1i64]);
+            int64:left = raw room_at(s, (<-args)[0i64]);
+            if (left >= 0i64 && which < 3i64) { pass raw int_of(s, left, T_ULONG, loc); }
             pass raw int_of(s, is (which >= 2i64) : 0i64 : -1i64, T_ULONG, loc);
         },
         (Builtin.Prefetch) {
@@ -557,14 +593,14 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             pass (<-args)[0i64];
         },
         (Builtin.SyncFetchAdd, Builtin.SyncFetchSub, Builtin.SyncFetchOr, Builtin.SyncFetchAnd, Builtin.SyncFetchXor, Builtin.SyncAddFetch, Builtin.SyncSubFetch,
-         Builtin.SyncOrFetch, Builtin.SyncAndFetch, Builtin.SyncXorFetch, Builtin.SyncLockTest) { pass relay atomic_call(s, b, args, 2i64, 1i64, NO_QT, loc); },
+         Builtin.SyncOrFetch, Builtin.SyncAndFetch, Builtin.SyncXorFetch, Builtin.SyncFetchNand, Builtin.SyncNandFetch, Builtin.SyncLockTest) { pass relay atomic_call(s, b, args, 2i64, 1i64, NO_QT, loc); },
         (Builtin.SyncBoolCas) { pass relay atomic_call(s, b, args, 3i64, 2i64, raw plain(T_BOOL), loc); },
         (Builtin.SyncValCas) { pass relay atomic_call(s, b, args, 3i64, 2i64, NO_QT, loc); },
         (Builtin.SyncLockRelease) { pass relay atomic_call(s, b, args, 1i64, 0i64, none, loc); },
         (Builtin.AtomicLoadN) { pass relay atomic_call(s, b, args, 2i64, 0i64, NO_QT, loc); },
         (Builtin.AtomicStoreN) { pass relay atomic_call(s, b, args, 3i64, 1i64, none, loc); },
         (Builtin.AtomicExchangeN, Builtin.AtomicFetchAdd, Builtin.AtomicFetchSub, Builtin.AtomicFetchAnd, Builtin.AtomicFetchOr, Builtin.AtomicFetchXor,
-         Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch, Builtin.AtomicXorFetch) {
+         Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch, Builtin.AtomicXorFetch, Builtin.AtomicFetchNand, Builtin.AtomicNandFetch) {
             pass relay atomic_call(s, b, args, 3i64, 1i64, NO_QT, loc);
         },
         (Builtin.AtomicCasN) {
@@ -606,6 +642,7 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
 // A built-in function's name, which the parser has just gone past.
 pub func:builtin_name = ExprId(Session->:s, Token:t) {
     Builtin:b = s.syms[t.sym.i].builtin;
+    if (b == Builtin.None) { b = Builtin.Alloca; }              // by its own name
     if (!(raw at(s, Tok.LParen))) {
         if (b == Builtin.Library) { pass raw function_node(s, raw library_function(s, t.sym, t.loc), t.loc); }
         relay wrong(s, 34i64, `"&{raw name_of(s, t.sym)}" can only be called`);

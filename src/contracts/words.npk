@@ -18,7 +18,7 @@ pub enum:Word = {
     // #embed
     LimitWord; Prefix; Suffix; IfEmpty;
     // __attribute__
-    Packed; Aligned; Noreturn; Unused; Used; Section; Alias; Visibility; Constructor; Destructor;
+    Packed; Aligned; Noreturn; Unused; Used; Section; Alias; Weakref; Visibility; Constructor; Destructor;
     ReturnsTwice; Cleanup; VectorSize; Mode; Common; NoCommon; AlwaysInline; NoInline; GnuInline;
     TransparentUnion; MayAlias; TlsModel; Const; Fallthrough; Deprecated; Nodiscard; MaybeUnused;
     Artificial; WeakImport;

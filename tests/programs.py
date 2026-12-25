@@ -4,7 +4,8 @@
     tests/programs.py [-j N] [--with "NCC OPTIONS"] [--clang] FILE.c...
 
 What a program has to print and return is in FILE.c.expected if there is one (the
-output, and 0). Otherwise Clang 20 and GCC each compile it, and ncc's has to do the
+output, and 0): `--expect` writes those, from what Clang and GCC agree on, or from the
+one of them that compiles the program at all, which it says. Otherwise Clang 20 and GCC each compile it, and ncc's has to do the
 same as theirs; a program on which those two disagree is reported, and proves nothing.
 A line `/* ncc: OPTIONS */` at the top gives options for that file, for all three.
 """
@@ -29,12 +30,27 @@ def built_and_run(compiler, path, out, folder):
     return run([out], folder)
 
 
+def options_in(path):
+    with open(path, errors="replace") as f:
+        own = re.match(r"/\* ncc: (.*?) \*/", f.readline())
+    return own.group(1).split() if own else []
+
+
+def expect(path, options):
+    folder = tempfile.mkdtemp(prefix="ncc-test-")
+    said = {c: built_and_run([c, "-w"] + options + options_in(path), path, folder + "/" + c, folder) for c in ("clang-20", "gcc")}
+    shutil.rmtree(folder)
+    good = [c for c in said if said[c][0] == 0]
+    if not good or len(good) == 2 and said["clang-20"] != said["gcc"]:
+        return "Clang and GCC don't agree, so nothing is written"
+    with open(path + ".expected", "wb") as f:
+        f.write(said[good[0]][1])
+    return "written" if len(good) == 2 else "written, from %s alone" % good[0]
+
+
 def one(path, options, clang, zero):
     path = os.path.abspath(path)
-    with open(path, errors="replace") as f:
-        first = f.readline()
-    own = re.match(r"/\* ncc: (.*?) \*/", first)
-    options = options + (own.group(1).split() if own else [])
+    options = options + options_in(path)
     folder = tempfile.mkdtemp(prefix="ncc-test-")
     try:
         if zero:
@@ -75,8 +91,13 @@ def main():
     p.add_argument("--with", dest="options", default="")
     p.add_argument("--clang", action="store_true", help="Clang alone says what's right")
     p.add_argument("--zero", action="store_true", help="all it has to do is return 0")
+    p.add_argument("--expect", action="store_true", help="write the .expected files")
     p.add_argument("files", nargs="+")
     a = p.parse_args()
+    if a.expect:
+        for path in a.files:
+            print(os.path.basename(path) + ": " + expect(os.path.abspath(path), a.options.split()))
+        return
     counts = {"right": 0, "wrong": 0, "refused": 0, "unclear": 0}
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         for path, verdict, why in pool.map(lambda f: one(f, a.options.split(), a.clang, a.zero), a.files):

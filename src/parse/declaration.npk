@@ -41,6 +41,12 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     v.only_inline = p.is_inline && p.storage != Storage.Extern;
     v.is_register = p.storage == Storage.Register;
     v.transparent = a.transparent;
+    if (a.weakref && v.alias.i != 0i64) {
+        // Another name for a function that needn't be there.
+        v.link_name = v.alias;
+        v.alias = NO_SYM;
+        v.weak = true;
+    }
     pass v;
 };
 
@@ -51,7 +57,7 @@ func:returns_twice = bool(Session->:s, SymId:name) never fails {
 func:declare_function = DeclId(Session->:s, Spec->:p, Decl:given) never fails {
     Decl:v = given;
     if (p.storage == Storage.Static) {
-        v.linkage = Linkage.Internal;
+        v.linkage = is (v.weak && v.link_name.i != 0i64) : Linkage.External : Linkage.Internal;
         if (s.scope > 0i64) { drop err(s, v.loc, TYP + 140i64, `a function declared inside another can't be "static"`); v.linkage = Linkage.None; }
     }
     if (p.storage == Storage.Auto || p.storage == Storage.Register || p.tls) { drop err(s, v.loc, SYN + 60i64, "that's no way to declare a function"); }
@@ -309,8 +315,13 @@ func:check_labels = NIL(Session->:s) never fails {
 
 func:function_body = NIL(Session->:s, Spec->:p, Decl:v, DOp:op) {
     if (op.names_only) { relay old_parameters(s, op); }
+    // GNU's `extern inline` gives way to one that's written out later for everybody.
+    DeclId:was = s.syms[v.name.i].shared;
+    bool:gives_way = was.i != 0i64 && s.decls[was.i].is_extern && s.decls[was.i].is_inline && (s.decls[was.i].gnu_inline || s.opt.gnu_inline)
+        && !(p.is_inline && p.storage == Storage.Extern);
     DeclId:f = raw declare_function(s, p, v);
-    if (s.decls[f.i].defined) {
+    if (gives_way) { s.decls[f.i].is_extern = false; s.decls[f.i].gnu_inline = false; s.decls[f.i].only_inline = false; s.decls[f.i].is_inline = false; }
+    if (s.decls[f.i].defined && !gives_way) {
         drop err(s, v.loc, TYP + 150i64, `"&{raw name_of(s, v.name)}" has a body already`);
         drop note_first(s, f);
     }

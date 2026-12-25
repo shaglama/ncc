@@ -143,7 +143,7 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop word_both(s, "packed", Word.Packed); drop word_both(s, "aligned", Word.Aligned); drop word_both(s, "noreturn", Word.Noreturn);
     drop word(s, "_Noreturn", Word.Noreturn);
     drop word_both(s, "unused", Word.Unused); drop word_both(s, "used", Word.Used); drop word_both(s, "section", Word.Section);
-    drop word_both(s, "alias", Word.Alias); drop word_both(s, "visibility", Word.Visibility);
+    drop word_both(s, "alias", Word.Alias); drop word_both(s, "weakref", Word.Weakref); drop word_both(s, "visibility", Word.Visibility);
     drop word_both(s, "constructor", Word.Constructor); drop word_both(s, "destructor", Word.Destructor);
     drop word_both(s, "returns_twice", Word.ReturnsTwice); drop word_both(s, "cleanup", Word.Cleanup);
     drop word_both(s, "vector_size", Word.VectorSize); drop word_both(s, "mode", Word.Mode); drop word_both(s, "common", Word.Common);

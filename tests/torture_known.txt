@@ -1,0 +1,156 @@
+# ncc has no vector types
+20050316-1.c
+20050316-2.c
+20050316-3.c
+20050604-1.c
+20050607-1.c
+20060420-1.c
+ieee/fp-cmp-cond-1.c
+ieee/pr72824-2.c
+pr105613.c
+pr108292.c
+pr109040.c
+pr23135.c
+pr53645-2.c
+pr53645.c
+pr60960.c
+pr65427.c
+pr70903.c
+pr71626-1.c
+pr71626-2.c
+pr85169.c
+pr85331.c
+pr92618.c
+pr94412.c
+pr94524-1.c
+pr94524-2.c
+pr94591.c
+scal-to-vec1.c
+scal-to-vec2.c
+scal-to-vec3.c
+simd-1.c
+simd-2.c
+simd-4.c
+simd-5.c
+simd-6.c
+
+# functions written inside others, which Clang doesn't have either
+20000822-1.c
+20010209-1.c
+20010605-1.c
+20030501-1.c
+20040520-1.c
+20061220-1.c
+20090219-1.c
+920415-1.c
+920428-2.c
+920501-7.c
+920612-2.c
+920721-4.c
+921017-1.c
+921215-1.c
+931002-1.c
+comp-goto-2.c
+nest-align-1.c
+nest-stdar-1.c
+nestfunc-1.c
+nestfunc-2.c
+nestfunc-3.c
+nestfunc-5.c
+nestfunc-6.c
+nestfunc-7.c
+pr103405.c
+pr22061-3.c
+pr22061-4.c
+pr24135.c
+pr71494.c
+
+# ncc has no complex numbers
+20010605-2.c
+20020227-1.c
+20020411-1.c
+20030910-1.c
+20041124-1.c
+20041201-1.c
+20050121-1.c
+20070614-1.c
+960512-1.c
+complex-1.c
+complex-2.c
+complex-4.c
+complex-5.c
+complex-6.c
+complex-7.c
+ieee/cdivchkd.c
+ieee/cdivchkf.c
+ieee/cdivchkld.c
+pr104604.c
+pr19449.c
+pr38151.c
+pr38969.c
+pr42248.c
+pr49644.c
+pr56837.c
+
+# members whose length isn't constant, which Clang doesn't have either
+20020412-1.c
+20040308-1.c
+20040423-1.c
+20041218-2.c
+20070919-1.c
+align-nest.c
+pr41935.c
+pr82210.c
+
+# what GCC's optimizer does, or doesn't: Clang fails these too
+20010122-1.c
+990208-1.c
+fprintf-chk-1.c
+frame-address.c
+pr60003.c
+printf-chk-1.c
+vfprintf-chk-1.c
+vprintf-chk-1.c
+
+# GCC's own types for wide bit-fields: Clang promotes them as ncc does
+bitfld-3.c
+bitfld-5.c
+pr32244-1.c
+pr34971.c
+
+# scalar_storage_order, an attribute of GCC's alone
+20230630-2.c
+20230630-4.c
+
+# it includes a file of another suite
+pr105777.c
+pr30314.c
+
+# __builtin_apply, and __builtin_va_arg_pack: Clang has neither
+pr47237.c
+va-arg-pack-1.c
+
+# it writes a llabs of its own, and expects a call to it to be the built-in one all the same
+20021127-1.c
+
+# what a conversion gives when the number is too large: C leaves it open, and GCC expects its own answer
+20031003-1.c
+
+# a struct larger than ncc's largest
+991014-1.c
+
+# it wants an optimization at -O0 too
+ieee/fp-cmp-7.c
+
+# -finstrument-functions
+eeprof-1.c
+
+# a variable in a register for the whole file
+pr51447.c
+
+# __builtin_longjmp to another stack: Clang fails it too
+pr64242.c
+
+# decimal floating point
+pr80692.c
+

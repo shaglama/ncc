@@ -56,12 +56,14 @@ func:definition = string(string:t) never fails {
 func:set_standard = NIL(Session->:s, string:name) never fails {
     s.opt.gnu = raw starts(name, "gnu");
     s.opt.trigraphs = !s.opt.gnu;
+    s.opt.c89 = false;
+    s.opt.gnu_inline = false;
     if (raw name.eq("c23") || raw name.eq("c2x") || raw name.eq("gnu23") || raw name.eq("gnu2x")) { s.opt.std = 23i64; s.opt.trigraphs = false; }
     else if (raw name.eq("c17") || raw name.eq("c18") || raw name.eq("gnu17") || raw name.eq("gnu18") || raw name.eq("iso9899:2017")) { s.opt.std = 17i64; }
     else if (raw name.eq("c11") || raw name.eq("gnu11") || raw name.eq("iso9899:2011")) { s.opt.std = 11i64; }
     else if (raw name.eq("c99") || raw name.eq("gnu99") || raw name.eq("iso9899:1999")) { s.opt.std = 9i64; }
     // Older ones are read as C99 with GNU's additions: nothing they have is missing from it but `int` that isn't written.
-    else if (raw name.eq("c89") || raw name.eq("c90") || raw name.eq("gnu89") || raw name.eq("gnu90") || raw name.eq("ansi")) { s.opt.std = 9i64; }
+    else if (raw name.eq("c89") || raw name.eq("c90") || raw name.eq("gnu89") || raw name.eq("gnu90") || raw name.eq("ansi")) { s.opt.std = 9i64; s.opt.c89 = true; s.opt.gnu_inline = true; }
     else { drop complain(s, `ncc knows C17 and C23, and not "-std=&{name}"`); }
     pass NIL;
 };
@@ -88,7 +90,7 @@ func:number_after = int64(Session->:s, string:a, int64:from) never fails {
 // These change what a program means, so doing nothing about them would be wrong.
 func:is_beyond = bool(string:a) never fails {
     string[13]:known = [
-        "-funsigned-char", "-fshort-enums", "-fpack-struct", "-fgnu89-inline", "-fsanitize", "-fopenmp", "-fnested-functions",
+        "-funsigned-char", "-fshort-enums", "-finstrument-functions", "-fpack-struct", "-fsanitize", "-fopenmp", "-fnested-functions",
         "-fshort-wchar", "-m32", "-mx32", "-m16", "-mlong-double", "-ftrapv" ];
     for (int64:i in 0i64...13i64) { if (raw starts(a, known[i])) { pass true; } }
     pass false;
@@ -139,6 +141,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-std=")) { drop set_standard(s, raw part(a, 5i64, a.len)); }
         else if (raw starts(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); }
         else if (raw a.eq("-fwrapv")) { s.opt.wrapv = true; }
+        else if (raw a.eq("-fgnu89-inline")) { s.opt.gnu_inline = true; }
         else if (raw a.eq("-fcommon")) { s.opt.common = true; }
         else if (raw a.eq("-ffreestanding")) { s.opt.freestanding = true; s.opt.no_builtin = true; }
         else if (raw a.eq("-fno-builtin")) { s.opt.no_builtin = true; }
@@ -209,6 +212,8 @@ func:main = int32(cstring[]:argv) {
     if (!job.only_pp) {
         drop translation_unit(@s);
         drop end_of_file(@s);
+        // Whatever has no meaning has had its error.
+        if (s.first_bad.v != 0i64 && s.errors == 0i64) { drop fatal(@s, s.first_bad, GEN + 2i64, "ncc can't make sense of this, and doesn't say why: that's a mistake in ncc"); }
     }
     if (job.only_pp || !job.only_check && s.errors == 0i64) {
         // Only now: a file with a mistake in it leaves no output behind.
@@ -218,7 +223,7 @@ func:main = int32(cstring[]:argv) {
         nio_end(@out) ?! CannotWrite;
     }
     nio_end(@s.err) ?! CannotWrite;
-    exit is (s.errors > 0i64) : EXIT_SOURCE : EXIT_OK;
+    exit is (s.defect) : EXIT_DEFECT : is (s.errors > 0i64) : EXIT_SOURCE : EXIT_OK;
 };
 
 func:failsafe = int32(Error:e) {

@@ -20,6 +20,7 @@ use "./directives.npk".*;
 use "./pp_lexer.npk".*;
 
 fixed int64:MAX_ARGUMENT_DEPTH = 200i64;
+fixed int64:MAX_HELD = 4194304i64;          // the tokens that one macro and all in it can come to
 
 pub func:nothing_more = Token(Loc:loc) never fails {
     Token:t = NO_TOKEN;
@@ -223,6 +224,10 @@ func:expand_argument = NIL(Session->:s, int64:i) never fails {
 func:arg_number = int64(Token:b) pure never fails { pass b.flags >> 8i64; };
 
 func:put_from_pool = NIL(Session->:s, int64:first, int64:count) never fails {
+    if (s.pool.count + s.out.count + count > MAX_HELD) {
+        if (!s.stopped) { drop fatal(s, s.outer_end, PP + 35i64, `this comes to more than &{MAX_HELD} tokens`); }
+        pass NIL;
+    }
     for (int64:i in first...first + count) { drop list_push(@s.out, s.pool[i]); }
     pass NIL;
 };
@@ -279,7 +284,7 @@ func:put_body = NIL(Session->:s, MacroId:m, int64:args, int64:exp, int64:from, i
                     if (a.count > 0i64) {
                         int64:arg_at = s.out.count;
                         drop put_from_pool(s, a.first, a.count);
-                        s.out[arg_at].flags = (s.out[arg_at].flags & ~SPACING) | (next.flags & SPACING);
+                        if (s.out.count > arg_at) { s.out[arg_at].flags = (s.out[arg_at].flags & ~SPACING) | (next.flags & SPACING); }
                     }
                     glued = (next.flags & PASTE_LEFT) != 0i64;
                     i += 1i64;
@@ -358,6 +363,7 @@ func:enter = bool(Session->:s, MacroId:m, Token:name) never fails {
         s.has_unread = true;
         pass true;
     }
+    if (s.stopped) { pass false; }
     s.steps += 1i64;
     if (s.steps > s.opt.max_steps) {
         drop fatal(s, name.loc, PP + 15i64, `more than &{s.opt.max_steps} macros were expanded, which is the most that --max-expansions allows`);

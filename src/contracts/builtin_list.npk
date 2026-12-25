@@ -14,11 +14,11 @@ pub enum:Builtin = {
     IsGreater; IsGreaterEqual; IsLess; IsLessEqual; IsLessGreater; IsUnordered; IsNan; IsInf; IsFinite; IsNormal; IsInfSign; FpClassify;
     AddOverflow; SubOverflow; MulOverflow; AddTyped; SubTyped; MulTyped; AddOverflows; SubOverflows; MulOverflows; Clrsb; Clrsbl; Clrsbll; Setjmp; Longjmp;
     Alloca; FrameAddress; ReturnAddress; ObjectSize; Prefetch; ClassifyType; AssumeAligned;
-    SyncSynchronize; SyncFetchAdd; SyncFetchSub; SyncFetchOr; SyncFetchAnd; SyncFetchXor;
+    SyncSynchronize; SyncFetchAdd; SyncFetchSub; SyncFetchOr; SyncFetchAnd; SyncFetchXor; SyncFetchNand; SyncNandFetch;
     SyncAddFetch; SyncSubFetch; SyncOrFetch; SyncAndFetch; SyncXorFetch;
     SyncBoolCas; SyncValCas; SyncLockTest; SyncLockRelease;
     AtomicLoadN; AtomicStoreN; AtomicExchangeN; AtomicCasN; AtomicLoad; AtomicStore; AtomicExchange; AtomicCas;
-    AtomicFetchAdd; AtomicFetchSub; AtomicFetchAnd; AtomicFetchOr; AtomicFetchXor;
+    AtomicFetchAdd; AtomicFetchSub; AtomicFetchAnd; AtomicFetchOr; AtomicFetchXor; AtomicFetchNand; AtomicNandFetch;
     AtomicAddFetch; AtomicSubFetch; AtomicAndFetch; AtomicOrFetch; AtomicXorFetch;
     AtomicTestSet; AtomicClear; AtomicThreadFence; AtomicSignalFence; AtomicLockFree;
     Library;            // __builtin_memcpy and its like: the library's function without the prefix

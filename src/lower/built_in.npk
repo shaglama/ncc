@@ -216,6 +216,7 @@ func:step_for = Intrin(Builtin:b) pure never fails {
         (Builtin.SyncFetchAnd, Builtin.SyncAndFetch, Builtin.AtomicFetchAnd, Builtin.AtomicAndFetch) { pass Intrin.FetchAnd; },
         (Builtin.SyncFetchOr, Builtin.SyncOrFetch, Builtin.AtomicFetchOr, Builtin.AtomicOrFetch) { pass Intrin.FetchOr; },
         (Builtin.SyncFetchXor, Builtin.SyncXorFetch, Builtin.AtomicFetchXor, Builtin.AtomicXorFetch) { pass Intrin.FetchXor; },
+        (Builtin.SyncFetchNand, Builtin.SyncNandFetch, Builtin.AtomicFetchNand, Builtin.AtomicNandFetch) { pass Intrin.FetchNand; },
         (*) { pass Intrin.Xchg; }
     }
 };
@@ -223,14 +224,15 @@ func:step_for = Intrin(Builtin:b) pure never fails {
 func:gives_new = bool(Builtin:b) pure never fails {
     pick (b) {
         (Builtin.SyncAddFetch, Builtin.SyncSubFetch, Builtin.SyncAndFetch, Builtin.SyncOrFetch, Builtin.SyncXorFetch,
-         Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch, Builtin.AtomicXorFetch) { pass true; },
+         Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch, Builtin.AtomicXorFetch,
+         Builtin.SyncNandFetch, Builtin.AtomicNandFetch) { pass true; },
         (*) { pass false; }
     }
 };
 
 func:step_op = IOp(Intrin:i) pure never fails {
     pick (i) {
-        (Intrin.FetchAdd) { pass IOp.Add; }, (Intrin.FetchSub) { pass IOp.Sub; }, (Intrin.FetchAnd) { pass IOp.And; },
+        (Intrin.FetchAdd) { pass IOp.Add; }, (Intrin.FetchSub) { pass IOp.Sub; }, (Intrin.FetchAnd, Intrin.FetchNand) { pass IOp.And; },
         (Intrin.FetchOr) { pass IOp.Or; }, (*) { pass IOp.Xor; }
     }
 };
@@ -304,6 +306,7 @@ func:atomically = int64(Session->:s, Expr:x) never fails {
         Ins:i = raw step(raw step_op(which), m, was, v);
         i.wraps = true;
         was = raw add(s, i);
+        if (which == Intrin.FetchNand) { was = raw op2(s, IOp.Xor, m, was, raw const_m(s, m, ~0u128)); }
     }
     pass raw from_whole(s, was, t);
 };

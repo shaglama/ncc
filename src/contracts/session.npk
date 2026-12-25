@@ -33,6 +33,8 @@ pub struct:Options = {
     bool:pie;                   // and it's for a program
     bool:optimize;              // something after ncc will: only __OPTIMIZE__ tells
     bool:wrapv;                 // signed arithmetic goes round
+    bool:c89;                   // no __STDC_VERSION__
+    bool:gnu_inline;            // `inline` as GNU had it before C99
     bool:common;                // a variable without a value can be in several files
     bool:debug;
     bool:no_builtin;            // a function called memcpy can be anyone's
@@ -48,6 +50,8 @@ pub struct:Session = {
     bool:said;                  // the last warning was shown
     bool:stopped;               // there were too many errors, or one that nothing can follow
     bool:broken_output;         // a message couldn't be written
+    bool:defect;                // the mistake is in ncc
+    Loc:first_bad;              // the first expression that has no meaning
 
     // text and names
     List<uint8>:text;
@@ -150,7 +154,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, common: false, debug: false, no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
+        wrapv: false, c89: false, gnu_inline: false, common: false, debug: false, no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
     };
 };
 
@@ -170,7 +174,7 @@ pub func:fresh_tree = NIL(Session->:s) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, broken_output: false,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, broken_output: false, defect: false, first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64),
         lines: raw list_init::<int64>(16384i64), notes: raw list_init::<LineNote>(16i64),

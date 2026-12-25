@@ -23,6 +23,7 @@ pub struct:Attrs = {
     Decl:d;
     bool:packed;
     bool:transparent;
+    bool:weakref;
     int64:mode;         // the bytes that mode(QI) and its like ask for, or 0
     bool:pointer_mode;
     int64:vector;       // the bytes of a vector_size, or 0
@@ -31,7 +32,7 @@ pub struct:Attrs = {
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, loc: NO_LOC };
+    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, loc: NO_LOC };
 };
 
 // `( "text" )`, whose bytes become a name.
@@ -89,6 +90,11 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
         (Word.Used) { a.d.used = true; },
         (Word.Section) { a.d.section = relay string_argument(s); pass NIL; },
         (Word.Alias) { a.d.alias = relay string_argument(s); pass NIL; },
+        (Word.Weakref) {
+            a.weakref = true;
+            if (raw at(s, Tok.LParen)) { a.d.alias = relay string_argument(s); }
+            pass NIL;
+        },
         (Word.Weak, Word.WeakImport) { a.d.weak = true; },
         (Word.Visibility) {
             SymId:v = relay string_argument(s);
@@ -199,6 +205,7 @@ pub func:merge_attrs = NIL(Attrs->:to, Attrs->:from) never fails {
     to.d.nocommon = to.d.nocommon || from.d.nocommon;
     if (from.d.section.i != 0i64) { to.d.section = from.d.section; }
     if (from.d.alias.i != 0i64) { to.d.alias = from.d.alias; }
+    to.weakref = to.weakref || from.weakref;
     if (from.d.link_name.i != 0i64) { to.d.link_name = from.d.link_name; }
     if (from.d.ctor != 0i64) { to.d.ctor = from.d.ctor; }
     if (from.d.dtor != 0i64) { to.d.dtor = from.d.dtor; }

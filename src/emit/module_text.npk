@@ -59,7 +59,7 @@ pub func:end_of_file = NIL(Session->:s) never fails {
 // and GNU's older rule, by which `extern inline` says so.
 func:only_here_too = bool(Session->:s, Decl:d) never fails {
     if (d.kind != DKind.Func || d.linkage == Linkage.Internal || !d.is_inline) { pass false; }
-    if (d.gnu_inline || s.opt.std < 17i64) { pass d.is_extern; }
+    if (d.gnu_inline || s.opt.gnu_inline) { pass d.is_extern; }
     pass d.only_inline;
 };
 
@@ -67,13 +67,33 @@ func:has_text = bool(Session->:s, Decl:d) never fails {
     pass d.body != 0i64 && (s.opt.optimize || d.inline_always || !(raw only_here_too(s, d)));
 };
 
-func:need = NIL(Session->:s, List<int64>->:left, int64:d) never fails {
+// `int f(void) asm("g")` and `g` itself are one thing, which can be in the module once.
+func:join_names = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...s.globals.count) {
+        int64:n = s.globals[i].i;
+        Decl:d = s.decls[n];
+        if (d.link_name.i == d.name.i || d.same != 0i64 || d.alias.i != 0i64) { continue; }
+        for (int64:k in 0i64...s.globals.count) {
+            int64:m = s.globals[k].i;
+            Decl:o = s.decls[m];
+            if (m == n || o.link_name.i != d.link_name.i || o.same != 0i64) { continue; }
+            if (!d.defined) { s.decls[n].same = m; break; }
+            if (!o.defined) { s.decls[m].same = n; }
+        }
+    }
+    pass NIL;
+};
+
+func:need = NIL(Session->:s, List<int64>->:left, int64:given) never fails {
+    int64:d = given;
+    while (s.decls[d].same != 0i64) unbounded { d = s.decls[d].same; }         // each was settled before the next
     if (s.decls[d].needed) { pass NIL; }
     s.decls[d].needed = true;
     pass raw list_push(left, d);
 };
 
 func:mark_needed = NIL(Session->:s) never fails {
+    drop join_names(s);
     List<int64>:left = raw list_init::<int64>(64i64);
     for (int64:i in 0i64...s.globals.count) {
         int64:n = s.globals[i].i;

@@ -84,6 +84,7 @@ func:say = NIL(Session->:s, Severity:severity, Loc:loc, int64:code, string:messa
 pub func:err = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
     if (s.stopped) { pass NIL; }
     s.errors += 1i64;
+    if (code / 1000i64 == GEN / 1000i64) { s.defect = true; }
     drop say(s, Severity.Error, loc, code, message);
     if (s.errors >= s.opt.max_errors) {
         drop say(s, Severity.Error, NO_LOC, 0i64, `that's &{s.errors} errors, so this is the last one shown`);

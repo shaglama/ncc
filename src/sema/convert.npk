@@ -31,6 +31,7 @@ pub func:add_expr = ExprId(Session->:s, Expr:e) never fails {
 pub func:bad_expr = ExprId(Session->:s, Loc:loc) never fails {
     Expr:e = BLANK_EXPR;
     e.loc = loc;
+    if (s.first_bad.v == 0i64 && s.errors == 0i64) { s.first_bad = loc; }
     pass raw add_expr(s, e);
 };
 

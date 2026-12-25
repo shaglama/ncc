@@ -1,0 +1,76 @@
+0                            int 0
+42                           int 42
+0x2a                         int 42
+052                          int 42
+0b101010                     int 42
+2147483647                   int 2147483647
+2147483648                   long 2147483648
+0x7fffffff                   int 2147483647
+0x80000000                   unsigned 2147483648
+0xffffffff                   unsigned 4294967295
+0x100000000                  long 4294967296
+4294967296                   long 4294967296
+017777777777                 int 2147483647
+020000000000                 unsigned 2147483648
+9223372036854775807          long 9223372036854775807
+0x7fffffffffffffff           long 9223372036854775807
+0x8000000000000000           unsigned long 9223372036854775808
+0xffffffffffffffff           unsigned long 18446744073709551615
+1u                           unsigned 1
+1U                           unsigned 1
+4294967296u                  unsigned long 4294967296
+1l                           long 1
+1L                           long 1
+1ul                          unsigned long 1
+1LU                          unsigned long 1
+1ll                          long long 1
+1LL                          long long 1
+1ull                         unsigned long long 1
+1llu                         unsigned long long 1
+0xffffffffL                  long 4294967295
+18446744073709551615u        unsigned long 18446744073709551615
+'a'                          int 97
+'\n'                         int 10
+'\0'                         int 0
+'\''                         int 39
+'"'                          int 34
+'\\'                         int 92
+'\101'                       int 65
+'\x41'                       int 65
+'\377'                       int 18446744073709551615
+'\xff'                       int 18446744073709551615
+'ab'                         int 24930
+'abcd'                       int 1633837924
+L'a'                         int 97
+L'\x1F600'                   int 128512
+u'\u00e9'                    ? 233
+U'\U0001F600'                unsigned 128512
+L'é'                        int 233
+1.0                          double 1
+1.f                          float 1
+1.F                          float 1
+1.0l                         long double 1
+1.0L                         long double 1
+.5                           double 0.5
+5.                           double 5
+1e3                          double 1000
+1E-3                         double 0.001
+1e+3f                        float 1000
+0x1p4                        double 16
+0x1.8p1                      double 3
+0x.8p1f                      float 1
+0xAp-2L                      long double 2.5
+3.14159265358979323846       double 3.1415926535897931
+3.14159265358979323846f      float 3.1415927410125732
+3.14159265358979323846L      long double 3.1415926535897932
+1e-400                       double 0
+4.9406564584124654e-324      double 4.9406564584124654e-324
+2.2250738585072011e-308      double 2.2250738585072009e-308
+1.7976931348623157e308       double 1.7976931348623157e+308
+0.1f                         float 0.10000000149011612
+0.1                          double 0.10000000000000001
+0.1L                         long double 0.1
+123456789012345678901234567890.0 double 1.2345678901234568e+29
+9007199254740993.0           double 9007199254740992
+9007199254740992.5           double 9007199254740992
+16777217.0f                  float 16777216

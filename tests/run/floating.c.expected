@@ -1,0 +1,104 @@
+f + d                  0x1.a66666999999ap+1
+f * f                  0x1.35c29p+0
+f / 3                  0x1.777778p-2
+d - f                  0x1.1999993333334p+0
+-d                     -0x1.199999999999ap+1
+-dz                    -0x0p+0
+0.0 - dz               0x0p+0
+d / -dz                -inf
+e * e                  0xa.e3d70a3d70a3d7p+0
+e + d                  0xb.00000000000019ap-1
+e / 3                  0x8.ccccccccccccccdp-3
+-ez                    -0x0p+0
+f + 1.0L               0x8.666668p-2
+f + 1                  0x1.0cccccp+1
+1 / 3                  0x0p+0
+1 / 3.0                0x1.5555555555555p-2
+1 / 3.0f               0x1.555556p-2
+d                      2
+-d                     -2
+f * 100                110
+e * 1e15L              3300000000000000
+(int)-2.99             -2
+(unsigned)3e9          3000000000
+(unsigned char)200.7   200
+(long)1e18             1000000000000000000
+(unsigned long)1.5e19 >> 1 7500000000000000000
+(short)-300.5          -300
+16777217               0x1.000001p+24
+(float)16777217        0x1p+24
+(float)0x7fffffffffffffff 0x1p+63
+(double)0xffffffffffffffffu 0x1p+64
+(float)(__int128)1e30  0x1.93e594p+99
+0xffffffffffffffffu    0xf.fffffffffffffffp+60
+(long)-5               -0xap-1
+9007199254740993       0x1p+53
+nan_ == nan_           0
+nan_ != nan_           1
+nan_ < 1               0
+nan_ > 1               0
+nan_ <= 1              0
+nan_ >= 1              0
+!(nan_ < 1)            1
+!nan_                  0
+nan_ && 1              1
+inf > DBL_MAX          1
+-inf < -DBL_MAX        1
+dz == -dz              1
+!dz                    1
+!-dz                   1
+isnan(nan_)            1
+isinf(inf)             1
+isfinite(d)            1
+isnormal(DBL_MIN / 2)  0
+signbit(-dz)           1
+isgreater(nan_, 1)     0
+isunordered(nan_, 1)   1
+islessgreater(1.0, 2.0) 1
+fpclassify(dz) == FP_ZERO 1
+fpclassify(nan_) == FP_NAN 1
+fpclassify(inf) == FP_INFINITE 1
+fpclassify(d) == FP_NORMAL 1
+fpclassify(DBL_MIN / 4) == FP_SUBNORMAL 1
+FLT_MAX                0x1.fffffep+127
+FLT_MIN                0x1p-126
+FLT_EPSILON            0x1p-23
+DBL_MAX                0x1.fffffffffffffp+1023
+DBL_MIN                0x1p-1022
+DBL_EPSILON            0x1p-52
+LDBL_MAX               0xf.fffffffffffffffp+16380
+LDBL_MIN               0x8p-16385
+LDBL_EPSILON           0x8p-66
+LDBL_MANT_DIG          64
+sizeof e               16
+FLT_EVAL_METHOD        0
+sqrt(2)                0x1.6a09e667f3bcdp+0
+floor(-2.5)            -0x1.8p+1
+fmod(7, 2.5)           0x1p+1
+fabs(-3)               0x1.8p+1
+sqrtf(2)               0x1.6a09e6p+0
+sqrtl(2)               0xb.504f333f9de6484p-3
+HUGE_VAL               inf
+INFINITY               inf
+pow(2, 0.5)            0x1.6a09e667f3bcdp+0
+ldexp(1, -1074)        0x0.0000000000001p-1022
+copysign(1, -0.0)      -0x1p+0
+f                      0x1.333334p+0
+f                      0x1.cccccep+1
+d                      0x1.38e38d684bdaap-1
+d                      -0x1.8e38e52f684acp-2
+f                      0x1.266668p+2
+d                      -0x1.638e394bda12bp+0
+d++                    -0x1.638e394bda12bp+0
+e                      0x8.99999999999999ap-1
+f                      0x1.99999ap-4
+f == 0.1               0x0p+0
+f == 0.1f              0x1p+0
+1 ? 1 : 2.0            0x1p+0
+d ? 1 : 2              0x1p+0
+zero is false
+nan is true
+(float)d               -0x1.8e38e6p-2
+(double)(float)0.1     0x1.99999ap-4
+1e39f                  inf
+(float)1e-46           0x0p+0
