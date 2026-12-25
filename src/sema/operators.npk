@@ -8,6 +8,7 @@ use "../contracts/c_types.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../parse/scope.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./convert.npk".*;
@@ -384,7 +385,7 @@ func:pointer_choice = QT(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
     if (pa && pb) {
         QT:u = raw elem_of(s, p);
         QT:v = raw elem_of(s, q);
-        int64:quals = u.q | v.q;
+        int64:quals = (u.q | v.q) & ~Q_ALIGN;
         if (raw is_void(s, u) || raw is_void(s, v)) { pass raw pointer_to(s, QT{ t: T_VOID, q: quals }); }
         if (raw compatible(s, raw unqual(u), raw unqual(v))) {
             QT:one = raw composite(s, raw unqual(u), raw unqual(v));
@@ -510,7 +511,7 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
 
 pub func:member_node = ExprId(Session->:s, ExprId:of, MemberId:m, Loc:loc) never fails {
     Expr:r = s.exprs[of.i];
-    QT:ty = raw qualified(s, s.members[m.i].ty, r.ty.q & ~Q_ATOMIC);
+    QT:ty = raw qualified(s, s.members[m.i].ty, r.ty.q & ~Q_ATOMIC & ~Q_ALIGN);
     Expr:e = raw node(EOp.Member, ty, of, NO_EXPR, loc);
     e.n = m.i;
     e.lval = r.lval;
@@ -571,6 +572,17 @@ pub func:member = ExprId(Session->:s, ExprId:x, SymId:name, bool:arrow, Loc:loc)
 
 // --- a cast that's written: C17 6.5.4 -------------------------------------------------------------------------------------------
 
+// A union with `a` in its member of type `m`.
+pub func:made_union = ExprId(Session->:s, ExprId:a, QT:ty, QT:m, Loc:loc) never fails {
+    Expr:e = raw node(EOp.Compound, ty, NO_EXPR, NO_EXPR, loc);
+    DeclId:v = raw hidden_variable(s, ty, loc);
+    drop list_push(@s.items, Item{ offset: 0i64, ty: m, bit: 0i64, width: 0i64, e: raw cast_to(s, a, m), next: 0i64 });
+    e.n = v.i;
+    e.count = s.items.count - 1i64;
+    e.lval = true;
+    pass raw value_of(s, raw add_expr(s, e));
+};
+
 pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fails {
     QT:ty = raw unqual(want);
     if (raw is_bad(ty)) { pass raw bad_expr(s, loc); }
@@ -579,13 +591,22 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
     QT:from = raw type_of(s, a);
     if (raw is_void(s, ty)) { pass raw add_expr(s, raw node(EOp.Cast, ty, a, NO_EXPR, loc)); }
     if (raw is_record(s, ty) && ty.t.i == from.t.i) { pass a; }        // GNU's
+    if (raw is_record(s, ty) && s.records[(raw desc(s, ty)).rec.i].is_union) {
+        // Also GNU's: a union with this in it.
+        Record:r = s.records[(raw desc(s, ty)).rec.i];
+        for (int64:i in 0i64...r.count) {
+            QT:m = raw unqual(s.members[r.first + i].ty);
+            if (raw compatible(s, m, raw unqual(from))) { pass raw made_union(s, a, ty, m, loc); }
+        }
+    }
     if (!(raw is_scalar(s, ty)) || !(raw is_scalar(s, from)) || raw is_pointer(s, ty) && raw is_float(s, from) || raw is_pointer(s, from) && raw is_float(s, ty)) {
         drop err(s, loc, TYP + 31i64, `there's no cast &{raw both(s, from, ty)}`);
         pass raw bad_expr(s, loc);
     }
     ExprId:e = raw cast_to(s, a, ty);
     if (e.i == a.i) {
-        // Still an expression of its own: `(int)x` is no longer x.
+        // Still an expression of its own: `(int)x` is no longer x, and no bit-field.
+        if (raw is_bit_field(s, a)) { pass raw add_expr(s, raw node(EOp.Cast, ty, a, NO_EXPR, loc)); }
         Expr:same_value = s.exprs[a.i];
         same_value.loc = loc;
         pass raw add_expr(s, same_value);

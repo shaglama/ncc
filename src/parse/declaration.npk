@@ -143,6 +143,7 @@ func:inferred = NIL(Session->:s, Spec->:p, Chain->:c) {
 func:declare_typedef = NIL(Session->:s, Decl:v) never fails {
     Decl:d = v;
     d.link_name = NO_SYM;
+    if (v.align > 0i64) { d.ty = raw aligned_as(s, v.ty, v.align); }
     if (raw is_modified(s, v.ty) && s.scope == 0i64) { d.ty = raw plain(T_INT); }
     discard(raw declare_here(s, d));
     pass NIL;
@@ -212,9 +213,9 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c) {
     if (p.infer) { pass relay inferred(s, @p, c); }
     if (raw accept(s, Tok.Semi)) { pass NIL; }
     while (true) unbounded {                    // each turn reads a declarator
-        Declared:d = relay declarator(s, p.ty, true);
-        drop link_sizes(s, c, sizes);
         Attrs:a = raw no_attrs();
+        Declared:d = relay declarator(s, p.ty, true, @a);
+        drop link_sizes(s, c, sizes);
         relay asm_name(s, @a);
         relay attributes(s, @a);
         Decl:v = raw draft(s, @p, d, @a);
@@ -265,7 +266,8 @@ func:old_parameters = NIL(Session->:s, DOp:op) {
         Spec:p = relay specifiers(s, true);
         while (true) unbounded {
             int64:first = s.dops.count;
-            Declared:d = relay declarator(s, p.ty, true);
+            Attrs:a = raw no_attrs();
+        Declared:d = relay declarator(s, p.ty, true, @a);
             bool:found = false;
             for (int64:i in 0i64...op.count) {
                 DeclId:v = s.pdecls[op.first + i];
@@ -363,8 +365,8 @@ func:external_declaration = NIL(Session->:s) {
     if (raw accept(s, Tok.Semi)) { pass NIL; }
     bool:first = true;
     while (true) unbounded {                    // each turn reads a declarator
-        Declared:d = relay declarator(s, p.ty, true);
         Attrs:a = raw no_attrs();
+        Declared:d = relay declarator(s, p.ty, true, @a);
         relay asm_name(s, @a);
         relay attributes(s, @a);
         Decl:v = raw draft(s, @p, d, @a);

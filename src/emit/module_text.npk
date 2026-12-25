@@ -348,7 +348,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         relay nio_put(out, "\n" + `declare &{is (d.weak) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n)}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}` + "\n");
     }
     string:plain_calls = is (s.opt.no_builtin) : ` "no-builtins"` : "";
-    relay nio_put(out, "\n" + `attributes #0 = { nounwind uwtable "no-trapping-math"="true" "target-cpu"="x86-64"&{plain_calls} }` + "\n");
+    relay nio_put(out, "\n" + `attributes #0 = { nounwind uwtable "no-trapping-math"="true" "target-cpu"="x86-64"&{is (s.opt.optimize) : "" : ` "frame-pointer"="all"`}&{plain_calls} }` + "\n");
     string:flags = `!0 = !{i32 1, !"wchar_size", i32 4}` + "\n" + `!1 = !{i32 7, !"uwtable", i32 2}` + "\n";
     string:list = "!0, !1";
     if (s.opt.pic) { flags = flags + `!2 = !{i32 8, !"PIC Level", i32 2}` + "\n"; list = list + ", !2"; }

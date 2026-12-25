@@ -9,6 +9,10 @@ pub fixed int64:Q_CONST    = 1i64;
 pub fixed int64:Q_VOLATILE = 2i64;
 pub fixed int64:Q_RESTRICT = 4i64;
 pub fixed int64:Q_ATOMIC   = 8i64;
+// A typedef can ask for an alignment that isn't its type's own. That goes with the type
+// wherever a qualifier does: here is one more than its power of two, or 0.
+pub fixed int64:Q_ALIGN    = 16128i64;
+pub fixed int64:Q_ALIGN_1  = 256i64;
 
 // A type with its qualifiers.
 #[derive(Copy)]

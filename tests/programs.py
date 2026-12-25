@@ -40,7 +40,7 @@ def one(path, options, clang, zero):
         if zero:
             wanted = (0, None)
             with open(path, errors="replace") as f:
-                for said in re.findall(r"dg-(?:additional-)?options \"(.*?)\"", f.read()):
+                for said in re.findall(r"dg-(?:additional-)?options {? ?\"(.*?)\"", f.read()):
                     options = options + [o for o in said.split() if o in ("-fwrapv", "-fgnu89-inline") or o.startswith(("-std=", "-D"))]
         elif os.path.exists(path + ".expected"):
             with open(path + ".expected", "rb") as f:

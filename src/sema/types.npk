@@ -69,7 +69,8 @@ pub func:qualified = QT(Session->:s, QT:t, int64:q) never fails {
         pass raw make_array(s, elem, d.len, d.vla);
     }
     if (d.kind == TKind.Function) { pass t; }
-    pass QT{ t: t.t, q: t.q | q };
+    int64:mine = is ((q & Q_ALIGN) != 0i64) : t.q & ~Q_ALIGN : t.q;
+    pass QT{ t: t.t, q: mine | q };
 };
 
 func:hash_of = int64(TypeDesc:d) pure never fails {
@@ -213,7 +214,16 @@ pub func:size_of = int64(Session->:s, QT:t) never fails {
 pub func:align_of = int64(Session->:s, QT:t) never fails {
     TypeDesc:d = s.types[t.t.i];
     if (d.kind == TKind.Array) { pass raw align_of(s, d.elem); }
+    int64:asked = (t.q & Q_ALIGN) / Q_ALIGN_1;
+    if (asked > 0i64) { pass 1i64 << (asked - 1i64); }
     pass d.align;
+};
+
+// The type `t` with another alignment.
+pub func:aligned_as = QT(Session->:s, QT:t, int64:align) never fails {
+    int64:n = 1i64;
+    while (n < 63i64 && (1i64 << (n - 1i64)) < align) decreases 63i64 - n { n += 1i64; }
+    pass raw qualified(s, t, n * Q_ALIGN_1);
 };
 
 // How many bits an integer has.
@@ -247,7 +257,7 @@ pub func:default_promoted = QT(Session->:s, QT:t) never fails {
 };
 
 pub func:compatible = bool(Session->:s, QT:a, QT:b) never fails {
-    if (a.q != b.q) { pass false; }
+    if ((a.q & ~Q_ALIGN) != (b.q & ~Q_ALIGN)) { pass false; }
     if (a.t.i == b.t.i) { pass true; }
     TypeDesc:x = s.types[a.t.i];
     TypeDesc:y = s.types[b.t.i];

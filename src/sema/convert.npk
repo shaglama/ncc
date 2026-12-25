@@ -129,7 +129,7 @@ pub func:is_null = bool(Session->:s, ExprId:e) never fails {
     if (raw kind_of(s, x.ty) == TKind.Nullptr) { pass true; }
     if (x.op != EOp.Int || x.v != 0u128) { pass false; }
     if (raw is_integer(s, x.ty)) { pass true; }
-    pass raw is_pointer(s, x.ty) && raw is_void(s, raw elem_of(s, x.ty)) && (raw elem_of(s, x.ty)).q == 0i64;
+    pass raw is_pointer(s, x.ty) && raw is_void(s, raw elem_of(s, x.ty)) && ((raw elem_of(s, x.ty)).q & ~Q_ALIGN) == 0i64;
 };
 
 // --- casts --------------------------------------------------------------------------------------------------
@@ -297,7 +297,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
         if (t == TKind.Pointer && from_pointer) {
             QT:p = raw elem_of(s, to);
             QT:q = raw elem_of(s, x.ty);
-            if ((q.q & ~p.q) != 0i64 && !(raw is_function(s, q))) {
+            if ((q.q & ~p.q & ~Q_ALIGN) != 0i64 && !(raw is_function(s, q))) {
                 drop warn(s, x.loc, TYP + 3i64, `&{what} goes &{raw both(s, x.ty, to)}, which loses a qualifier`);
             }
             else if (!(raw is_void(s, p)) && !(raw is_void(s, q)) && !(raw compatible(s, raw unqual(p), raw unqual(q))) && !(raw differ_in_sign(s, p, q))) {

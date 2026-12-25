@@ -100,6 +100,13 @@ func:bits_question = int64(Session->:s, Expr:x) never fails {
         (Builtin.Ctz) { r = raw intrinsic(s, Intrin.Cttz, m, a, 0i64, 0i64); },
         (Builtin.Popcount) { r = raw intrinsic(s, Intrin.Ctpop, m, a, 0i64, 0i64); },
         (Builtin.Parity) { r = raw op2(s, IOp.And, m, raw intrinsic(s, Intrin.Ctpop, m, a, 0i64, 0i64), raw number_m(s, m, 1i64)); },
+        (Builtin.Clrsb) {
+            // As many as there are zeros at the top once the sign is taken out, less the sign itself
+            int64:sign = raw op2(s, IOp.AShr, m, a, raw number_m(s, m, m - 1i64));
+            int64:n = raw intrinsic(s, Intrin.Ctlz, m, raw op2(s, IOp.Xor, m, a, sign), 0i64, 0i64);
+            s.cir.ins[n].n = 1i64;                  // it can be all zeros
+            r = raw op2(s, IOp.Sub, m, n, raw number_m(s, m, 1i64));
+        },
         (*) {
             // Ffs: 0 for 0, and one more than the zeros at the end otherwise
             int64:n = raw op2(s, IOp.Add, m, raw intrinsic(s, Intrin.Cttz, m, a, 0i64, 0i64), raw number_m(s, m, 1i64));
@@ -121,8 +128,9 @@ func:with_overflow = int64(Session->:s, Expr:x) never fails {
     if (widest <= 4i64) { m = 128i64; }
     int64:a = raw resized(s, raw arg(s, x, 0i64), m, raw is_unsigned(s, ta));
     int64:b = raw resized(s, raw arg(s, x, 1i64), m, raw is_unsigned(s, tb));
+    bool:stores = x.bi == Builtin.AddOverflow || x.bi == Builtin.SubOverflow || x.bi == Builtin.MulOverflow;
     int64:to = raw arg(s, x, 2i64);
-    IOp:op = is (x.bi == Builtin.AddOverflow) : IOp.Add : (is (x.bi == Builtin.SubOverflow) : IOp.Sub : IOp.Mul);
+    IOp:op = is (x.bi == Builtin.AddOverflow || x.bi == Builtin.AddOverflows) : IOp.Add : (is (x.bi == Builtin.SubOverflow || x.bi == Builtin.SubOverflows) : IOp.Sub : IOp.Mul);
     Ins:i = raw step(op, m, a, b);
     i.wraps = true;
     int64:r = raw add(s, i);
@@ -132,7 +140,7 @@ func:with_overflow = int64(Session->:s, Expr:x) never fails {
         kept = raw resized(s, raw resized(s, r, M_I1, true), t, true);
     }
     else { kept = raw fit_bits(s, raw resized(s, r, t, true), tr); }
-    discard(raw write_place(s, Place{ at: to, ty: raw elem_of(s, s.exprs[s.elist[x.n + 2i64].i].ty), align: raw align_of(s, tr), width: 0i64, bit: 0i64 }, kept));
+    if (stores) { discard(raw write_place(s, Place{ at: to, ty: raw elem_of(s, s.exprs[s.elist[x.n + 2i64].i].ty), align: raw align_of(s, tr), width: 0i64, bit: 0i64 }, kept)); }
     int64:again = raw resized(s, kept, m, raw is_unsigned(s, tr));
     pass raw as_int(s, raw compare_m(s, Test.Ne, r, again), M_I8);
 };
@@ -345,7 +353,7 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
             if (i.order != Order.Relaxed) { discard(raw add(s, i)); }
         },
         (Builtin.Bswap64) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Bswap, raw type_m(s, a), a, 0i64, 0i64); },
-        (Builtin.Clz, Builtin.Ctz, Builtin.Popcount, Builtin.Parity, Builtin.Ffs) { pass raw bits_question(s, x); },
+        (Builtin.Clz, Builtin.Ctz, Builtin.Popcount, Builtin.Parity, Builtin.Ffs, Builtin.Clrsb) { pass raw bits_question(s, x); },
         (Builtin.Fabs) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Fabs, raw type_m(s, a), a, 0i64, 0i64); },
         (Builtin.Copysign) {
             int64:a = raw arg(s, x, 0i64);
@@ -354,7 +362,21 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
         },
         (Builtin.Signbit, Builtin.IsNan, Builtin.IsInf, Builtin.IsFinite, Builtin.IsNormal, Builtin.IsInfSign, Builtin.IsGreater, Builtin.IsGreaterEqual,
          Builtin.IsLess, Builtin.IsLessEqual, Builtin.IsLessGreater, Builtin.IsUnordered, Builtin.FpClassify) { pass raw float_question(s, x); },
-        (Builtin.AddOverflow, Builtin.SubOverflow, Builtin.MulOverflow) { pass raw with_overflow(s, x); },
+        (Builtin.AddOverflow, Builtin.SubOverflow, Builtin.MulOverflow, Builtin.AddOverflows, Builtin.SubOverflows, Builtin.MulOverflows) { pass raw with_overflow(s, x); },
+        (Builtin.ConstantP) { pass raw as_int(s, raw intrinsic(s, Intrin.IsConstant, M_I1, raw arg(s, x, 0i64), 0i64, 0i64), M_I32); },
+        (Builtin.Setjmp) {
+            // Five words: the frame, somewhere for the intrinsic, and the stack.
+            int64:words = raw arg(s, x, 0i64);
+            Ins:f = raw step(IOp.Intrinsic, M_PTR, raw number_m(s, M_I32, 0i64), 0i64);
+            f.which = Intrin.FrameAddress;
+            drop store_m(s, words, raw add(s, f), 8i64, false);
+            drop store_m(s, raw offset_m(s, words, 16i64), raw op2(s, IOp.StackSave, M_PTR, 0i64, 0i64), 8i64, false);
+            pass raw intrinsic(s, Intrin.Setjmp, M_I32, words, 0i64, 0i64);
+        },
+        (Builtin.Longjmp) {
+            discard(raw intrinsic(s, Intrin.Longjmp, M_NONE, raw arg(s, x, 0i64), 0i64, 0i64));
+            drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64));
+        },
         (Builtin.Alloca) {
             Ins:i = raw step(IOp.Alloca, M_PTR, raw arg(s, x, 0i64), 0i64);
             i.n = 16i64;

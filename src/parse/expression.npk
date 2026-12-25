@@ -101,14 +101,23 @@ pub func:implicit_function = DeclId(Session->:s, SymId:name, Loc:loc) never fail
     d.loc = loc;
     DeclId:was = s.syms[name.i].shared;
     if (was.i != 0i64) { drop bind(s, name, was); pass was; }
+    if (!s.opt.no_builtin) {
+        // One of the library's is what it is, whether that has been said or not.
+        DeclId:known = raw library_named(s, name, loc);
+        if (known.i != 0i64) { drop bind(s, name, known); pass known; }
+    }
     pass raw declare_shared(s, d);
 };
+
+// It can't be a function: it works on the stack of the one that calls it.
+func:is_alloca = bool(Session->:s, SymId:name) never fails { pass !s.opt.no_builtin && raw sym_reads(s, name, "alloca"); };
 
 func:named = ExprId(Session->:s, Token:t) {
     DeclId:d = s.syms[t.sym.i].decl;
     if (d.i == 0i64) {
         if (s.syms[t.sym.i].builtin != Builtin.None) { pass relay builtin_name(s, t); }
         if (raw at(s, Tok.LParen) && s.scope > 0i64) {
+            if (raw is_alloca(s, t.sym)) { pass relay builtin_name(s, t); }
             if (s.opt.std < 23i64) {
                 drop warn(s, t.loc, TYP + 100i64, `the function "&{raw name_of(s, t.sym)}" hasn't been declared`);
                 pass raw function_node(s, raw implicit_function(s, t.sym, t.loc), t.loc);
@@ -127,7 +136,10 @@ func:named = ExprId(Session->:s, Token:t) {
     Decl:x = s.decls[d.i];
     pick (x.kind) {
         (DKind.EnumConst) { pass raw int_expr(s, x.v, x.ty, t.loc); },
-        (DKind.Func) { pass raw function_node(s, d, t.loc); },
+        (DKind.Func) {
+            if (raw at(s, Tok.LParen) && !x.defined && raw is_alloca(s, t.sym)) { pass relay builtin_name(s, t); }
+            pass raw function_node(s, d, t.loc);
+        },
         (DKind.Var) {
             if (raw is_bad(x.ty)) { pass raw bad_expr(s, t.loc); }
             pass raw variable(s, d, t.loc);
@@ -336,13 +348,7 @@ func:to_transparent = ExprId(Session->:s, ExprId:a, QT:to, Loc:loc) never fails 
         bool:fits = m.t.i == from.t.i || raw is_pointer(s, m) && (raw is_null(s, a) || raw is_pointer(s, from) && (raw is_void(s, raw elem_of(s, m))
             || raw compatible(s, raw unqual(raw elem_of(s, m)), raw unqual(raw elem_of(s, from)))));
         if (fits) {
-            Expr:e = raw node(EOp.Compound, to, NO_EXPR, NO_EXPR, loc);
-            DeclId:v = raw hidden_variable(s, to, loc);
-            drop list_push(@s.items, Item{ offset: 0i64, ty: m, bit: 0i64, width: 0i64, e: raw cast_to(s, a, m), next: 0i64 });
-            e.n = v.i;
-            e.count = s.items.count - 1i64;
-            e.lval = true;
-            pass raw value_of(s, raw add_expr(s, e));
+            pass raw made_union(s, a, to, m, loc);
         }
     }
     pass raw assign_to(s, a, to, "an argument");
@@ -484,7 +490,8 @@ func:size_or_align = ExprId(Session->:s, bool:align, Loc:loc) {
     }
     if (align) {
         int64:a = raw align_of(s, ty);
-        if (e.i != 0i64 && s.exprs[e.i].op == EOp.Var && s.decls[s.exprs[e.i].n].align > a) { a = s.decls[s.exprs[e.i].n].align; }
+        if (e.i != 0i64 && s.exprs[e.i].op == EOp.Member) { a = s.members[s.exprs[e.i].n].align; }
+        if (e.i != 0i64 && (s.exprs[e.i].op == EOp.Var || s.exprs[e.i].op == EOp.Fun) && s.decls[s.exprs[e.i].n].align > a) { a = s.decls[s.exprs[e.i].n].align; }
         pass raw int_of(s, a, T_ULONG, loc);
     }
     if (raw is_void(s, ty) || raw is_function(s, ty)) { pass raw int_of(s, 1i64, T_ULONG, loc); }          // GNU's

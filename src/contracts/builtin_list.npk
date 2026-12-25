@@ -12,7 +12,7 @@ pub enum:Builtin = {
     HugeVal; HugeValf; HugeVall; Inf; Inff; Infl; Nan; Nanf; Nanl; Nans; Nansf; Nansl;
     Fabs; Fabsf; Fabsl; Copysign; Copysignf; Copysignl; Signbit; Signbitf; Signbitl;
     IsGreater; IsGreaterEqual; IsLess; IsLessEqual; IsLessGreater; IsUnordered; IsNan; IsInf; IsFinite; IsNormal; IsInfSign; FpClassify;
-    AddOverflow; SubOverflow; MulOverflow;
+    AddOverflow; SubOverflow; MulOverflow; AddTyped; SubTyped; MulTyped; AddOverflows; SubOverflows; MulOverflows; Clrsb; Clrsbl; Clrsbll; Setjmp; Longjmp;
     Alloca; FrameAddress; ReturnAddress; ObjectSize; Prefetch; ClassifyType; AssumeAligned;
     SyncSynchronize; SyncFetchAdd; SyncFetchSub; SyncFetchOr; SyncFetchAnd; SyncFetchXor;
     SyncAddFetch; SyncSubFetch; SyncOrFetch; SyncAndFetch; SyncXorFetch;

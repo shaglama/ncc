@@ -132,7 +132,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         Loc:loc = s.tok.loc;
         Attrs:a = raw no_attrs();
         Declared:d = Declared{ name: NO_SYM, ty: p.ty, loc: loc, first_op: 0i64, op_count: 0i64 };
-        if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, true); drop list_truncate(@s.dops, d.first_op); }
+        if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, true, @a); drop list_truncate(@s.dops, d.first_op); }
         Field:f = Field{
             m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64 },
             asked: 0i64, packed: false, loc: d.loc };
@@ -464,7 +464,6 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
                 if (worded || p.ty.t.i != 0i64 || p.infer || !(raw is_type_name(s, t))) { break words; }
                 Decl:d = s.decls[s.syms[t.sym.i].decl.i];
                 p.ty = d.ty;
-                if (d.align > p.at.d.align) { p.at.d.align = d.align; }
             },
             (*) { break words; }
         }
@@ -489,7 +488,6 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
         p.ty = raw plain(T_INT);
     }
     if (p.at.mode != 0i64) { p.ty = raw of_mode(s, p.ty, p.at.mode); }
-    if (p.at.vector != 0i64) { drop err(s, p.loc, SYN + 16i64, "ncc has no vector types"); }
     if (!storage && (p.storage != Storage.None || p.is_inline || p.tls)) {
         drop err(s, p.loc, SYN + 17i64, "only a type belongs here");
     }

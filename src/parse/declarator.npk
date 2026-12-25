@@ -33,15 +33,14 @@ pub struct:Declared = {
     int64:op_count;
 };
 
-func:pointer_words = int64(Session->:s) {
+func:pointer_words = int64(Session->:s, Attrs->:a) {
     int64:q = 0i64;
-    Attrs:a = raw no_attrs();
     while (true) unbounded {                    // each turn reads a word
         if (raw at(s, Tok.KwConst)) { q = q | Q_CONST; }
         else if (raw at(s, Tok.KwVolatile)) { q = q | Q_VOLATILE; }
         else if (raw at(s, Tok.KwRestrict)) { q = q | Q_RESTRICT; }
         else if (raw at(s, Tok.KwAtomic)) { q = q | Q_ATOMIC; }
-        else if (raw at(s, Tok.KwAttribute)) { relay attributes(s, @a); continue; }
+        else if (raw at(s, Tok.KwAttribute)) { relay attributes(s, a); continue; }
         else { break; }
         drop advance(s);
     }
@@ -61,7 +60,8 @@ func:array_suffix = NIL(Session->:s) {
     drop advance(s);
     while (true) unbounded {                    // each turn reads a word
         if (raw accept(s, Tok.KwStatic)) { continue; }
-        int64:q = relay pointer_words(s);
+        Attrs:a = raw no_attrs();
+        int64:q = relay pointer_words(s, @a);
         if (q == 0i64) { break; }
         op.q = op.q | q;
     }
@@ -106,8 +106,8 @@ func:parameter = DeclId(Session->:s) {
     Spec:p = relay specifiers(s, true);
     if (p.storage != Storage.None && p.storage != Storage.Register) { drop err(s, p.loc, SYN + 20i64, `a parameter can be "register", and nothing else of that sort`); }
     int64:first = s.dops.count;
-    Declared:d = relay declarator(s, p.ty, false);
     Attrs:a = raw no_attrs();
+    Declared:d = relay declarator(s, p.ty, false, @a);
     relay attributes(s, @a);
     int64:q = 0i64;
     if (d.op_count > 0i64 && s.dops[first].kind == DOpKind.Array) { q = s.dops[first].q; }
@@ -195,17 +195,16 @@ func:parameter_list = NIL(Session->:s, DOp->:op, List<DeclId>->:mine) {
 };
 
 // The steps of a declarator, onto the list. `named` is whether it has to have a name.
-func:steps_of = NIL(Session->:s, Declared->:d, bool:named) {
+func:steps_of = NIL(Session->:s, Declared->:d, bool:named, Attrs->:a) {
     relay deeper(s);
     // Pointers are the furthest from the name, but they come first: they wait here.
     List<DOp>:stars = raw list_init::<DOp>(4i64);
-    Attrs:a = raw no_attrs();
-    relay attributes(s, @a);
+    relay attributes(s, a);
     while (raw at(s, Tok.Star) || raw at(s, Tok.Caret)) unbounded {
         if (raw at(s, Tok.Caret)) { relay wrong(s, 21i64, "ncc has no blocks"); }
         DOp:op = raw new_op(DOpKind.Pointer, s.tok.loc);
         drop advance(s);
-        op.q = relay pointer_words(s);
+        op.q = relay pointer_words(s, a);
         drop list_push(@stars, op);
     }
     if (raw at(s, Tok.Ident)) {
@@ -218,12 +217,12 @@ func:steps_of = NIL(Session->:s, Declared->:d, bool:named) {
         Token:t = raw peek(s);
         if (named || !(t.kind == Tok.RParen || raw starts_declaration(s, t) && t.kind != Tok.KwAttribute)) {
             drop advance(s);
-            relay steps_of(s, d, named);
+            relay steps_of(s, d, named, a);
             relay expect(s, Tok.RParen, `")"`);
         }
     }
     else if (named) { relay wrong(s, 2i64, `there should be a name here, and not "&{raw spelling(s, s.tok)}"`); }
-    relay attributes(s, @a);
+    relay attributes(s, a);
     while (true) unbounded {                    // each turn reads a suffix
         if (raw at(s, Tok.LBracket) && (raw peek(s)).kind != Tok.LBracket) { relay array_suffix(s); }
         else if (raw at(s, Tok.LParen)) { relay function_suffix(s); }
@@ -300,10 +299,10 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
     pass ty;
 };
 
-// A declarator on `base`. `named` is whether it has to have a name.
-pub func:declarator = Declared(Session->:s, QT:base, bool:named) {
+// A declarator on `base`. `named` is whether it has to have a name. The attributes in it go to `a`.
+pub func:declarator = Declared(Session->:s, QT:base, bool:named, Attrs->:a) {
     Declared:d = Declared{ name: NO_SYM, ty: base, loc: s.tok.loc, first_op: s.dops.count, op_count: 0i64 };
-    relay steps_of(s, @d, named);
+    relay steps_of(s, @d, named, a);
     d.op_count = s.dops.count - d.first_op;
     d.ty = raw apply(s, base, d.first_op, d.op_count);
     pass d;
@@ -313,7 +312,8 @@ pub func:declarator = Declared(Session->:s, QT:base, bool:named) {
 pub func:type_name = QT(Session->:s) {
     Spec:p = relay specifiers(s, false);
     if (p.infer) { relay wrong(s, 15i64, "there's no type here"); }
-    Declared:d = relay declarator(s, p.ty, false);
+    Attrs:a = raw no_attrs();
+    Declared:d = relay declarator(s, p.ty, false, @a);
     drop list_truncate(@s.dops, d.first_op);
     if (d.name.i != 0i64) { drop err(s, d.loc, SYN + 22i64, "a type alone has no name in it"); }
     pass d.ty;
