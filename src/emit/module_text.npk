@@ -113,39 +113,51 @@ func:mark_needed = NIL(Session->:s) never fails {
 
 // --- data ------------------------------------------------------------------------------------------------------
 
-func:bytes_text = string(Session->:s, int64:at, int64:len) never fails {
-    if (len <= 0i64) { pass ""; }
-    uint8[]:view = s.bytes[at...at + len];
-    string:lent = string_from_bytes(view.ptr, view.len);
-    pass raw quoted(lent);
-};
-
-// A value in pieces: runs of bytes, and addresses between them.
-struct:Pieces = { string:types; string:values; int64:count; };
-
-func:add_piece = NIL(Pieces->:p, string:ty, string:value) never fails {
-    string:comma = is (p.count > 0i64) : ", " : "";
-    p.types = p.types + comma + ty;
-    p.values = p.values + comma + ty + " " + value;
-    p.count += 1i64;
-    pass NIL;
-};
+// A value in pieces: runs of bytes, zeros, and addresses between them.
+#[derive(Copy)]
+struct:Piece = { int64:from; int64:len; bool:zeros; int64:reloc; };
 
 // Bytes from `from` to `to` of what `v` has in it. Zeros at the end are said shortly.
-func:add_run = NIL(Session->:s, Pieces->:p, Init:v, int64:from, int64:to) never fails {
+func:add_run = NIL(Session->:s, List<Piece>->:p, Init:v, int64:from, int64:to) never fails {
     if (to <= from) { pass NIL; }
     int64:stop = is (v.len < to) : v.len : to;
     while (stop > from && s.bytes[v.at + stop - 1i64] == 0u8) decreases stop { stop -= 1i64; }
     if (stop < from) { stop = from; }
     if (to - stop < 16i64) { stop = is (stop == from) : from : to; }
-    if (stop > from) {
-        int64:there = is (v.len < stop) : v.len : stop;
-        string:zeros = "";
-        for (int64:i in there...stop) { zeros = zeros + "\\00"; }
-        drop add_piece(p, `[&{stop - from} x i8]`, `c"&{raw bytes_text(s, v.at + from, there - from)}&{zeros}"`);
-    }
-    if (to > stop) { drop add_piece(p, `[&{to - stop} x i8]`, "zeroinitializer"); }
+    if (stop > from) { drop list_push(p, Piece{ from: from, len: stop - from, zeros: false, reloc: -1i64 }); }
+    if (to > stop) { drop list_push(p, Piece{ from: stop, len: to - stop, zeros: true, reloc: -1i64 }); }
     pass NIL;
+};
+
+func:piece_type = string(Session->:s, Piece:p) never fails {
+    if (p.reloc < 0i64) { pass `[&{p.len} x i8]`; }
+    pass is (s.relocs[p.reloc].minus != 0i64) : `i&{p.len * 8i64}` : "ptr";
+};
+
+func:write_bytes = NIL(Session->:s, NioW->:out, int64:at, int64:len) {
+    List<uint8>:t = raw list_init::<uint8>(4096i64);
+    for (int64:i in 0i64...len) {
+        drop quote_byte(@t, s.bytes[at + i]);
+        if (t.count > 4000i64 || i == len - 1i64) { relay put_list(out, @t); drop list_clear(@t); }
+    }
+    pass NIL;
+};
+
+func:put_list = NIL(NioW->:out, List<uint8>->:t) {
+    uint8[]:view = (<-t)[0i64...t.count];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    pass relay nio_put(out, lent);
+};
+
+func:write_piece = NIL(Session->:s, NioW->:out, Init:v, Piece:p) {
+    relay nio_put(out, raw piece_type(s, p) + " ");
+    if (p.zeros) { pass relay nio_put(out, "zeroinitializer"); }
+    if (p.reloc >= 0i64) { pass relay nio_put(out, raw address_text(s, s.relocs[p.reloc])); }
+    relay nio_put(out, "c\"");
+    int64:there = is (v.len < p.from + p.len) : v.len - p.from : p.len;
+    relay write_bytes(s, out, v.at + p.from, there);
+    for (int64:i in there...p.len) { relay nio_put(out, "\\00"); }
+    pass relay nio_put(out, "\"");
 };
 
 func:block_name = string(Session->:s, Reloc:r, int64:block) never fails { pass `blockaddress(&{raw global_name(s, r.fun.i)}, %b&{block})`; };
@@ -170,8 +182,8 @@ func:address_text = string(Session->:s, Reloc:r) never fails {
 
 func:after_type = string(string:t) never fails { pass (string_slice(t, 4i64, t.len) ?| "") + ""; };
 
-func:variable_pieces = Pieces(Session->:s, Decl:d) never fails {
-    Pieces:p = Pieces{ types: "", values: "", count: 0i64 };
+func:variable_pieces = List<Piece>(Session->:s, Decl:d) never fails {
+    List<Piece>:p = raw list_init::<Piece>(4i64);
     int64:size = raw size_of(s, d.ty);
     Init:v = s.inits[d.init];
     int64:at = 0i64;
@@ -180,7 +192,7 @@ func:variable_pieces = Pieces(Session->:s, Decl:d) never fails {
         // A union's member can lie over an address that was written before it: the last wins.
         if (r.offset < at) { continue; }
         drop add_run(s, @p, v, at, r.offset);
-        drop add_piece(@p, is (r.minus != 0i64) : `i&{r.size * 8i64}` : "ptr", raw address_text(s, r));
+        drop list_push(@p, Piece{ from: r.offset, len: r.size, zeros: false, reloc: v.first + i });
         at = r.offset + r.size;
     }
     // A flexible member at the end can be longer than the type is.
@@ -217,7 +229,7 @@ pub func:object_align = int64(Session->:s, Decl:d) never fails {
     pass is (a < 1i64) : 1i64 : a;
 };
 
-func:variable_text = string(Session->:s, int64:n) never fails {
+func:write_variable = NIL(Session->:s, NioW->:out, int64:n) {
     Decl:d = s.decls[n];
     string:place = is (d.section.i != 0i64) : `, section "&{raw quoted(raw name_of(s, d.section))}"` : "";
     string:tls = is (d.tls) : "thread_local " : "";
@@ -226,14 +238,25 @@ func:variable_text = string(Session->:s, int64:n) never fails {
         string:ty = is (raw is_complete(s, d.ty)) : `[&{raw size_of(s, d.ty)} x i8]` : "[0 x i8]";
         int64:a = is (raw is_complete(s, d.ty)) : raw align_of(s, d.ty) : 1i64;
         if (raw is_array(s, d.ty) && !(raw is_complete(s, d.ty))) { a = raw align_of(s, raw elem_of(s, d.ty)); }
-        pass `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, false)}&{tls}global &{ty}, align &{is (a < 1i64) : 1i64 : a}` + "\n";
+        pass relay nio_put(out, `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, false)}&{tls}global &{ty}, align &{is (a < 1i64) : 1i64 : a}` + "\n");
     }
     string:weak = is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "");
-    Pieces:p = raw variable_pieces(s, d);
+    List<Piece>:p = raw variable_pieces(s, d);
     string:kind = is (raw is_fixed(s, d.ty)) : "constant " : "global ";
-    string:value = is (p.count == 1i64) : p.values + "" : `<{ &{p.types} }> <{ &{p.values} }>`;
-    if (p.count == 0i64) { value = "[0 x i8] zeroinitializer"; }
-    pass `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, true)}&{tls}&{kind}&{value}&{place}, align &{raw object_align(s, d)}` + "\n";
+    relay nio_put(out, `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, true)}&{tls}&{kind}`);
+    if (p.count == 0i64) { relay nio_put(out, "[0 x i8] zeroinitializer"); }
+    else if (p.count == 1i64) { relay write_piece(s, out, s.inits[d.init], p[0i64]); }
+    else {
+        relay nio_put(out, "<{ ");
+        for (int64:i in 0i64...p.count) { relay nio_put(out, (is (i > 0i64) : ", " : "") + raw piece_type(s, p[i])); }
+        relay nio_put(out, " }> <{ ");
+        for (int64:i in 0i64...p.count) {
+            if (i > 0i64) { relay nio_put(out, ", "); }
+            relay write_piece(s, out, s.inits[d.init], p[i]);
+        }
+        relay nio_put(out, " }>");
+    }
+    pass relay nio_put(out, `&{place}, align &{raw object_align(s, d)}` + "\n");
 };
 
 // --- functions ---------------------------------------------------------------------------------------------------
@@ -316,7 +339,10 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     for (int64:i in 0i64...s.file_asm.count) { relay nio_put(out, `module asm "&{raw quoted(raw name_of(s, s.file_asm[i]))}"` + "\n"); }
     for (int64:i in 1i64...s.strs.count) {
         StrLit:x = s.strs[i];
-        if (x.used) { relay nio_put(out, `@.str.&{i} = private unnamed_addr constant [&{x.len} x i8] c"&{raw bytes_text(s, x.at, x.len)}", align &{x.width}` + "\n"); }
+        if (!x.used) { continue; }
+        relay nio_put(out, `@.str.&{i} = private unnamed_addr constant [&{x.len} x i8] c"`);
+        relay write_bytes(s, out, x.at, x.len);
+        relay nio_put(out, `", align &{x.width}` + "\n");
     }
     for (int64:i in 0i64...s.globals.count) {
         int64:n = s.globals[i].i;
@@ -327,7 +353,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
             string:ty = is (d.kind == DKind.Func) : "void ()" : `[&{raw size_of(s, d.ty)} x i8]`;
             relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}alias &{ty}, ptr &{raw global_name(s, d.slot)}` + "\n");
         }
-        else if (d.kind == DKind.Var) { relay nio_put(out, raw variable_text(s, n)); }
+        else if (d.kind == DKind.Var) { relay write_variable(s, out, n); }
     }
     relay write_callers(s, out, "llvm.global_ctors", true);
     relay write_callers(s, out, "llvm.global_dtors", false);

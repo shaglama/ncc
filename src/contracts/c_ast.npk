@@ -265,7 +265,7 @@ pub struct:AsmOperand = { SymId:name; int64:at; int64:len; ExprId:e; };     // i
 
 #[derive(Copy)]
 pub struct:AsmStmt = {
-    int64:at;           // the template, in `bytes`
+    int64:at;           // the template, in the text
     int64:len;
     int64:first;        // in `asm_operands`: the outputs, then the inputs
     int64:outs;

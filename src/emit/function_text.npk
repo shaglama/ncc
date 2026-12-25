@@ -33,15 +33,23 @@ pub func:hex = string(uint128:v, int64:digits) never fails {
     pass t;
 };
 
-// `c"..."`, without the quotes: what isn't plain ASCII goes as two digits.
+func:hex_digit = uint8(uint8:d) pure never fails { pass is (d < 10u8) : 48u8 + d : 55u8 + d; };
+
+// What goes between the quotes of `c"..."` or a name: what isn't plain ASCII is two digits.
+pub func:quote_byte = NIL(List<uint8>->:to, uint8:c) never fails {
+    if (c >= 32u8 && c < 127u8 && c != 34u8 && c != 92u8) { pass raw list_push(to, c); }
+    drop list_push(to, 92u8);
+    drop list_push(to, raw hex_digit(c / 16u8));
+    pass raw list_push(to, raw hex_digit(c % 16u8));
+};
+
 pub func:quoted = string(string:t) never fails {
-    string:r = "";
-    for (int64:i in 0i64...t.len) {
-        uint8:c = t.ptr[i];
-        if (c >= 32u8 && c < 127u8 && c != 34u8 && c != 92u8) { r = r + (string_slice(t, i, i + 1i64) ?| ""); }
-        else { r = r + "\\" + raw hex(c => uint128, 2i64); }
-    }
-    pass r;
+    if (t.len == 0i64) { pass ""; }
+    List<uint8>:r = raw list_init::<uint8>(t.len + 8i64);
+    for (int64:i in 0i64...t.len) { drop quote_byte(@r, t.ptr[i]); }
+    uint8[]:view = r[0i64...r.count];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    pass lent + "";
 };
 
 pub func:machine_name = string(int64:m) never fails {

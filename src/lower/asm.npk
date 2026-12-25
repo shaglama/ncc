@@ -19,19 +19,14 @@ use "./build.npk".*;
 use "./calls.npk".*;
 use "./values.npk".*;
 
-// The template is among the bytes, and the constraints are in the text.
-func:one_byte = string(Session->:s, int64:at) never fails {
-    uint8[]:view = s.bytes[at...at + 1i64];
-    string:lent = string_from_bytes(view.ptr, view.len);
-    pass lent + "";
-};
+func:one_byte = string(Session->:s, int64:at) never fails { pass raw text_of(s, at, 1i64); };
 
 func:operand_called = int64(Session->:s, AsmStmt:x, int64:at, int64:len) never fails {
     for (int64:k in 0i64...x.outs + x.ins) {
         SymId:name = s.asm_operands[x.first + k].name;
         if (name.i == 0i64 || s.syms[name.i].len != len) { continue; }
         bool:it = true;
-        for (int64:i in 0i64...len) { if (s.text[s.syms[name.i].at + i] != s.bytes[at + i]) { it = false; } }
+        for (int64:i in 0i64...len) { if (s.text[s.syms[name.i].at + i] != s.text[at + i]) { it = false; } }
         if (it) { pass k; }
     }
     pass 0i64;
@@ -44,7 +39,7 @@ func:template_text = string(Session->:s, AsmStmt:x) never fails {
     string:t = "";
     int64:i = 0i64;
     while (i < x.len) decreases x.len - i {
-        uint8:c = s.bytes[x.at + i];
+        uint8:c = s.text[x.at + i];
         i += 1i64;
         if (c == 36u8) { t = t + "$$"; continue; }
         if (c != 37u8 || x.basic) {
@@ -55,26 +50,26 @@ func:template_text = string(Session->:s, AsmStmt:x) never fails {
             continue;
         }
         if (i >= x.len) { break; }
-        c = s.bytes[x.at + i];
+        c = s.text[x.at + i];
         i += 1i64;
         if (c == 37u8 || c == 123u8 || c == 125u8 || c == 124u8) { t = t + raw one_byte(s, x.at + i - 1i64); continue; }
         // %0, %w0, %[name], %w[name]
         string:how_shown = "";
         if (!(raw digits_at(c)) && c != 91u8 && i < x.len) {
             how_shown = raw one_byte(s, x.at + i - 1i64);
-            c = s.bytes[x.at + i];
+            c = s.text[x.at + i];
             i += 1i64;
         }
         int64:n = 0i64;
         if (c == 91u8) {
             int64:from = i;
-            while (i < x.len && s.bytes[x.at + i] != 93u8) decreases x.len - i { i += 1i64; }
+            while (i < x.len && s.text[x.at + i] != 93u8) decreases x.len - i { i += 1i64; }
             n = raw operand_called(s, x, x.at + from, i - from);
             i += 1i64;
         }
         else if (raw digits_at(c)) {
             n = (c - 48u8) => int64;
-            while (i < x.len && raw digits_at(s.bytes[x.at + i])) decreases x.len - i { n = n * 10i64 + ((s.bytes[x.at + i] - 48u8) => int64); i += 1i64; }
+            while (i < x.len && raw digits_at(s.text[x.at + i])) decreases x.len - i { n = n * 10i64 + ((s.text[x.at + i] - 48u8) => int64); i += 1i64; }
         }
         else { continue; }
         t = t + (is (how_shown.len > 0i64) : `$&{"{"}&{n}:&{how_shown}&{"}"}` : `$&{n}`);

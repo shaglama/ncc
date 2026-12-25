@@ -233,6 +233,7 @@ async func:run = NIL(Work->:w, string:exe, List<string>->:words) {
         relay nio_end(@o);
     }
     if (!x.exited) { drop say(`ncc: "&{exe}" was stopped by signal &{x.signal}`); fail Failed; }
+    if (x.status == 3i64 && raw stops(exe, "/ncc_core")) { drop say("ncc: that's a mistake in ncc itself, and not in the program"); }
     if (x.status != 0i64) { fail Failed; }
     pass NIL;
 };
