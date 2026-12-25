@@ -24,7 +24,7 @@ What's known to be missing, on 25 December 2026. npkcee gives an error for what 
 | What | State |
 |---|---|
 | Adding, multiplying, dividing and rounding constants | tested with 1.2 million numbers and by `tests/softfloat.py`, and not proved: Z3 doesn't come to an end |
-| The independent audit (WP-47) | for another model family. Nothing that's in `tests/` takes its place |
+| The independent audit (WP-47) | for another model family, with [this brief](AUDIT.md). Nothing that's in `tests/` takes its place |
 | `--elide` | needs `npkg`, which can't build npkcee ([WORKSPACE.md](../WORKSPACE.md)) |
 | `_Atomic` for complex numbers, vectors and structs that aren't 1, 2, 4, 8 or 16 bytes | needs the library that takes a lock |
 | `_BitInt` above 64 bits, decimal floating point, `__float128` and the `_FloatN` types | not begun |

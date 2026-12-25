@@ -1,6 +1,6 @@
 # npkcee
 
-A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick). **Experimental:** it compiles real programs and passes their tests, but it's days old, and nobody else has reviewed it yet.
+A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick). **Experimental:** it compiles real programs and passes their tests, but it's days old, and nobody else has reviewed it yet. There's [a brief for whoever does](roadmap/AUDIT.md).
 
 It reads C17, much of C23, and the parts of GNU C that real programs use. It writes LLVM IR, and LLVM 20 makes the program from that. It's for 64-bit x86 Linux only.
 
@@ -79,7 +79,7 @@ That compiles the program and has NIKOS look for reads past the end, null pointe
 
 ## The tests
 
-`scripts/suites.sh` fetches the programs and test suites that aren't npkcee's own (once, about 420 MB), and `scripts/test.sh` runs everything that a commit has to pass, in about five minutes. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
+`scripts/suites.sh` fetches the programs and test suites that aren't npkcee's own (once, about 420 MB), and `scripts/test.sh` runs everything that a commit has to pass, in two to three minutes. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
 
 ## More
 

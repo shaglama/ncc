@@ -22,12 +22,12 @@ if [ ! -f $S/freedoom/freedoom1.wad ]; then
     mkdir -p $S/freedoom/package
     (cd $S/freedoom/package && apt-get download freedoom 2> /dev/null && dpkg-deb -x freedoom_*.deb . && mv usr/share/games/doom/freedoom1.wad usr/share/doc/freedoom/copyright ..) || say "freedoom can't be had here, so tests/doom.py won't run"
 fi
-# GCC's, of which only the torture tests are wanted. (GPL: run here, and not copied.)
+# GCC's, of which only the ones in C are wanted. (GPL: run here, and not copied.)
 say gcc-tests
 if [ ! -d $S/gcc-tests/.git ]; then
     git clone -q --depth 1 --filter=blob:none --sparse --branch releases/gcc-13.3.0 https://github.com/gcc-mirror/gcc $S/gcc-tests
-    git -C $S/gcc-tests sparse-checkout set gcc/testsuite/gcc.c-torture
 fi
+git -C $S/gcc-tests sparse-checkout set gcc/testsuite/gcc.c-torture gcc/testsuite/gcc.dg/torture         # which has what is in gcc.dg itself too
 [ "$(git -C $S/gcc-tests rev-parse HEAD)" = b71f1de6e9cf7181a288c0f39f9b1ef6580cf5c8 ] || die "gcc-tests isn't at GCC 13.3"
 if [ "${1:-}" = --more ]; then
     one madler/zlib 3a4e51569cbdf19726935cd308e69d395d051935 zlib
