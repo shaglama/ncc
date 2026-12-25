@@ -52,12 +52,18 @@ pub func:undo_to = NIL(Session->:s, int64:stop) never fails {
 };
 
 // What two places have in common.
-func:shared_undo = int64(Session->:s, int64:a, int64:b) never fails {
+pub func:shared_undo = int64(Session->:s, int64:a, int64:b) never fails {
     int64:x = a;
     int64:y = b;
     // Each was made after the one around it.
     while (x != y) unbounded { if (x > y) { x = s.cir.undo[x].outer; } else { y = s.cir.undo[y].outer; } }
     pass x;
+};
+
+// A goto.
+pub func:jump_to = NIL(Session->:s, int64:label) never fails {
+    drop undo_to(s, raw shared_undo(s, s.cir.undo_now, s.labels[label].scope));
+    pass raw go_to(s, raw block_of(s, label));
 };
 
 func:needs_undo = bool(Session->:s, int64:d) never fails {
@@ -230,16 +236,22 @@ func:in_scope = NIL(Session->:s, Stmt:st, bool:again) never fails {
 };
 
 func:choice_of = NIL(Session->:s, Stmt:st) never fails {
-    int64:yes = raw new_block(s);
     int64:done = raw new_block(s);
-    int64:no = is (st.s2.i != 0i64) : raw new_block(s) : done;
-    drop branch(s, st.a, yes, no);
-    drop start_block(s, yes);
-    drop statements(s, st.s1);
-    if (st.s2.i != 0i64) {
+    Stmt:x = st;
+    // A chain of `else if` can be thousands long, so this goes along it and not into it.
+    while (true) unbounded {
+        int64:yes = raw new_block(s);
+        int64:no = is (x.s2.i != 0i64) : raw new_block(s) : done;
+        drop branch(s, x.a, yes, no);
+        drop start_block(s, yes);
+        drop statements(s, x.s1);
+        if (x.s2.i == 0i64) { break; }
         drop go_to(s, done);
         drop start_block(s, no);
-        drop statements(s, st.s2);
+        Stmt:other = s.stmts[x.s2.i];
+        if (other.op != SOp.If) { drop statements(s, x.s2); break; }
+        s.cir.here = other.loc;
+        x = other;
     }
     pass raw start_block(s, done);
 };
@@ -265,8 +277,7 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
             drop statements(s, st.s1);
         },
         (SOp.Goto) {
-            drop undo_to(s, raw shared_undo(s, s.cir.undo_now, s.labels[st.label.i].scope));
-            drop go_to(s, raw block_of(s, st.label.i));
+            drop jump_to(s, st.label.i);
         },
         (SOp.GotoValue) { drop end_with(s, raw step(IOp.IndirectBr, M_NONE, raw value(s, st.a), 0i64)); },
         (SOp.Break, SOp.Continue) {

@@ -371,6 +371,8 @@ async func:back = NIL(Work->:w, string:from, string:to, bool:assembly) {
     drop list_push(@more, is (w.pic || w.pie || w.shared) : "-relocation-model=pic" : "-relocation-model=static");
     drop list_push(@more, is (assembly) : "-filetype=asm" : "-filetype=obj");
     drop list_push(@more, "--function-sections=false");
+    // LLVM's quick way to give out registers loses results of an `asm goto` that jumps.
+    if (raw w.level.eq("0") && raw exists(from + ".careful")) { drop list_push(@more, "-optimize-regalloc"); drop list_push(@more, "-regalloc=greedy"); }
     drop list_push(@more, move(better));
     drop list_push(@more, "-o");
     drop list_push(@more, to + "");
@@ -424,7 +426,9 @@ async func:compile = string(Work->:w, string:path, string:said) {
     string:code = path + "";
     if (raw kind.eq("c") || raw kind.eq("i")) {
         code = raw between(w, path, ".ll");
+        drop list_push(@w.core, `--careful-registers=&{code}.careful`);
         relay await front(w, path, code);
+        drop list_truncate(@w.core, w.core.count - 1i64);
     }
     if (w.stage == Stage.Assembly) {
         relay await back(w, code, raw result_name(w, path, is (w.llvm_text) : ".ll" : ".s"), true);

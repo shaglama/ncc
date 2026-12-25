@@ -27,7 +27,7 @@ twice:                          //~ error SYN-053
     for (; pair;) n++;          //~ error TYP-015
     case 3:;                    //~ error SYN-*
     asm("" : "=r"(3));          //~ error SYN-051
-    asm goto("" : : : : twice); //~ error SYN-092
+    asm goto("" : : : : twice);
     int g(void) { return 1; }   //~ error SYN-*
     return n;
 }

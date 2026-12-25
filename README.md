@@ -28,11 +28,14 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | Lua 5.4.7, LZ4, xxHash, QOI | pass their own tests |
 | SQLite 3.50.4 | gives the same answers as when Clang builds it, and passes its `fuzzcheck` |
 | [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |
+| zlib, zstd, Brotli, cJSON, Jansson, Expat, PCRE2, libpng, LibTomMath, QuickJS, Janet, Wren, Tcl 9.2, Redis, and TinyCC | pass [their own tests](tests/projects.sh), at `-O0` and `-O2`: all of them, or the larger part that's run here. Redis is tested by the Tcl that ncc built. In TinyCC's `tcctest.c` there's one `asm` that LLVM's assembler refuses |
 | [DOOM](https://github.com/ozkl/doomgeneric), with [Freedoom](https://freedoom.github.io)'s data | five games of 3,000 pictures each, and [every picture](tests/doom.py) is the same as when Clang builds it |
 | Structs, calls and `...` | 10,000 random functions, called between ncc's code and Clang's in both directions: no difference |
 | Complex numbers | 60,000 random sums give what Clang's do, bit for bit, infinities and minus zeros included |
 | Macros | 50,000 random uses of macros and of `#if` give the tokens that Clang or GCC gives, and the same spaces where `#` shows them |
 | Types | Of 80,000 pairs of random types, ncc says which go together as Clang or GCC does |
+| Long programs | with 20,000 cases, `else if`s, functions, strings or members in one go: right, and in seconds |
+| Which operator goes first | 45,000 random expressions with few brackets are read as Clang reads them |
 | Vectors | 40,000 random statements give what Clang's do, and vectors go in and out of 8,000 random functions as Clang's and GCC's do |
 | SSE and SSE2 | [each of the 322 functions](tests/sse.py) in `<xmmintrin.h>` and `<emmintrin.h>` gives what Clang's gives, for 15,000 values. Those that go by way of MMX's registers aren't there |
 | Ways out of a block | break, continue, goto and return in 1,200 random functions with cleanups and arrays of variable length do what Clang's and GCC's do, in the same order |
@@ -47,7 +50,7 @@ Programs built by ncc run as fast as Clang's and GCC's at `-O2` ([tests/speed.py
 
 ## What it doesn't do
 
-- SSE3 and later, `asm goto`, functions inside functions, decimal floating point.
+- SSE3 and later, functions inside functions, decimal floating point.
 - With `-g`, a debugger sees `unsigned int` where the program says `uint32_t`: names from `typedef` are only kept where a type has no other.
 - `_BitInt` with more than 64 bits.
 - Anything but x86-64 Linux.

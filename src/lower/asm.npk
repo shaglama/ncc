@@ -19,17 +19,20 @@ use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
+use "./statements.npk".*;
 use "./values.npk".*;
 
 func:one_byte = string(Session->:s, int64:at) never fails { pass raw text_of(s, at, 1i64); };
 
+// An operand's place, or a label's after all of those: GCC counts one with a `+` twice.
 func:operand_called = int64(Session->:s, AsmStmt:x, int64:at, int64:len, Loc:loc) never fails {
-    for (int64:k in 0i64...x.outs + x.ins) {
-        SymId:name = s.asm_operands[x.first + k].name;
+    int64:before = x.outs + x.ins;
+    for (int64:k in 0i64...before + x.label_count) {
+        SymId:name = is (k < before) : s.asm_operands[x.first + k].name : s.labels[s.asm_labels[x.labels + k - before].i].name;
         if (name.i == 0i64 || s.syms[name.i].len != len) { continue; }
         bool:it = true;
         for (int64:i in 0i64...len) { if (s.text[s.syms[name.i].at + i] != s.text[at + i]) { it = false; } }
-        if (it) { pass k; }
+        if (it) { pass is (k < before) : k : k + (raw twice(s, x)); }
     }
     drop err(s, loc, SYN + 94i64, `this asm has no operand called "&{raw text_of(s, at, len)}"`);
     pass 0i64;
@@ -37,9 +40,20 @@ func:operand_called = int64(Session->:s, AsmStmt:x, int64:at, int64:len, Loc:loc
 
 func:digits_at = bool(uint8:c) pure never fails { pass c >= 48u8 && c <= 57u8; };
 
-// The template, in LLVM's spelling.
-func:template_text = string(Session->:s, AsmStmt:x, Loc:loc) never fails {
+// How many operands are both.
+func:twice = int64(Session->:s, AsmStmt:x) never fails {
+    int64:n = 0i64;
+    for (int64:k in 0i64...x.outs) {
+        AsmOperand:o = s.asm_operands[x.first + k];
+        for (int64:i in 0i64...o.len) { if (s.text[o.at + i] == 43u8) { n += 1i64; break; } }
+    }
+    pass n;
+};
+
+// The template, in LLVM's spelling. The labels come after `before` operands there.
+func:template_text = string(Session->:s, AsmStmt:x, int64:before, Loc:loc) never fails {
     string:t = "";
+    int64:labels = x.outs + x.ins + raw twice(s, x);
     int64:i = 0i64;
     while (i < x.len) decreases x.len - i {
         uint8:c = s.text[x.at + i];
@@ -73,9 +87,10 @@ func:template_text = string(Session->:s, AsmStmt:x, Loc:loc) never fails {
         else if (raw digits_at(c)) {
             n = (c - 48u8) => int64;
             while (i < x.len && raw digits_at(s.text[x.at + i])) decreases x.len - i { if (n < 1000i64) { n = n * 10i64 + ((s.text[x.at + i] - 48u8) => int64); } i += 1i64; }
-            if (n >= x.outs + x.ins) { drop err(s, loc, SYN + 94i64, `this asm has no operand &{n}`); }
+            if (n >= x.outs + x.ins && (n < labels || n >= labels + x.label_count)) { drop err(s, loc, SYN + 94i64, `this asm has no operand &{n}`); }
         }
         else { continue; }
+        if (n >= labels) { n = n - labels + before; }
         t = t + (is (how_shown.len > 0i64) : `$&{"{"}&{n}:&{how_shown}&{"}"}` : `$&{n}`);
     }
     pass t;
@@ -124,7 +139,8 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
             (109u8, 111u8, 86u8) { w.memory = true; },
             (105u8, 110u8, 73u8, 74u8, 75u8, 76u8, 77u8, 78u8, 79u8, 101u8, 90u8) { immediate = true; },
             (120u8) { w.text = "x"; reg = true; },
-            (88u8) { w.text = "X"; reg = true; },
+            (88u8) { w.text = is (is_out) : "r" : "X"; reg = true; },         // anything
+
             (112u8) { w.text = "p"; reg = true; },                 // an address, for what works one out or goes there
             (115u8) { immediate = true; },
             (116u8) { w.text = "{st}"; reg = true; },
@@ -136,7 +152,7 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
     if (reg || w.tied) { w.memory = false; }                    // a register does whenever it may
     if (!reg && !w.tied && !w.memory) {
         if (!immediate || is_out) { drop err(s, loc, SYN + 91i64, `ncc doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
-        else if (!(raw is_constant(s, o.e)) && !(raw fixed_value(s, o.e)).fine) { drop err(s, loc, SYN + 93i64, "this has to be a constant, and it isn't one that's known now"); }
+        else if (!s.opt.optimize && !(raw is_constant(s, o.e)) && !(raw fixed_value(s, o.e)).fine) { drop err(s, loc, SYN + 93i64, "this has to be a constant, and it isn't one that's known now"); }
         w.text = "i";
     }
     if (immediate && reg && raw is_constant(s, o.e)) { w.text = "i"; }
@@ -151,7 +167,6 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
 
 pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     AsmStmt:x = s.asms[n];
-    if (x.label_count > 0i64) { pass raw err(s, s.decls[s.fun.i].loc, SYN + 92i64, "ncc doesn't do asm goto yet"); }
     string:list = "";
     string:returns = "";
     int64:result_count = 0i64;
@@ -213,16 +228,17 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
         drop list_push(@args, raw pass_of(v, raw type_m(s, v)));
     }
     list = list + late_list;
+    for (int64:i in 0i64...x.label_count) { list = list + (is (list.len > 0i64) : "," : "") + "!i"; }
     for (int64:i in 0i64...x.clobber_count) {
         string:c = raw register_called(s, s.asm_clobbers[x.clobbers + i]);
         if (list.len > 0i64) { list = list + ","; }
         list = list + (is (raw c.eq("cc")) : "~{flags}" : `~&{"{"}&{c}&{"}"}`);
     }
     list = list + (is (list.len > 0i64) : "," : "") + "~{dirflag},~{fpsr},~{flags}";
-    Ins:a = raw step(IOp.Asm, is (result_count == 1i64) : only : M_NONE, 0i64, 0i64);
+    Ins:a = raw step(is (x.label_count > 0i64) : IOp.AsmGoto : IOp.Asm, is (result_count == 1i64) : only : M_NONE, 0i64, 0i64);
     a.n = s.cir.texts.count;
-    a.is_volatile = x.is_volatile || x.outs == 0i64;
-    drop list_push(@s.cir.texts, raw template_text(s, x, x.loc));
+    a.is_volatile = x.is_volatile || x.outs == 0i64 || x.label_count > 0i64;
+    drop list_push(@s.cir.texts, raw template_text(s, x, x.outs + x.ins + late.count, x.loc));
     drop list_push(@s.cir.texts, move(list));
     drop list_push(@s.cir.texts, is (result_count > 1i64) : `&{"{"} &{returns} &{"}"}` : (is (result_count == 1i64) : returns + "" : "void"));
     a.m = s.cir.args.count;
@@ -230,10 +246,28 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     a.ty2 = result_count;
     for (int64:i in 0i64...args.count) { drop list_push(@s.cir.args, args[i]); }
     for (int64:i in 0i64...late.count) { drop list_push(@s.cir.args, late[i]); }
-    int64:r = raw add(s, a);
+    if (x.label_count == 0i64) { pass raw keep_results(s, raw add(s, a), to); }
+    if (s.cir.now == 0i64) { pass NIL; }
+    // It ends the block. Each way on begins with one of its own that keeps the results.
+    if (result_count > 1i64) { s.careful_registers = true; }
+    a.v = s.cir.arms.count =>! uint128;
+    for (int64:i in 0i64..x.label_count) { drop list_push(@s.cir.arms, Arm{ low: x.label_count =>! uint128, high: 0u128, block: raw new_block(s) }); }
+    int64:r = s.cir.ins.count;
+    drop end_with(s, a);
+    for (int64:i in 0i64...x.label_count) {
+        drop start_block(s, s.cir.arms[(a.v =>! int64) + 1i64 + i].block);
+        drop keep_results(s, r, to);
+        drop jump_to(s, s.asm_labels[x.labels + i].i);
+    }
+    drop start_block(s, s.cir.arms[a.v =>! int64].block);
+    pass raw keep_results(s, r, to);
+};
+
+// Puts what an asm made where it goes.
+func:keep_results = NIL(Session->:s, int64:r, List<Place>:to) never fails {
     for (int64:i in 0i64...to.count) {
         Place:p = to[i];
-        int64:v = is (result_count == 1i64) : r : raw extract(s, r, i, raw machine(s, p.ty));
+        int64:v = is (to.count == 1i64) : r : raw extract(s, r, i, raw machine(s, p.ty));
         discard(raw write_place(s, p, v));
     }
     pass NIL;

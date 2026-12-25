@@ -629,18 +629,27 @@ func:operators_from = ExprId(Session->:s, int64:least) {
     pass a;
 };
 
+#[derive(Copy)]
+struct:Asked = { ExprId:c; ExprId:a; Loc:loc; };
+
+// `a ? b : c ? d : e` goes on to the right for as long as somebody's macro likes.
 func:conditional = ExprId(Session->:s) {
-    ExprId:c = relay operators_from(s, 1i64);
-    if (!(raw at(s, Tok.Question))) { pass c; }
-    Loc:loc = s.tok.loc;
+    ExprId:e = relay operators_from(s, 1i64);
+    if (!(raw at(s, Tok.Question))) { pass e; }
+    List<Asked>:before = raw list_init::<Asked>(4i64);
     relay deeper(s);
-    drop advance(s);
-    ExprId:a = NO_EXPR;
-    if (!(raw at(s, Tok.Colon))) { a = relay expression(s); }
-    relay expect(s, Tok.Colon, `":"`);
-    ExprId:b = relay conditional(s);
+    while (raw at(s, Tok.Question)) unbounded {         // each turn reads one
+        Asked:q = Asked{ c: e, a: NO_EXPR, loc: s.tok.loc };
+        drop advance(s);
+        if (!(raw at(s, Tok.Colon))) { q.a = relay expression(s); }
+        relay expect(s, Tok.Colon, `":"`);
+        drop list_push(@before, q);
+        e = relay operators_from(s, 1i64);
+    }
     s.nest -= 1i64;
-    pass raw choice(s, c, a, b, loc);
+    int64:i = before.count;
+    while (i > 0i64) decreases i { i -= 1i64; e = raw choice(s, before[i].c, before[i].a, e, before[i].loc); }
+    pass e;
 };
 
 func:assign_op = EOp(Tok:k) pure never fails {

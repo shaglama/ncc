@@ -13,10 +13,10 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 
 ## Next
 
-1. Planted faults: mistakes put into ncc on purpose, to see that the tests notice. In the second round of 111 they noticed 59 of the 107 that built. Tests for what got past them found seven mistakes of ncc's own, all corrected: in `#embed`, the types of an enum's constants, `typeof_unqual` of arrays, the spaces that `#` shows, transparent unions, `goto` in a `({ })` with cleanups, and `__float128`. A third round, with those tests, is on its way.
+1. Planted faults: mistakes put into ncc on purpose, to see that the tests notice. In the second round of 111 they noticed 59 of the 107 that built. Tests for what got past them found seven mistakes of ncc's own, all corrected: in `#embed`, the types of an enum's constants, `typeof_unqual` of arrays, the spaces that `#` shows, transparent unions, `goto` in a `({ })` with cleanups, and `__float128`. In the third round of 130, with those tests, they noticed 94 of the 123 that built (76 %). Tests for the rest that can matter are in `tests/run/small_things.c`, `tests/precedence.py`, `tests/type_texts.py` and `tests/long.py`.
 2. Proofs with Z3: the operators, bit-fields and conversions of constants are done. Not yet: adding, multiplying and dividing constants, and the calling rules.
 3. More random programs, more damaged ones.
-4. `asm goto`, typedefs' names in debug information, and `__builtin_expect`'s weights.
+4. Typedefs' names in debug information, and `__builtin_expect`'s weights.
 
 After that: a game inspired by DOOM, once in Nitpick and once in C, with the C built by ncc and by a standard compiler, and all of them compared.
 

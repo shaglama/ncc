@@ -8,6 +8,8 @@ int f(int n)
     asm("" : : "i"(n));         //~ error SYN-093
     asm("%1" : "=r"(n));        //~ error SYN-094
     asm("%[m]" : [n] "=r"(n));  //~ error SYN-094
+    asm goto("%l3 %l0" : : : : out); //~ error SYN-094
+out:;
     asm("%[n]" : [n] "=r"(n));
     return n;
 }

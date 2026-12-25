@@ -128,16 +128,15 @@ pub func:pass_text = string(Pass:p) never fails {
     pass raw machine_name(p.ty);
 };
 
-func:arguments_text = string(Session->:s, Ins:x) never fails {
-    string:t = "(";
+func:put_arguments = NIL(Session->:s, Ins:x) never fails {
     for (int64:i in 0i64...x.count) {
         Pass:p = s.cir.args[x.n + i];
-        if (i > 0i64) { t = t + ", "; }
-        t = t + raw pass_text(p) + " " + raw operand(s, p.val);
+        drop put(s, (is (i > 0i64) : ", " : "(") + raw pass_text(p) + " " + raw operand(s, p.val));
     }
-    pass t + ")";
+    pass raw put(s, is (x.count > 0i64) : ")" : "()");
 };
 
+// What can be long is written as it comes, and a string is made of the rest.
 func:call_text = string(Session->:s, Ins:x) never fails {
     string:ret = raw ext_name(x.sig.ext) + raw pair_name(x.ty, x.ty2);
     string:t = "call " + ret + " ";
@@ -146,7 +145,9 @@ func:call_text = string(Session->:s, Ins:x) never fails {
         for (int64:i in 0i64...x.sig.fixed_count) { t = t + raw machine_name(s.cir.args[x.n + i].ty) + ", "; }
         t = t + "...) ";
     }
-    t = t + raw operand(s, x.a) + raw arguments_text(s, x);
+    drop put(s, t + raw operand(s, x.a));
+    drop put_arguments(s, x);
+    t = "";
     if (x.sig.noreturn) { t = t + " noreturn"; }
     if (x.sig.returns_twice) { t = t + " returns_twice"; }
     pass t;
@@ -221,12 +222,12 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
 func:whole_name = string(Session->:s, int64:v) never fails {
     Ins:x = s.cir.ins[v];
     if (x.op == IOp.Cas) { pass `&{"{"} &{raw machine_name(x.ty)}, i1 &{"}"}`; }
-    if (x.op == IOp.Asm) { pass s.cir.texts[x.n + 2i64] + ""; }
+    if (x.op == IOp.Asm || x.op == IOp.AsmGoto) { pass s.cir.texts[x.n + 2i64] + ""; }
     pass raw pair_name(x.ty, x.ty2);
 };
 
 func:asm_text = string(Session->:s, Ins:x) never fails {
-    string:t = `call &{s.cir.texts[x.n + 2i64]} asm ` + (is (x.is_volatile) : "sideeffect " : "");
+    string:t = (is (x.op == IOp.AsmGoto) : "callbr " : "call ") + s.cir.texts[x.n + 2i64] + " asm " + (is (x.is_volatile) : "sideeffect " : "");
     t = t + `"&{raw quoted(s.cir.texts[x.n])}", "&{raw quoted(s.cir.texts[x.n + 1i64])}"(`;
     for (int64:i in 0i64...x.count) {
         Pass:p = s.cir.args[x.m + i];
@@ -237,7 +238,14 @@ func:asm_text = string(Session->:s, Ins:x) never fails {
         }
         else { t = t + raw typed(s, p.val); }
     }
-    pass t + ")";
+    t = t + ")";
+    if (x.op == IOp.AsmGoto) {
+        int64:from = x.v =>! int64;
+        t = t + ` to label %b&{s.cir.arms[from].block} [`;
+        for (int64:i in 1i64..(s.cir.arms[from].low =>! int64)) { t = t + (is (i > 1i64) : ", " : "") + `label %b&{s.cir.arms[from + i].block}`; }
+        t = t + "]";
+    }
+    pass t;
 };
 
 func:arm_value = string(int64:m, uint128:v) never fails { pass raw machine_name(m) + " " + raw constant_text(m, v); };
@@ -247,20 +255,20 @@ func:end_text = string(Session->:s, Ins:x) never fails {
         (IOp.Br) { pass `br label %b&{x.n}`; },
         (IOp.CondBr) { pass `br i1 &{raw operand(s, x.a)}, label %b&{x.n}, label %b&{x.m}`; },
         (IOp.Switch) {
-            string:t = `switch &{raw typed(s, x.a)}, label %b&{x.m} [`;
+            drop put(s, `switch &{raw typed(s, x.a)}, label %b&{x.m} [`);
             int64:m = s.cir.ins[x.a].ty;
-            for (int64:i in 0i64...x.count) { t = t + "\n" + `    &{raw arm_value(m, s.cir.arms[x.n + i].low)}, label %b&{s.cir.arms[x.n + i].block}`; }
-            pass t + "\n  ]";
+            for (int64:i in 0i64...x.count) { drop put(s, "\n" + `    &{raw arm_value(m, s.cir.arms[x.n + i].low)}, label %b&{s.cir.arms[x.n + i].block}`); }
+            pass "\n  ]";
         },
         (IOp.IndirectBr) {
-            string:t = `indirectbr ptr &{raw operand(s, x.a)}, [`;
+            drop put(s, `indirectbr ptr &{raw operand(s, x.a)}, [`);
             bool:first = true;
             for (int64:i in 1i64...s.cir.blocks.count) {
                 if (!s.cir.blocks[i].taken || !s.cir.blocks[i].reached) { continue; }
-                t = t + (is (first) : "" : ", ") + `label %b&{i}`;
+                drop put(s, (is (first) : "" : ", ") + `label %b&{i}`);
                 first = false;
             }
-            pass t + "]";
+            pass "]";
         },
         (IOp.Ret) {
             if (x.ty == M_NONE) { pass "ret void"; }
@@ -314,7 +322,7 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         (IOp.Offset) { t = `getelementptr i8, &{raw typed(s, x.a)}, i64 &{x.n}`; },
         (IOp.Index) { t = `getelementptr &{is (x.n == 1i64) : "i8" : `[&{x.n} x i8]`}, &{raw typed(s, x.a)}, &{raw typed(s, x.b)}`; },
         (IOp.Choose) { t = `select &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}`; },
-        (IOp.Call) { t = raw call_text(s, x); },
+        (IOp.Call) { drop put(s, made); made = ""; t = raw call_text(s, x); },
         (IOp.Intrinsic) { t = raw intrinsic_text(s, x); },
         (IOp.Extract) { t = `extractvalue &{raw whole_name(s, x.a)} &{raw operand(s, x.a)}, &{x.n}`; },
         (IOp.Rmw) { t = `atomicrmw &{raw rmw_name(x.which)} &{raw typed(s, x.a)}, &{raw typed(s, x.b)} &{raw order_name(x.order)}`; },
@@ -323,7 +331,7 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
             t = `cmpxchg &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)} &{raw order_name(x.order)} &{raw order_name(other)}`;
         },
         (IOp.Fence) { t = "fence " + (is (x.wraps) : `syncscope("singlethread") ` : "") + raw order_name(x.order); },
-        (IOp.Asm) {
+        (IOp.Asm, IOp.AsmGoto) {
             if (x.ty2 > 1i64) { made = `  %v&{n} = `; }
             t = raw asm_text(s, x);
         },
@@ -334,10 +342,11 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
                 drop put(s, `  %r&{n}.1 = insertvalue &{both} %r&{n}.0, &{raw typed(s, x.b)}, 1` + "\n");
                 pass raw put(s, `  ret &{both} %r&{n}.1` + "\n");
             }
-            made = "  ";
+            drop put(s, "  ");
+            made = "";
             t = raw end_text(s, x);
         },
-        (*) { made = "  "; t = raw end_text(s, x); }
+        (*) { drop put(s, "  "); made = ""; t = raw end_text(s, x); }
     }
     drop put(s, made);
     drop put(s, t);

@@ -95,6 +95,7 @@ pub enum:IOp = {
     // ends of blocks
     Br;                 // to the block `n`
     CondBr;             // `a`: `n`, or `m`
+    AsmGoto;            // an Asm that ends its block. `v` is a place in `cir.arms`: first where it goes on, with how many labels there are, then those
     Switch;             // `a`: `count` pairs from `n` in `cir.arms`, or the block `m`
     IndirectBr;         // `a`: to one of the blocks whose address was taken
     Ret;                // `a`, and `b` when it's two

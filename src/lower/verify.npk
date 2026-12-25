@@ -12,7 +12,7 @@ use "../source/intern.npk".*;
 
 func:ends = bool(IOp:op) pure never fails {
     pick (op) {
-        (IOp.Br, IOp.CondBr, IOp.Switch, IOp.IndirectBr, IOp.Ret, IOp.Unreachable) { pass true; },
+        (IOp.Br, IOp.CondBr, IOp.Switch, IOp.AsmGoto, IOp.IndirectBr, IOp.Ret, IOp.Unreachable) { pass true; },
         (*) { pass false; }
     }
 };
@@ -33,6 +33,10 @@ pub func:find_reached = NIL(Session->:s) never fails {
         Ins:e = s.cir.ins[s.cir.blocks[b].stop - 1i64];
         if (e.op == IOp.Br || e.op == IOp.CondBr) { drop reach(s, @left, e.n); }
         if (e.op == IOp.CondBr || e.op == IOp.Switch) { drop reach(s, @left, e.m); }
+        if (e.op == IOp.AsmGoto) {
+            int64:from = e.v =>! int64;
+            for (int64:i in 0i64..(s.cir.arms[from].low =>! int64)) { drop reach(s, @left, s.cir.arms[from + i].block); }
+        }
         if (e.op == IOp.Switch) { for (int64:i in 0i64...e.count) { drop reach(s, @left, s.cir.arms[e.n + i].block); } }
     }
     pass NIL;

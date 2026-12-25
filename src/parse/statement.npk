@@ -69,12 +69,14 @@ pub func:label_called = LabelId(Session->:s, SymId:name, Loc:loc) never fails {
     pass raw new_label(s, name, loc);
 };
 
-func:labeled = StmtId(Session->:s, LabelId:l, Loc:loc) {
+func:labeled = StmtId(Session->:s, LabelId:l, bool:in_list, Loc:loc) {
     Stmt:st = raw new_stmt(SOp.Labeled, loc);
     st.label = l;
     s.labels[l.i].placed = true;
     Attrs:a = raw no_attrs();
     relay attributes(s, @a);
+    // Between braces, what comes after a hundred cases needn't be a hundred levels deep.
+    if (in_list && (raw at(s, Tok.KwCase) || raw at(s, Tok.KwDefault))) { pass raw add_stmt(s, st); }
     // C23 lets a label stand before a declaration, or at the end of a block.
     if (!(raw at(s, Tok.RBrace)) && !(raw starts_declaration(s, s.tok))) { st.s1 = relay statement(s); }
     pass raw add_stmt(s, st);
@@ -82,7 +84,7 @@ func:labeled = StmtId(Session->:s, LabelId:l, Loc:loc) {
 
 // --- switch --------------------------------------------------------------------------------------------------
 
-func:case_label = StmtId(Session->:s) {
+func:case_label = StmtId(Session->:s, bool:in_list) {
     Loc:loc = s.tok.loc;
     drop advance(s);
     if (s.switches == 0i64) { relay wrong(s, 50i64, `"case" belongs in a switch`); }
@@ -108,7 +110,7 @@ func:case_label = StmtId(Session->:s) {
         drop list_push(@s.cases, c);
         s.stmts[of].n = s.cases.count - 1i64;
     }
-    pass relay labeled(s, c.label, loc);
+    pass relay labeled(s, c.label, in_list, loc);
 };
 
 // No value may be there twice.
@@ -303,7 +305,6 @@ pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
     }
     relay expect(s, Tok.RParen, `")"`);
     relay expect(s, Tok.Semi, `";"`);
-    if (x.label_count > 0i64) { drop err(s, loc, SYN + 92i64, "ncc has no asm goto"); }
     drop list_push(@s.asms, x);
     Stmt:st = raw new_stmt(SOp.Asm, loc);
     st.n = s.asms.count - 1i64;
@@ -337,6 +338,7 @@ func:block_item = NIL(Session->:s, Chain->:c) {
         relay attributes(s, @a);
         pass relay block_item(s, c);
     }
+    s.in_list = true;
     StmtId:st = relay statement(s);
     drop link(s, c, st);
     pass NIL;
@@ -384,27 +386,46 @@ pub func:block = StmtId(Session->:s) {
 
 pub func:statement = StmtId(Session->:s) {
     Token:t = s.tok;
+    bool:in_list = s.in_list;
+    s.in_list = false;
     relay deeper(s);
-    StmtId:id = relay one_statement(s, t);
+    StmtId:id = relay one_statement(s, t, in_list);
     s.nest -= 1i64;
     pass id;
 };
 
-func:one_statement = StmtId(Session->:s, Token:t) {
+// With every `else if` after it: a program that another one wrote can have thousands.
+func:if_statement = StmtId(Session->:s) {
+    int64:depth = s.scope;
+    int64:mark = s.bindings.count;
+    StmtId:first = NO_STMT;
+    StmtId:last = NO_STMT;
+    while (true) unbounded {                    // each turn reads an `if`
+        Stmt:st = raw new_stmt(SOp.If, s.tok.loc);
+        drop advance(s);
+        discard(raw open_scope(s));
+        st.a = relay bracketed_condition(s);
+        st.s1 = relay statement(s);
+        StmtId:id = raw add_stmt(s, st);
+        if (first.i == 0i64) { first = id; } else { s.stmts[last.i].s2 = id; }
+        last = id;
+        if (!(raw accept(s, Tok.KwElse))) { break; }
+        if (!(raw at(s, Tok.KwIf))) {
+            StmtId:other = relay statement(s);
+            s.stmts[id.i].s2 = other;
+            break;
+        }
+    }
+    drop back_to_scope(s, mark, depth);
+    pass first;
+};
+
+func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
     Loc:loc = t.loc;
     pick (t.kind) {
         (Tok.LBrace) { pass relay block(s); },
         (Tok.Semi) { drop advance(s); pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); },
-        (Tok.KwIf) {
-            drop advance(s);
-            Stmt:st = raw new_stmt(SOp.If, loc);
-            int64:mark = raw open_scope(s);
-            st.a = relay bracketed_condition(s);
-            st.s1 = relay statement(s);
-            if (raw accept(s, Tok.KwElse)) { st.s2 = relay statement(s); }
-            drop close_scope(s, mark);
-            pass raw add_stmt(s, st);
-        },
+        (Tok.KwIf) { pass relay if_statement(s); },
         (Tok.KwWhile) {
             drop advance(s);
             Stmt:st = raw new_stmt(SOp.While, loc);
@@ -423,7 +444,7 @@ func:one_statement = StmtId(Session->:s, Token:t) {
         },
         (Tok.KwFor) { drop advance(s); pass relay for_statement(s, loc); },
         (Tok.KwSwitch) { drop advance(s); pass relay switch_statement(s, loc); },
-        (Tok.KwCase) { pass relay case_label(s); },
+        (Tok.KwCase) { pass relay case_label(s, in_list); },
         (Tok.KwDefault) {
             drop advance(s);
             if (s.switches == 0i64) { relay wrong(s, 50i64, `"default" belongs in a switch`); }
@@ -431,7 +452,7 @@ func:one_statement = StmtId(Session->:s, Token:t) {
             LabelId:l = raw new_label(s, NO_SYM, loc);
             if (s.stmts[s.switches].label.i != 0i64) { drop err(s, loc, TYP + 132i64, "this switch has two defaults"); }
             s.stmts[s.switches].label = l;
-            pass relay labeled(s, l, loc);
+            pass relay labeled(s, l, in_list, loc);
         },
         (Tok.KwGoto) {
             drop advance(s);
@@ -466,7 +487,7 @@ func:one_statement = StmtId(Session->:s, Token:t) {
                 drop advance(s);
                 LabelId:l = raw label_called(s, t.sym, loc);
                 if (s.labels[l.i].placed) { drop err(s, loc, SYN + 53i64, `there's a label "&{raw name_of(s, t.sym)}" already`); }
-                pass relay labeled(s, l, loc);
+                pass relay labeled(s, l, in_list, loc);
             }
         },
         (Tok.KwAttribute) {

@@ -56,6 +56,7 @@ pub struct:Session = {
     DebugState:dbg;
     int64:extent;               // where the values of the last initializer end
     bool:defect;                // the mistake is in ncc
+    bool:careful_registers;     // LLVM has to give them out with care at -O0 too: see lower/asm.npk
     Loc:first_bad;              // the first expression that has no meaning
 
     // text and names
@@ -134,6 +135,7 @@ pub struct:Session = {
     int64:fun_count;
     int64:first_param;          // its parameters, in `pdecls`
     int64:param_count;
+    bool:in_list;               // the statement that's about to be read stands between braces, with others
     int64:switches;             // the innermost switch, as a place in `stmts`
     int64:loops;                // how many loops there are around this
     int64:breaks;               // and how many things that `break` leaves
@@ -184,7 +186,7 @@ pub func:fresh_tree = NIL(Session->:s) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, broken_output: false, defect: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, broken_output: false, defect: false, careful_registers: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64),
         lines: raw list_init::<int64>(16384i64), notes: raw list_init::<LineNote>(16i64),
@@ -206,7 +208,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         exprs: raw list_init::<Expr>(1024i64), stmts: raw list_init::<Stmt>(256i64), cases: raw list_init::<Case>(32i64),
         labels: raw list_init::<Label>(32i64), items: raw list_init::<Item>(256i64), elist: raw list_init::<ExprId>(256i64),
         asms: raw list_init::<AsmStmt>(4i64), asm_operands: raw list_init::<AsmOperand>(4i64), asm_clobbers: raw list_init::<SymId>(4i64),
-        asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, switches: 0i64, loops: 0i64, breaks: 0i64,
+        asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, in_list: false, switches: 0i64, loops: 0i64, breaks: 0i64,
         dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),
         bytes: raw list_init::<uint8>(4096i64), strs: raw list_init::<StrLit>(64i64), inits: raw list_init::<Init>(64i64),
         relocs: raw list_init::<Reloc>(64i64), globals: raw list_init::<DeclId>(256i64), unnamed: 0i64,

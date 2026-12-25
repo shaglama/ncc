@@ -113,7 +113,8 @@ one() {         # NAME -O0 or -O2
     redis)      # Its tests are run by the Tcl that ncc made.
         L=$PWD/build/projects/tcl$O/source
         [ -x "$L/unix/tclsh" ] || { echo "redis $O: needs tcl $O, which goes first"; return 1; }
-        copied && (cd "$P/source" && make -C deps -j4 CC="$P/cc" CFLAGS="-DHDR_DISABLE_AVX2" hiredis linenoise lua hdr_histogram fpconv xxhash tre croaring &&
+        # The first step writes down how it's built, and would clean what's made before it.
+        copied && (cd "$P/source" && make -C src CC="$P/cc" MALLOC=libc persist-settings; cd "$P/source" && make -C deps -j4 CC="$P/cc" CFLAGS="-DHDR_DISABLE_AVX2" hiredis linenoise lua hdr_histogram fpconv xxhash tre croaring &&
             make -C src -j4 CC="$P/cc" MALLOC=libc redis-server redis-cli redis-benchmark) > "$P/log" 2>&1 &&
         passes "Redis $O" "All tests passed without errors" env LD_LIBRARY_PATH="$L/unix" TCL_LIBRARY="$L/library" \
             sh -c 'cd "$1/source" && "$2" tests/test_helper.tcl --clients 2 --single unit/type/string --single unit/type/hash --single unit/type/list --single unit/sort --single unit/scripting' - "$P" "$L/unix/tclsh" ;;
