@@ -1,4 +1,4 @@
-/* ncc: -latomic */
+/* npkcee: -latomic */
 // _Atomic structs, which are read and written all at once, and a long double: C17 6.2.6.1p9.
 #include <stdatomic.h>
 #include <stddef.h>

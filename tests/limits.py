@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ncc's limits: a program that goes up to one compiles, and one step more is refused.
+"""npkcee's limits: a program that goes up to one compiles, and one step more is refused.
 
 Each of these makes a C program for a number, and the number's the limit that the source
 has, with the few steps taken off that are always there. With one more, there has to be one message, the right one, and nothing else.
@@ -33,14 +33,14 @@ LIMITS = [
 def said(folder, program, options):
     with open(folder + "/a.c", "w") as f:
         f.write(program)
-    r = subprocess.run([ROOT + "/build/ncc", *options, "-ferror-limit=0", "-c", "a.c", "-o", "/dev/null"], cwd=folder, capture_output=True, text=True, errors="replace", timeout=60)
-    return r.returncode, re.findall(r"\[NCC-(\w+-\d+)\]", r.stderr), r.stderr
+    r = subprocess.run([ROOT + "/build/npkcee", *options, "-ferror-limit=0", "-c", "a.c", "-o", "/dev/null"], cwd=folder, capture_output=True, text=True, errors="replace", timeout=60)
+    return r.returncode, re.findall(r"\[NPKCEE-(\w+-\d+)\]", r.stderr), r.stderr
 
 
 def main():
     bad = 0
     for what, most, code, program, options in LIMITS:
-        with tempfile.TemporaryDirectory(prefix="ncc-limits-") as folder:
+        with tempfile.TemporaryDirectory(prefix="npkcee-limits-") as folder:
             status, codes, text = said(folder, program(folder, most), options)
             if status or codes:
                 bad += 1

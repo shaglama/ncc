@@ -1,7 +1,7 @@
-/* ncc: integers of known sizes. C17 7.20, C23 7.22.
+/* npkcee: integers of known sizes. C17 7.20, C23 7.22.
    With a system there, its own header is the one its others agree with. */
-#ifndef __NCC_STDINT_H
-#define __NCC_STDINT_H
+#ifndef __NPKCEE_STDINT_H
+#define __NPKCEE_STDINT_H
 #if __STDC_HOSTED__ && __has_include_next(<stdint.h>)
 #include_next <stdint.h>
 #else

@@ -1,4 +1,4 @@
-/* ncc: -w */
+/* npkcee: -w */
 // __builtin_object_size, which the library's checks go by: what's left of a variable, and of a member.
 #include <stdio.h>
 struct S { int i; char a[4]; int b; char t[1]; } s, *p, arr[3];

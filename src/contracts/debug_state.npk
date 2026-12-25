@@ -1,4 +1,4 @@
-// What ncc keeps while it writes down what a debugger wants to know.
+// What npkcee keeps while it writes down what a debugger wants to know.
 
 mod:debug_state;
 

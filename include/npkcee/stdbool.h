@@ -1,6 +1,6 @@
-/* ncc: boolean type and values. C17 7.18. */
-#ifndef __NCC_STDBOOL_H
-#define __NCC_STDBOOL_H
+/* npkcee: boolean type and values. C17 7.18. */
+#ifndef __NPKCEE_STDBOOL_H
+#define __NPKCEE_STDBOOL_H
 #if __STDC_VERSION__ < 202311L
 #define bool _Bool
 #define true 1

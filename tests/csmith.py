@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Programs by Csmith, which was made to find mistakes in C compilers, built by ncc and others.
+"""Programs by Csmith, which was made to find mistakes in C compilers, built by npkcee and others.
 
     tests/csmith.py [COUNT] [SEED] [-j N] [--keep DIR]
 
 Clang at -O0 and GCC at -O0 have to agree first, within 5 seconds: a program on which they
-don't, or that takes longer, is left out and counted. Then ncc's at -O0 and at -O2 have to
+don't, or that takes longer, is left out and counted. Then npkcee's at -O0 and at -O2 have to
 say the same. Needs Csmith (the `csmith` package).
 """
 import argparse, concurrent.futures, os, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NCC = ROOT + "/build/ncc"
+NPKCEE = ROOT + "/build/npkcee"
 GCC = shutil.which("gcc-12") or "gcc"
 
 
@@ -23,7 +23,7 @@ def run(command, folder, seconds):
 
 
 def one(seed):
-    folder = tempfile.mkdtemp(prefix="ncc-csmith-")
+    folder = tempfile.mkdtemp(prefix="npkcee-csmith-")
     try:
         # Volatiles, packed records and bit-fields are left on for every other one.
         way = ["--no-volatiles"] if seed % 2 else []
@@ -32,7 +32,7 @@ def one(seed):
             return seed, "left out", None, b""
         open(folder + "/p.c", "wb").write(text)
         answers = []
-        for command in (["clang-20", "-O0"], [GCC, "-O0"], [NCC, "-O0"], [NCC, "-O2"]):
+        for command in (["clang-20", "-O0"], [GCC, "-O0"], [NPKCEE, "-O0"], [NPKCEE, "-O2"]):
             code, _, err = run(command + ["-w", "-I/usr/include/csmith", "p.c", "-o", "p"], folder, 60)
             if code != 0:
                 if len(answers) < 2:

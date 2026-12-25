@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Expressions with as few brackets as C needs: does ncc read them as Clang does?
+"""Expressions with as few brackets as C needs: does npkcee read them as Clang does?
 
     tests/precedence.py [COUNT] [SEED]
 
@@ -56,7 +56,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         open(tmp + "/a.c", "w").write("\n".join(lines) + "\n")
         said = []
-        for cc in (ROOT + "/build/ncc", "clang-20"):
+        for cc in (ROOT + "/build/npkcee", "clang-20"):
             p = subprocess.run([cc, "-w", "-O0", "-fwrapv", "a.c", "-o", "a"], cwd=tmp, capture_output=True, text=True)
             if p.returncode:
                 print(f"{cc} refuses it:\n" + p.stderr[:1500])
@@ -64,7 +64,7 @@ def main():
             said.append(subprocess.run([tmp + "/a"], capture_output=True, text=True).stdout.split())
     wrong = [(e, x, y) for e, x, y in zip(asked, *said) if x != y]
     for e, x, y in wrong[:6]:
-        print(f"{e}\n  ncc {x}, Clang {y}")
+        print(f"{e}\n  npkcee {x}, Clang {y}")
     print(f"{len(asked)} expressions, {len(wrong)} wrong")
     return bool(wrong) or len(said[0]) != len(asked)
 

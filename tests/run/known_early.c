@@ -1,4 +1,4 @@
-/* ncc: -w */
+/* npkcee: -w */
 // What a program starts with can come from what's in a const: GCC and Clang both let it.
 #include <stdio.h>
 struct P { int a : 5; int b : 7; const char *n; struct { short z[3]; } in; };

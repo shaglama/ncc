@@ -104,7 +104,7 @@ def main():
     text += "".join(f'    for (int k = 2; k < 40; k += 7) {{ fuel = k; all = 1; int x = f{k}(); printf("\\n{k} %d %lx\\n", x, all); }}\n' for k in range(count)) + "    return 0;\n}\n"
     with tempfile.TemporaryDirectory() as tmp:
         open(tmp + "/a.c", "w").write(text)
-        ways = ((ROOT + "/build/ncc", "-O0"), (ROOT + "/build/ncc", "-O2"), ("clang-20", "-O0"), ("gcc", "-O0"))
+        ways = ((ROOT + "/build/npkcee", "-O0"), (ROOT + "/build/npkcee", "-O2"), ("clang-20", "-O0"), ("gcc", "-O0"))
         started = [subprocess.Popen([*cc, "-w", "a.c", "-o", f"a{i}"], cwd=tmp, stderr=subprocess.PIPE, text=True) for i, cc in enumerate(ways)]
         said = []
         for i, p in enumerate(started):
@@ -122,7 +122,7 @@ def main():
         elif mine[0] != clang or mine[1] != clang:
             wrong += 1
             if wrong < 4:
-                print(f"line {i}:\n  ncc     {mine[0][-300:]}\n  ncc -O2 {mine[1][-300:]}\n  Clang   {clang[-300:]}")
+                print(f"line {i}:\n  npkcee     {mine[0][-300:]}\n  npkcee -O2 {mine[1][-300:]}\n  Clang   {clang[-300:]}")
     print(f"{count} functions, {len(said[2])} lines of what they do, {wrong} wrong" + (f", and {differ} where Clang and GCC differ" if differ else ""))
     return wrong > 0
 

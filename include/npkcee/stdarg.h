@@ -1,5 +1,5 @@
-/* ncc: variable arguments. C17 7.16, C23 7.16. */
-#if defined __need___va_list || !defined __NCC_STDARG_H
+/* npkcee: variable arguments. C17 7.16, C23 7.16. */
+#if defined __need___va_list || !defined __NPKCEE_STDARG_H
 #ifndef __GNUC_VA_LIST
 #define __GNUC_VA_LIST
 typedef __builtin_va_list __gnuc_va_list;
@@ -7,7 +7,7 @@ typedef __builtin_va_list __gnuc_va_list;
 #ifdef __need___va_list
 #undef __need___va_list
 #else
-#define __NCC_STDARG_H
+#define __NPKCEE_STDARG_H
 #ifndef _VA_LIST_DEFINED
 #define _VA_LIST_DEFINED
 typedef __gnuc_va_list va_list;

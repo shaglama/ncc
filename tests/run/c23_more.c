@@ -1,4 +1,4 @@
-/* ncc: -std=c23 */
+/* npkcee: -std=c23 */
 #include <stdio.h>
 static int sum(int n)
 {

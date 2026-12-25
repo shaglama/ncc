@@ -1,6 +1,6 @@
 // asm goto: labels by number and by name, results on every way out, scopes that are left.
 // What's expected is GCC's answer, but for one thing: GCC forgets the cleanup of a scope that
-// an asm goto jumps out of, and Clang doesn't take the program. ncc does what a goto does.
+// an asm goto jumps out of, and Clang doesn't take the program. npkcee does what a goto does.
 #include <stdio.h>
 
 static void gone(int *p) { printf("[%d gone]", *p); }

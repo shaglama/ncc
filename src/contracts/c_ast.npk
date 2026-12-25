@@ -197,7 +197,7 @@ pub struct:Decl = {
     int64:owner;        // the function that one that lasts is in, for a debugger too
     int64:written;      // how its type was written: see sema/written.npk
     int64:same;         // the declaration with another name in C, and this one for the linker, that stands for both
-    bool:implied;       // a function of the library that ncc knows, and the program hasn't declared yet
+    bool:implied;       // a function of the library that npkcee knows, and the program hasn't declared yet
     bool:old_style;     // a function whose parameters arrive as if nothing had been said of them
     bool:noreturn;
     bool:inline_always;

@@ -3,7 +3,7 @@
 // Every step makes one value or none, and its place in the list is the value's name.
 // Values have machine types: whole numbers of some bits, four kinds of floating point,
 // `ptr`, and vectors of those. There are no struct types: an address and a number of bytes say it all,
-// so the layout is ncc's own and never LLVM's.
+// so the layout is npkcee's own and never LLVM's.
 //
 // A variable, and a value that two paths leave, has a slot: memory that's set aside at
 // the start of the function. LLVM turns those into registers where it can.

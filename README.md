@@ -1,23 +1,25 @@
-# ncc
+# npkcee
 
 A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick). **Experimental:** it compiles real programs and passes their tests, but it's days old, and nobody else has reviewed it yet.
 
 It reads C17, much of C23, and the parts of GNU C that real programs use. It writes LLVM IR, and LLVM 20 makes the program from that. It's for 64-bit x86 Linux only.
+
+It was called ncc until 25 December 2026, and `npkc` is another program: Nitpick's own compiler.
 
 ## Try it
 
 You need git, [LLVM 20](https://github.com/alternative-intelligence-cp/nitpick/blob/main/INSTALL.md), and a C library with its headers (`libc6-dev` on Debian and Ubuntu).
 
 ```sh
-scripts/build.sh src/ncc_core.npk    # the compiler
-scripts/build.sh src/ncc.npk         # the command, which runs it, LLVM and the linker
-build/ncc -O2 hello.c -o hello
+scripts/build.sh src/npkcee_core.npk    # the compiler
+scripts/build.sh src/npkcee.npk         # the command, which runs it, LLVM and the linker
+build/npkcee -O2 hello.c -o hello
 ./hello
 ```
 
 The first build fetches and builds the pinned Nitpick compiler, about a minute. After that both take a few seconds.
 
-`ncc` takes the options that `gcc` and `clang` have for the same things: `-c -S -E -o -O0 … -O3 -g -I -D -U -L -l -MMD -std= -shared -static -fPIC -pthread` and more. So `make CC=/path/to/build/ncc` works for many programs. With `--target=x86_64-linux-musl` it uses musl's headers and library in place of glibc's.
+`npkcee` takes the options that `gcc` and `clang` have for the same things: `-c -S -E -o -O0 … -O3 -g -I -D -U -L -l -MMD -std= -shared -static -fPIC -pthread` and more. So `make CC=/path/to/build/npkcee` works for many programs. With `--target=x86_64-linux-musl` it uses musl's headers and library in place of glibc's.
 
 ## What it does today
 
@@ -30,26 +32,26 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | Lua 5.4.7, LZ4, xxHash, QOI | pass their own tests |
 | SQLite 3.50.4 | gives the same answers as when Clang builds it, and passes its `fuzzcheck` |
 | [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |
-| zlib, zstd, Brotli, cJSON, Jansson, Expat, PCRE2, libpng, LibTomMath, QuickJS, Janet, Wren, Tcl 9.2, Redis, and TinyCC | pass [their own tests](tests/projects.sh), at `-O0` and `-O2`: all of them, or the larger part that's run here. Redis is tested by the Tcl that ncc built. In TinyCC's `tcctest.c` there's one `asm` that LLVM's assembler refuses |
+| zlib, zstd, Brotli, cJSON, Jansson, Expat, PCRE2, libpng, LibTomMath, QuickJS, Janet, Wren, Tcl 9.2, Redis, and TinyCC | pass [their own tests](tests/projects.sh), at `-O0` and `-O2`: all of them, or the larger part that's run here. Redis is tested by the Tcl that npkcee built. In TinyCC's `tcctest.c` there's one `asm` that LLVM's assembler refuses |
 | [DOOM](https://github.com/ozkl/doomgeneric), with [Freedoom](https://freedoom.github.io)'s data | five games of 3,000 pictures each, and [every picture](tests/doom.py) is the same as when Clang builds it |
-| Structs, calls and `...` | 10,000 random functions, called between ncc's code and Clang's in both directions: no difference |
+| Structs, calls and `...` | 10,000 random functions, called between npkcee's code and Clang's in both directions: no difference |
 | Complex numbers | 60,000 random sums give what Clang's do, bit for bit, infinities and minus zeros included |
 | Macros | 50,000 random uses of macros and of `#if` give the tokens that Clang or GCC gives, and the same spaces where `#` shows them |
-| Types | Of 80,000 pairs of random types, ncc says which go together as Clang or GCC does |
+| Types | Of 80,000 pairs of random types, npkcee says which go together as Clang or GCC does |
 | Long programs | with 20,000 cases, `else if`s, functions, strings or members in one go: right, and in seconds |
 | Which operator goes first | 45,000 random expressions with few brackets are read as Clang reads them |
 | Vectors | 40,000 random statements give what Clang's do, and vectors go in and out of 8,000 random functions as Clang's and GCC's do |
 | SSE and SSE2 | [each of the 322 functions](tests/sse.py) in `<xmmintrin.h>` and `<emmintrin.h>` gives what Clang's gives, for 15,000 values. Those that go by way of MMX's registers aren't there |
 | Ways out of a block | break, continue, goto and return in 1,200 random functions with cleanups and arrays of variable length do what Clang's and GCC's do, in the same order |
-| Random programs | 3,000 of ncc's own and 1,400 by Csmith, each run as ncc and Clang build it. They found one mistake in ncc, now corrected |
+| Random programs | 3,000 of npkcee's own and 1,400 by Csmith, each run as npkcee and Clang build it. They found one mistake in npkcee, now corrected |
 | What variables hold | 72,000 with random types and values: the same bytes in the object file as Clang's, after three mistakes were corrected |
-| Proofs | [Z3 proves](tests/proofs.py) that every operator on every pair of C's integer types gives what the standard says, for all values, and that 6,720 writes to bit-fields and packed members leave the same memory as Clang's code. Of ncc's own arithmetic for `float` and `double` constants, comparing and converting are proved, and adding, multiplying and dividing aren't yet |
-| Debugging | gdb says the same of ncc's programs as of Clang's, word for word, in [two long talks](tests/debug) about lines, scopes, variables and types |
-| [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads ncc's code. Its own 436 tests in C have the right answers, but for two where [ncc's code says more or less than Clang's](tests/nikos.py) |
-| Programs of one line | [500 of them](tests/lines), right ones and wrong ones: ncc takes and refuses what Clang or GCC does, and variables start with the same bytes, but for nine that are marked with the reason |
-| Broken C | 449 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made ncc itself fail. Both causes are corrected, and none of another 100,000 did |
+| Proofs | [Z3 proves](tests/proofs.py) that every operator on every pair of C's integer types gives what the standard says, for all values, and that 6,720 writes to bit-fields and packed members leave the same memory as Clang's code. Of npkcee's own arithmetic for `float` and `double` constants, comparing and converting are proved, and adding, multiplying and dividing aren't yet |
+| Debugging | gdb says the same of npkcee's programs as of Clang's, word for word, in [two long talks](tests/debug) about lines, scopes, variables and types |
+| [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads npkcee's code. Its own 436 tests in C have the right answers, but for two where [npkcee's code says more or less than Clang's](tests/nikos.py) |
+| Programs of one line | [500 of them](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, and variables start with the same bytes, but for nine that are marked with the reason |
+| Broken C | 449 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 
-Programs built by ncc run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. ncc itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
+Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
 
 ## What it doesn't do
 
@@ -65,20 +67,20 @@ It says so when a program needs one of these: it doesn't guess.
 
 ```sh
 scripts/nikos.sh                               # builds NIKOS, once: 20 minutes
-PATH=$PWD/build/nikos/bin:$PATH build/ncc --nikos-verify program.c
+PATH=$PWD/build/nikos/bin:$PATH build/npkcee --nikos-verify program.c
 ```
 
 That compiles the program and has NIKOS look for reads past the end, null pointers, divisions by zero, overflows, memory used after it's freed and more. `--sarif FILE` writes what it finds as SARIF.
 
 ## The tests
 
-`scripts/suites.sh` fetches the programs and test suites that aren't ncc's own (once, about 420 MB), and `scripts/test.sh` runs everything that a commit has to pass, in about two minutes. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
+`scripts/suites.sh` fetches the programs and test suites that aren't npkcee's own (once, about 420 MB), and `scripts/test.sh` runs everything that a commit has to pass, in about two minutes. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
 
 ## More
 
 - [roadmap/STAGES.md](roadmap/STAGES.md): what's done and what's next. [roadmap/CHANGES.md](roadmap/CHANGES.md): what was changed from the plan, and why.
 - [research/](research): the plan, by Gemini, and its second round.
-- [FINDINGS.md](FINDINGS.md): what ncc found out about Nitpick, and about LLVM.
+- [FINDINGS.md](FINDINGS.md): what npkcee found out about Nitpick, and about LLVM.
 - [WORKSPACE.md](WORKSPACE.md): the versions of everything.
 
 It's written from the C standard, the x86-64 ABI and public documentation. No code comes from another C compiler. Clang and GCC are used to compare with.

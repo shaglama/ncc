@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""What Z3 can prove of ncc: not for the values that a test happens to try, but for all of them.
+"""What Z3 can prove of npkcee: not for the values that a test happens to try, but for all of them.
 
     tests/proofs.py [operators] [bits] [floats] [hard] [-j N]
 
 operators  Every operator of C on each pair of its 12 integer types, and each conversion:
-           ncc's code gives what the standard says, wherever the standard says anything.
-           The rules are written again here, from C17 6.3.1 and 6.5, and not taken from ncc.
-bits       Bit-fields and packed members: after a write and a read, ncc's code and Clang's
+           npkcee's code gives what the standard says, wherever the standard says anything.
+           The rules are written again here, from C17 6.3.1 and 6.5, and not taken from npkcee.
+bits       Bit-fields and packed members: after a write and a read, npkcee's code and Clang's
            leave the same answer and the same bytes in memory.
-floats     The arithmetic that ncc does itself, when it works out constants: `float` and
+floats     The arithmetic that npkcee does itself, when it works out constants: `float` and
            `double` numbers compared, and turned into each other and into whole numbers,
            against Z3's own idea of IEEE 754.
 hard       The same for adding, multiplying and dividing. Z3 had no answer for one `float`
            addition after 25 minutes, so these are only asked by name. What's known of them
            is what tests/softfloat.py tries, against Clang.
 
-A proof needs z3's Python package. It says something of ncc's code before LLVM changes it:
+A proof needs z3's Python package. It says something of npkcee's code before LLVM changes it:
 LLVM is trusted with the rest.
 """
 import argparse, concurrent.futures, os, random, subprocess, sys, tempfile
@@ -25,7 +25,7 @@ sys.path.insert(0, ROOT + "/tests/tools")
 import z3
 import ir_terms
 
-NCC = ROOT + "/build/ncc_core"
+NPKCEE = ROOT + "/build/npkcee_core"
 OPT = "opt-20"
 # name, bits, signed, rank
 TYPES = [("_Bool", 1, False, 0), ("char", 8, True, 1), ("signed char", 8, True, 1), ("unsigned char", 8, False, 1), ("short", 16, True, 2), ("unsigned short", 16, False, 2),
@@ -84,7 +84,7 @@ def meaning(op, a, ta, b, tb):
         fine = z3.And(by >= 0, by < n)
         small = z3.Extract(n - 1, 0, by)
         if op == "<<":
-            # Of a negative number, or into the sign: undefined in C17, and shifted all the same by GCC, Clang and ncc.
+            # Of a negative number, or into the sign: undefined in C17, and shifted all the same by GCC, Clang and npkcee.
             return x << small, t, fine
         return (x >> small) if t[2] else z3.LShR(x, small), t, fine
     t = common(ta, tb)
@@ -230,7 +230,7 @@ def prove_operator(module, case):
 def part_of_operators(k, n):
     z3.main_ctx()
     cases = operator_cases()[k::n]
-    module = functions_of("\n".join(map(c_of, cases)), [NCC, "-w"])
+    module = functions_of("\n".join(map(c_of, cases)), [NPKCEE, "-w"])
     bad = []
     for c in cases:
         try:
@@ -286,7 +286,7 @@ def bits_cases(k, n):
 
 def part_of_bits(k, n):
     source, cases = bits_cases(k, n)
-    mine = functions_of(source, [NCC, "-w", "-fwrapv"])
+    mine = functions_of(source, [NPKCEE, "-w", "-fwrapv"])
     theirs = functions_of(source, ["clang-20", "-w", "-fwrapv", "-S", "-emit-llvm", "-O0", "-Xclang", "-disable-O0-optnone"])
     memory = z3.Array("memory", z3.BitVecSort(64), z3.BitVecSort(8))
     p, q = z3.BitVecs("p q", 64)
@@ -300,7 +300,7 @@ def part_of_bits(k, n):
             a, b = (ir_terms.run(m, name, in_registers(m, name, args), memory) for m in (mine, theirs))
             claim = z3.And(a.defined, z3.Select(a.memory, q) == z3.Select(b.memory, q))
             if a.value is not None:
-                # A _Bool comes back in a register as 0 or 1: Clang says that of one bit, and ncc of eight.
+                # A _Bool comes back in a register as 0 or 1: Clang says that of one bit, and npkcee of eight.
                 x, y = (z3.ZeroExt(8 - v.size(), v) if v.size() < 8 else v for v in (a.value, b.value))
                 claim = z3.And(claim, x == y)
             why = ask(claim, z3.And(where, b.defined, *sound), logic="QF_ABV")

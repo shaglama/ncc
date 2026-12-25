@@ -3,7 +3,7 @@
 
     tests/compiles.py [-j N] [PART]                      PART k/n: only every n-th test, from the k-th
 
-ncc has to take each one, at -O0 with -g and at -O2, but for those in tests/compiles_known.txt,
+npkcee has to take each one, at -O0 with -g and at -O2, but for those in tests/compiles_known.txt,
 which has the reasons. One of those that it does take is a mistake in the list.
 """
 import argparse, concurrent.futures, glob, os, subprocess, sys
@@ -15,7 +15,7 @@ TESTS = ROOT + "/build/suites/gcc-tests/gcc/testsuite/gcc.c-torture/compile"
 def one(path):
     for words in (["-O0", "-g"], ["-O2"]):
         try:
-            r = subprocess.run([ROOT + "/build/ncc", "-w", "-std=gnu17", "-c", path, "-o", "/dev/null"] + words, capture_output=True, text=True, errors="replace", timeout=300)
+            r = subprocess.run([ROOT + "/build/npkcee", "-w", "-std=gnu17", "-c", path, "-o", "/dev/null"] + words, capture_output=True, text=True, errors="replace", timeout=300)
         except subprocess.TimeoutExpired:
             return path, " ".join(words) + " takes more than 5 minutes"
         if r.returncode:
@@ -38,7 +38,7 @@ def main():
             taken += not said
             if bool(said) != (name in known):
                 bad += 1
-                print(f"{name}: " + (said or "ncc takes it, though it's in the list"))
+                print(f"{name}: " + (said or "npkcee takes it, though it's in the list"))
     print(f"{len(files)} programs to compile: {taken} compile, {len(files) - taken} don't, {bad} are a surprise")
     return bad > 0
 

@@ -1,8 +1,8 @@
-/* ncc: sizes of integer types. C17 7.10, C23 7.11.
+/* npkcee: sizes of integer types. C17 7.10, C23 7.11.
    The system's own <limits.h> adds POSIX's names. It would go on to look for a
    compiler's, so it's told that this is one. */
-#ifndef __NCC_LIMITS_H
-#define __NCC_LIMITS_H
+#ifndef __NPKCEE_LIMITS_H
+#define __NPKCEE_LIMITS_H
 #if __STDC_HOSTED__ && __has_include_next(<limits.h>)
 #ifndef _GCC_LIMITS_H_
 #define _GCC_LIMITS_H_

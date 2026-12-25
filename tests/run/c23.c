@@ -1,4 +1,4 @@
-/* ncc: -std=gnu2x */
+/* npkcee: -std=gnu2x */
 // What C23 added.
 #include <stdio.h>
 #include <stddef.h>

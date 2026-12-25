@@ -1,4 +1,4 @@
-/* ncc: -std=c17 */ // What C17 doesn't have, and C23 does.
+/* npkcee: -std=c17 */ // What C17 doesn't have, and C23 does.
 int f(...);                     //~ error SYN-044
 int g() { return 0; }
 int h(void) { return g(1, 2); }

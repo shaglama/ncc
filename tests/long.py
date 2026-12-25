@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Programs as other programs write them: thousands of cases, of `else if`, of terms, of things.
-ncc has to take them, get them right (each one's answer is 0) and not need a time that grows with
+npkcee has to take them, get them right (each one's answer is 0) and not need a time that grows with
 the square of their length.
 
     long.py [how many [seconds each]]
@@ -56,7 +56,7 @@ def main():
             path = f"{room}/{name}.c"
             open(path, "w").write(text)
             begin = time.time()
-            r = subprocess.run([f"{ROOT}/build/ncc", "-w", path, "-o", f"{room}/{name}"], capture_output=True, text=True)
+            r = subprocess.run([f"{ROOT}/build/npkcee", "-w", path, "-o", f"{room}/{name}"], capture_output=True, text=True)
             took = time.time() - begin
             if r.returncode != 0:
                 said = r.stderr[:300]

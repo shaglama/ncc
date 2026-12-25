@@ -1,4 +1,4 @@
-// ncc's own arithmetic on floating-point numbers, as functions from bits to bits, for
+// npkcee's own arithmetic on floating-point numbers, as functions from bits to bits, for
 // tests/proofs.py. The program itself does next to nothing: the functions are what's wanted.
 
 mod:softfloat_proofs;

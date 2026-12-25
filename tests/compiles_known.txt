@@ -56,7 +56,7 @@ pr42956
 pr77754-6
 pr82564
 
-# deeper, or larger, than ncc goes
+# deeper, or larger, than npkcee goes
 limits-pointer
 pr65680
 limits-declparen

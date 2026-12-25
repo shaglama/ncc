@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Random C programs: does what ncc makes of them do the same as Clang's and GCC's?
+"""Random C programs: does what npkcee makes of them do the same as Clang's and GCC's?
 
     tests/random_c.py [COUNT] [SEED] [-j N] [--keep DIR]
 
@@ -7,12 +7,12 @@ Each program works on globals, locals, arrays, records with bit-fields, pointers
 every kind of number, in loops, switches, gotos and calls, and prints a sum of it all
 now and then. Nothing it does is undefined, or left to the compiler where Clang and GCC
 choose otherwise: when those two disagree, that's a mistake in this file, and it's said.
-A program is built by Clang at -O1, by GCC at -O0, and by ncc at -O0 and -O2.
+A program is built by Clang at -O1, by GCC at -O0, and by npkcee at -O0 and -O2.
 """
 import argparse, concurrent.futures, os, random, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NCC = os.path.join(ROOT, "build", "ncc")
+NPKCEE = os.path.join(ROOT, "build", "npkcee")
 
 INTS = [("char", 8, True), ("signed char", 8, True), ("unsigned char", 8, False), ("short", 16, True), ("unsigned short", 16, False),
         ("int", 32, True), ("unsigned", 32, False), ("long", 64, True), ("unsigned long", 64, False), ("long long", 64, True),
@@ -506,20 +506,20 @@ def run(command, folder, seconds):
 
 
 def check(seed):
-    folder = tempfile.mkdtemp(prefix="ncc-random-")
+    folder = tempfile.mkdtemp(prefix="npkcee-random-")
     try:
         text = Gen(seed).program()
         with open(folder + "/p.c", "w") as f:
             f.write(text)
         answers = {}
-        for name, command in (("clang", ["clang-20", "-w", "-O1"]), ("gcc", ["gcc", "-w", "-O0"]), ("ncc -O0", [NCC, "-w", "-O0"]), ("ncc -O2", [NCC, "-w", "-O2"])):
+        for name, command in (("clang", ["clang-20", "-w", "-O1"]), ("gcc", ["gcc", "-w", "-O0"]), ("npkcee -O0", [NPKCEE, "-w", "-O0"]), ("npkcee -O2", [NPKCEE, "-w", "-O2"])):
             code, _, err = run(command + ["p.c", "-o", "p", "-lm"], folder, 60)
             if code != 0:
                 return seed, name + " doesn't compile it: " + err[:400], text
             answers[name] = run(["./p"], folder, 10)[:2]
             if name == "gcc" and answers["gcc"] != answers["clang"]:
                 return seed, "Clang and GCC disagree", text
-            if name.startswith("ncc") and answers[name] != answers["clang"]:
+            if name.startswith("npkcee") and answers[name] != answers["clang"]:
                 return seed, name + " is wrong", text
         return seed, None, text
     finally:

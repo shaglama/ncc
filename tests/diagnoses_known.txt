@@ -1,4 +1,4 @@
-# mistakes that GCC and Clang see and ncc doesn't
+# mistakes that GCC and Clang see and npkcee doesn't
 20051207-3
 attr-access-read-only
 attr-access-read-write
@@ -29,7 +29,7 @@ redecl-18
 utf-dflt
 utf-dflt2
 
-# only a mistake when -pedantic-errors or -Werror asks for it, which ncc mostly doesn't look at, or a wrong attribute
+# only a mistake when -pedantic-errors or -Werror asks for it, which npkcee mostly doesn't look at, or a wrong attribute
 20031223-1
 Wc90-c99-compat-8
 Wc99-c11-compat-6
@@ -204,7 +204,7 @@ vla-18
 vla-20
 vla-25
 
-# Clang takes these too: options that ncc and it don't have, -Werror, and mistakes that GCC alone looks for
+# Clang takes these too: options that npkcee and it don't have, -Werror, and mistakes that GCC alone looks for
 940510-1
 Walloc-size-larger-than-16
 Wattributes-10
@@ -309,7 +309,7 @@ sso-1
 sso-4
 strict-flex-array-1
 
-# ncc refuses these, and Clang doesn't
+# npkcee refuses these, and Clang doesn't
 O16384
 attr-alias-1
 attr-ifunc-1
@@ -347,7 +347,7 @@ simd-8
 stdint-width-2
 vla-21
 
-# ncc's own answer is another one
+# npkcee's own answer is another one
 bf-ms-layout-2
 bf-ms-layout-5
 builtin-dynamic-object-size-12

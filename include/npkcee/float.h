@@ -1,6 +1,6 @@
-/* ncc: what floating types are like. C17 7.7, C23 7.7. */
-#ifndef __NCC_FLOAT_H
-#define __NCC_FLOAT_H
+/* npkcee: what floating types are like. C17 7.7, C23 7.7. */
+#ifndef __NPKCEE_FLOAT_H
+#define __NPKCEE_FLOAT_H
 #define FLT_ROUNDS 1
 #define FLT_EVAL_METHOD __FLT_EVAL_METHOD__
 #define FLT_RADIX __FLT_RADIX__

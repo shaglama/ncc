@@ -1,5 +1,5 @@
 // Types of all kinds, and names that hide others, for gdb to print. There are few typedefs:
-// ncc doesn't tell a debugger their names, but where a type has no other.
+// npkcee doesn't tell a debugger their names, but where a type has no other.
 #include <stdatomic.h>
 #include <stdio.h>
 #include "shapes.h"

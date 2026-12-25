@@ -1,5 +1,5 @@
 // How a type was written, for a debugger: `uint8_t *` and not `unsigned char *`. To C they're
-// the same, and the rest of ncc only knows the second. So this is kept beside a type, and
+// the same, and the rest of npkcee only knows the second. So this is kept beside a type, and
 // only with -g: 0 means that it was written with C's own words.
 //
 // It says no more than where the names are. Lengths, qualifiers and everything else come from

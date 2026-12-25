@@ -59,7 +59,7 @@ def main():
             f.write("struct q { int a; } q; union u { int b; }; enum e { E }; struct other { int a; } o; void f(void) {\n")
             f.writelines(f"{{ {t}; o = x; }}\n" for t in types)
             f.write("}\n")
-        ours = said([f"{ROOT}/build/ncc", "-w", "-fsyntax-only", "-ferror-limit=0"], path, r'what\'s assigned can\'t go from "(.*)" to "struct other"')
+        ours = said([f"{ROOT}/build/npkcee", "-w", "-fsyntax-only", "-ferror-limit=0"], path, r'what\'s assigned can\'t go from "(.*)" to "struct other"')
         theirs = said(["clang-20", "-w", "-fsyntax-only", "-ferror-limit=0"], path, r"assigning to 'struct other' from incompatible type '(.*?)'(?: \(aka|$)")
     wrong = same = 0
     for i, t in enumerate(types):
@@ -71,7 +71,7 @@ def main():
             continue
         wrong += 1
         if wrong < 6:
-            print(f"{t}\n  ncc   {a}\n  Clang {b}")
+            print(f"{t}\n  npkcee   {a}\n  Clang {b}")
     print(f"{same + wrong} types of {count}: {wrong} written in another way")
     return wrong > 0 or same < count // 2
 

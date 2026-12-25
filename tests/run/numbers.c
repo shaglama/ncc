@@ -1,4 +1,4 @@
-/* ncc: -std=gnu17 */
+/* npkcee: -std=gnu17 */
 // How numbers are written, and what type each has.
 #include <stdio.h>
 #define T(x) _Generic((x), int: "int", unsigned: "unsigned", long: "long", unsigned long: "unsigned long", long long: "long long", \

@@ -1,4 +1,4 @@
-/* ncc: -w -std=gnu17 */
+/* npkcee: -w -std=gnu17 */
 // A name can have letters written as numbers, and is the same name as the one with the letters.
 #include <stdio.h>
 struct \u00C0 { int \u00C1; long é; };

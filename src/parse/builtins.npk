@@ -227,7 +227,7 @@ func:type_for = QT(Session->:s, uint8:c) never fails {
     }
 };
 
-// The library's function `name`, if ncc knows it.
+// The library's function `name`, if npkcee knows it.
 pub func:library_named = DeclId(Session->:s, SymId:name, Loc:loc) never fails {
     for (int64:i in 0i64...s.library.count) {
         if (raw sym_reads(s, name, s.library[i].name)) { pass raw library_function(s, s.library[i].builtin, loc); }
@@ -529,7 +529,7 @@ func:atomic_target = QT(Session->:s, List<ExprId>->:args, bool:any_type, Loc:loc
     int64:size = is (raw is_complete(s, ty)) : raw size_of(s, ty) : 0i64;
     bool:fits = size == 1i64 || size == 2i64 || size == 4i64 || size == 8i64 || size == 16i64;
     if (!fits || !(raw is_scalar(s, ty)) && !any_type || raw is_array(s, ty)) {
-        drop err(s, loc, TYP + 165i64, `ncc has no atomic work on a "&{raw type_text(s, ty)}"`);
+        drop err(s, loc, TYP + 165i64, `npkcee has no atomic work on a "&{raw type_text(s, ty)}"`);
         fail BadArguments;
     }
     pass ty;

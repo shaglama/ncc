@@ -1,6 +1,6 @@
 // Memory at an address that a vector can be at.
-#ifndef __NCC_MM_MALLOC_H
-#define __NCC_MM_MALLOC_H
+#ifndef __NPKCEE_MM_MALLOC_H
+#define __NPKCEE_MM_MALLOC_H
 
 #include <stdlib.h>
 

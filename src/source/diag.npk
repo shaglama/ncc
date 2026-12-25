@@ -1,6 +1,6 @@
 // Messages.
 //
-//   file.c:12:7: error: this is what's wrong [NCC-TYP-014]
+//   file.c:12:7: error: this is what's wrong [NPKCEE-TYP-014]
 //      12 |     int x = y;
 //         |             ^
 
@@ -55,8 +55,8 @@ func:write_message = NIL(Session->:s, Severity:severity, Loc:loc, int64:code, st
     string:kind = "error";
     if (severity == Severity.Warning) { kind = "warning"; }
     if (severity == Severity.Note) { kind = "note"; }
-    string:tail = is (code == 0i64) : "" : ` [NCC-&{raw subsystem_name(code)}-&{raw three_digits(code % 1000i64)}]`;
-    if (loc.v == 0i64) { pass relay nio_line(@s.err, `ncc: &{kind}: &{message}&{tail}`); }
+    string:tail = is (code == 0i64) : "" : ` [NPKCEE-&{raw subsystem_name(code)}-&{raw three_digits(code % 1000i64)}]`;
+    if (loc.v == 0i64) { pass relay nio_line(@s.err, `npkcee: &{kind}: &{message}&{tail}`); }
     Place:p = raw place_of(s, loc);
     if (severity != Severity.Note) { relay from_where(s, p.file, 0i64); }
     relay nio_line(@s.err, `&{raw name_of(s, p.name)}:&{p.line}:&{p.column}: &{kind}: &{message}&{tail}`);

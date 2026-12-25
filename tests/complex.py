@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Random sums with complex numbers: do ncc's and Clang's programs print the same bits?
+"""Random sums with complex numbers: do npkcee's and Clang's programs print the same bits?
 
     tests/complex.py [COUNT [SEED]]
 
@@ -8,7 +8,7 @@ on values that have infinities, NaNs and minus zeros among them. Both build them
 and at -O2. A NaN is a NaN, whatever its bits are.
 
 Whole imaginary numbers like `1i` only go with whole ones here: beside a `double` Clang takes
-the real number for a complex one, and a minus zero gets lost. ncc does as GCC does.
+the real number for a complex one, and a minus zero gets lost. npkcee does as GCC does.
 """
 import concurrent.futures, os, random, subprocess, sys, tempfile
 
@@ -80,17 +80,17 @@ def make(seed, count):
 
 def one(job):
     seed, count = job
-    with tempfile.TemporaryDirectory(prefix="ncc-complex-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="npkcee-complex-") as tmp:
         with open(tmp + "/a.c", "w") as f:
             f.write(make(seed, count))
         said = []
-        for k, c in enumerate([["clang-20", "-O0"], [ROOT + "/build/ncc", "-O0"], ["clang-20", "-O2"], [ROOT + "/build/ncc", "-O2"]]):
+        for k, c in enumerate([["clang-20", "-O0"], [ROOT + "/build/npkcee", "-O0"], ["clang-20", "-O2"], [ROOT + "/build/npkcee", "-O2"]]):
             r = subprocess.run([*c, "-w", tmp + "/a.c", "-o", f"{tmp}/{k}"], capture_output=True, text=True, timeout=120)
             if r.returncode:
                 return seed, [f"{c}: {r.stderr[:1500]}"]
             said.append(subprocess.run([f"{tmp}/{k}"], capture_output=True, text=True, timeout=20).stdout.split("\n"))
         lines = [x for x in open(tmp + "/a.c").read().split("\n") if "x = " in x]
-        return seed, [f"{lines[i]}\n   Clang     {a}\n   ncc       {b}\n   Clang -O2 {c}\n   ncc   -O2 {d}" for i, (a, b, c, d) in enumerate(zip(*said)) if a != b or c != d] + ([] if len(set(map(len, said))) == 1 else ["not as many lines"])
+        return seed, [f"{lines[i]}\n   Clang     {a}\n   npkcee       {b}\n   Clang -O2 {c}\n   npkcee   -O2 {d}" for i, (a, b, c, d) in enumerate(zip(*said)) if a != b or c != d] + ([] if len(set(map(len, said))) == 1 else ["not as many lines"])
 
 
 def main():

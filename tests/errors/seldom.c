@@ -1,4 +1,4 @@
-/* ncc: -std=gnu17 */
+/* npkcee: -std=gnu17 */
 // What nothing else here asks for.
 #define TEXT(x) #x
 const char *s = TEXT(\);          //~ warning PP-034

@@ -1,4 +1,4 @@
-/* ncc: -std=gnu89 */
+/* npkcee: -std=gnu89 */
 /* GNU's old inline: a plain one is for everybody, and an extern one is for nobody else.
    `isn't here` is what the library's abs would be if this one weren't used. */
 #include <stdio.h>

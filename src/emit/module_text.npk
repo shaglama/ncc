@@ -330,6 +330,6 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         }
         relay nio_put(out, whole);
     }
-    relay nio_put(out, "\n" + `!llvm.module.flags = !{&{list}}` + "\n" + `!llvm.ident = !{!4}` + "\n" + `&{flags}!4 = !{!"ncc"}` + "\n");
+    relay nio_put(out, "\n" + `!llvm.module.flags = !{&{list}}` + "\n" + `!llvm.ident = !{!4}` + "\n" + `&{flags}!4 = !{!"npkcee"}` + "\n");
     pass NIL;
 };

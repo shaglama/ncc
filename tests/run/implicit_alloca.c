@@ -1,4 +1,4 @@
-/* ncc: -std=gnu89 */
+/* npkcee: -std=gnu89 */
 /* alloca by its own name, declared by nobody, and by <stdlib.h>. */
 int printf(const char *, ...);
 int own(n) { int *p = alloca(n * sizeof(int)), i, s = 0; for (i = 0; i < n; i++) p[i] = i; while (n--) s += p[n]; return s; }

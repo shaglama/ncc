@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""How far may a thing in memory be out of step? ncc has to promise LLVM no more than is true.
+"""How far may a thing in memory be out of step? npkcee has to promise LLVM no more than is true.
 
     tests/aligned.py [COUNT [SEED]]
 
@@ -7,8 +7,8 @@ A load that's said to be aligned to 16 can be turned into an instruction that fa
 isn't, so a promise that's too big is a mistake that may not show for years. This makes COUNT
 random places (2,000 if not said) - members of packed and aligned structs, in arrays in
 structs, through pointers and through sums with pointers - copies structs to and from more
-of them, and compares what ncc says of each with what Clang says. Where Clang promises less, ncc is wrong. Where ncc promises less that's
-only counted: for `*(packed.array + i)` Clang believes the pointer's type, and ncc what it's of.
+of them, and compares what npkcee says of each with what Clang says. Where Clang promises less, npkcee is wrong. Where npkcee promises less that's
+only counted: for `*(packed.array + i)` Clang believes the pointer's type, and npkcee what it's of.
 LESS=1 in the environment shows some of those.
 """
 import os, random, re, subprocess, sys, tempfile
@@ -71,7 +71,7 @@ def loads(ir):
 def main():
     count, seed = int(sys.argv[1]) if len(sys.argv) > 1 else 2000, int(sys.argv[2]) if len(sys.argv) > 2 else 1
     r, bad, seen, less = random.Random(seed), 0, 0, 0
-    with tempfile.TemporaryDirectory(prefix="ncc-aligned-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="npkcee-aligned-") as tmp:
         while seen < count:
             made = []
             for _ in range(8):
@@ -92,7 +92,7 @@ def main():
                     outer = f"{at} l; use0(&l);" if re.search(r"\bl\.", text) else ""
                     f.write(f"void w{k}({at} *p, long i, {t} *q) {{ {outer} {text} = *q; }}\nvoid r{k}({at} *p, long i, {t} *q) {{ {outer} *q = {text}; }}\n")
             said, whole = [], []
-            for c in (ROOT + "/build/ncc", "clang-20"):
+            for c in (ROOT + "/build/npkcee", "clang-20"):
                 out = subprocess.run([c, "-w", "-O0", "-S", "-emit-llvm", tmp + "/a.c", "-o", "-"], capture_output=True, text=True, timeout=60)
                 if out.returncode:
                     sys.exit(f"{c}: {out.stderr[:2000]}")
@@ -105,19 +105,19 @@ def main():
                     if ours is None or theirs is None or ours[0] > theirs[0] or ours[1] > theirs[1]:
                         bad += 1
                         if bad < 8:
-                            print(f"{text} ({t}, p points to {at}), {'written' if way == 'w' else 'read'}: ncc says {ours}, Clang {theirs}\n   " + "\n   ".join(m[1] for m in made))
+                            print(f"{text} ({t}, p points to {at}), {'written' if way == 'w' else 'read'}: npkcee says {ours}, Clang {theirs}\n   " + "\n   ".join(m[1] for m in made))
             for k, (text, t, at) in enumerate(places):
                 ours, theirs = said[0].get(f"f{k}"), said[1].get(f"f{k}")
                 seen += 1
                 if ours is None or theirs is None or ours > theirs:
                     bad += 1
                     if bad < 8:
-                        print(f"{text} ({t}, p points to {at}): ncc says {ours}, Clang {theirs}\n   " + "\n   ".join(m[1] for m in made))
+                        print(f"{text} ({t}, p points to {at}): npkcee says {ours}, Clang {theirs}\n   " + "\n   ".join(m[1] for m in made))
                 if ours and theirs and ours < theirs:
                     less += 1
                     if os.environ.get("LESS") and less < 12:
-                        print(f"{text} ({t}): ncc {ours}, Clang {theirs}")
-    print(f"{seen} places: ncc promises more than Clang of {bad}, and less of {less}")
+                        print(f"{text} ({t}): npkcee {ours}, Clang {theirs}")
+    print(f"{seen} places: npkcee promises more than Clang of {bad}, and less of {less}")
     return bad > 0
 
 

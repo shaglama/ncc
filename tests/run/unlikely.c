@@ -1,4 +1,4 @@
-/* ncc: -std=gnu17 */
+/* npkcee: -std=gnu17 */
 // What GCC's own compile-only tests found, made into programs that run.
 #include <stdio.h>
 #include <string.h>

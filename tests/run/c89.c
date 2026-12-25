@@ -1,4 +1,4 @@
-/* ncc: -w -std=c89 */
+/* npkcee: -w -std=c89 */
 /* C89 had no blocks but those in braces: what a condition declares goes on after it. */
 #include <stdio.h>
 struct S { char c; };

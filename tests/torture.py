@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""GCC's own torture tests, which scripts/suites.sh fetches: ncc's programs have to return 0.
+"""GCC's own torture tests, which scripts/suites.sh fetches: npkcee's programs have to return 0.
 
     tests/torture.py [-j N] [--with=OPTIONS] [PART]      PART k/n: only every n-th test, from the k-th
 
-tests/torture_known.txt names the ones ncc isn't expected to pass, with the reason.
+tests/torture_known.txt names the ones npkcee isn't expected to pass, with the reason.
 Any other that fails is a mistake, and so is one of those that passes: the list has to be right.
 """
 import argparse, concurrent.futures, glob, os, sys
@@ -18,7 +18,7 @@ TESTS = ROOT + "/build/suites/gcc-tests/gcc/testsuite/gcc.c-torture/execute"
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("-j", type=int, default=os.cpu_count())
-    p.add_argument("--with", dest="options", default="", help="more options for ncc, as in --with=-g")
+    p.add_argument("--with", dest="options", default="", help="more options for npkcee, as in --with=-g")
     p.add_argument("part", nargs="?", default="1/1")
     a = p.parse_args()
     k, n = map(int, a.part.split("/"))

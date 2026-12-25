@@ -1,4 +1,4 @@
-/* ncc: -std=c23 */ // Numbers, characters and strings that aren't right.
+/* npkcee: -std=c23 */ // Numbers, characters and strings that aren't right.
 int a = 08;                     //~ error LEX-040
 int b = 0x;                     //~ error LEX-040
 int c = 1.5.2;                  //~ error LEX-040

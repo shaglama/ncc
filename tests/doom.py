@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DOOM, built by ncc and by Clang: do both draw the same pictures?
+"""DOOM, built by npkcee and by Clang: do both draw the same pictures?
 
     tests/doom.py [FRAMES] [--other COMPILER] [--keep FOLDER]
 
@@ -7,7 +7,7 @@ It's doomgeneric with Freedoom's data, which scripts/suites.sh fetches, and with
 tests/doom/headless.c for a screen, a clock and a keyboard. The title and its three
 recorded games are played, and then some levels with keys that a small generator
 presses. Every picture has to be the same, and there are FRAMES of each (3,000 if
-not said). --keep puts every 100th picture of ncc's in a folder, as .ppm.
+not said). --keep puts every 100th picture of npkcee's in a folder, as .ppm.
 
 Where one picture melts into the next, what this DOOM draws depends on where its memory
 is, whoever compiled it: two runs of the same program by Clang aren't the same there. So
@@ -62,12 +62,12 @@ def main():
     if not os.path.exists(WAD) or not os.path.isdir(SRC):
         print("no DOOM here: scripts/suites.sh fetches it")
         return 0
-    tmp, bad = tempfile.mkdtemp(prefix="ncc-doom-"), 0
+    tmp, bad = tempfile.mkdtemp(prefix="npkcee-doom-"), 0
     try:
-        count = build(tmp, "ncc", ROOT + "/build/ncc")
+        count = build(tmp, "npkcee", ROOT + "/build/npkcee")
         build(tmp, "other", a.other)
         for game in GAMES:
-            code, ours, took = play(tmp, "ncc", game, a.frames, os.path.abspath(a.keep) if a.keep else None)
+            code, ours, took = play(tmp, "npkcee", game, a.frames, os.path.abspath(a.keep) if a.keep else None)
             code2, theirs, took2 = play(tmp, "other", game, a.frames, None)
             differ = [i for i, (x, y) in enumerate(zip(ours, theirs)) if x != y]
             fine = code == code2 == 0 and len(ours) == len(theirs) == a.frames and not differ
@@ -76,7 +76,7 @@ def main():
                   + ("the same as the other's" if fine else f"status {code} and {code2}, {len(theirs)} of the other's, {len(differ)} differ, the first {differ[:1]}") + f" ({took:.1f} s and {took2:.1f} s)")
     finally:
         shutil.rmtree(tmp)
-    print(f"DOOM, {count} files by ncc and by {a.other}: {len(GAMES)} games, {bad} wrong")
+    print(f"DOOM, {count} files by npkcee and by {a.other}: {len(GAMES)} games, {bad} wrong")
     return bad > 0
 
 

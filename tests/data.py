@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What variables hold before the program starts: the bytes in ncc's object file, against Clang's.
+"""What variables hold before the program starts: the bytes in npkcee's object file, against Clang's.
 
     tests/data.py [COUNT [SEED]] [-j N] [--keep DIR]
 
@@ -11,7 +11,7 @@ same addresses in it.
 import argparse, concurrent.futures, os, random, shutil, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NCC = ROOT + "/build/ncc"
+NPKCEE = ROOT + "/build/npkcee"
 WHOLE = ["char", "signed char", "unsigned char", "short", "unsigned short", "int", "unsigned", "long", "unsigned long", "long long", "_Bool", "enum Colour"]
 BITS = {"char": 8, "signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16, "int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "long long": 64, "_Bool": 1, "enum Colour": 31}
 
@@ -184,15 +184,15 @@ def one(seed, keep):
         r = subprocess.run(["clang-20", "-w", "-c", path, "-o", tmp + "/c.o"], capture_output=True, text=True)
         if r.returncode:
             return f"seed {seed}: Clang refuses it: {r.stderr[:300]}", False
-        r = subprocess.run([NCC, "-w", "-c", path, "-o", tmp + "/n.o"], capture_output=True, text=True)
+        r = subprocess.run([NPKCEE, "-w", "-c", path, "-o", tmp + "/n.o"], capture_output=True, text=True)
         why = ""
         if r.returncode:
-            why = "ncc refuses it: " + (r.stderr + r.stdout)[:300]
+            why = "npkcee refuses it: " + (r.stderr + r.stdout)[:300]
         else:
             mine, theirs = objects(tmp + "/n.o"), objects(tmp + "/c.o")
             for name in sorted(theirs):
                 if mine.get(name) != theirs[name]:
-                    why = f"{name}:\n  ncc   {str(mine.get(name))[:400]}\n  Clang {str(theirs[name])[:400]}"
+                    why = f"{name}:\n  npkcee   {str(mine.get(name))[:400]}\n  Clang {str(theirs[name])[:400]}"
                     break
         if why and keep:
             os.makedirs(keep, exist_ok=True)

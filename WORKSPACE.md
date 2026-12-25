@@ -1,6 +1,6 @@
 # Workspace
 
-What ncc is built with, and what was found out about building it.
+What npkcee is built with, and what was found out about building it.
 
 ## Pins
 
@@ -12,9 +12,9 @@ What ncc is built with, and what was found out about building it.
 | LLVM | 20.1.8 (`llc`, `opt`, `ld.lld`) |
 | Z3 | 4.16.0, for the proofs only |
 
-`scripts/toolchain.sh` fetches and builds the compiler into `.nitpick/`, about a minute, once. The libraries ncc uses (`nio`, `nfs`, `nproc`) are read from there, at the same commit, so there are no copies of them here. An upgrade of the pin is a commit of its own, with every gate run again.
+`scripts/toolchain.sh` fetches and builds the compiler into `.nitpick/`, about a minute, once. The libraries npkcee uses (`nio`, `nfs`, `nproc`) are read from there, at the same commit, so there are no copies of them here. An upgrade of the pin is a commit of its own, with every gate run again.
 
-## npkg can't build ncc yet
+## npkg can't build npkcee yet
 
 Tried on the seed on 2026-12-25, with `npkg` built from the pinned commit:
 

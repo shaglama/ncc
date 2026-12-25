@@ -1,4 +1,4 @@
-/* ncc: -w */
+/* npkcee: -w */
 // Designators that go into what has a value already: a string keeps the rest of itself (DR 253).
 #include <stdio.h>
 #include <wchar.h>

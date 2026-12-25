@@ -1,6 +1,6 @@
-/* ncc: atomics. C17 7.17. */
-#ifndef __NCC_STDATOMIC_H
-#define __NCC_STDATOMIC_H
+/* npkcee: atomics. C17 7.17. */
+#ifndef __NPKCEE_STDATOMIC_H
+#define __NPKCEE_STDATOMIC_H
 #include <stddef.h>
 #include <stdint.h>
 #define ATOMIC_BOOL_LOCK_FREE __GCC_ATOMIC_BOOL_LOCK_FREE
@@ -67,22 +67,22 @@ typedef _Atomic __PTRDIFF_TYPE__ atomic_ptrdiff_t;
 typedef _Atomic __INTMAX_TYPE__ atomic_intmax_t;
 typedef _Atomic __UINTMAX_TYPE__ atomic_uintmax_t;
 /* What's in *object, which can be a struct: the type without _Atomic. */
-#define __ncc_atomic_value(object) __typeof__((void)0, *(object))
+#define __npkcee_atomic_value(object) __typeof__((void)0, *(object))
 #define atomic_store_explicit(object, desired, order) \
-    __extension__({ __ncc_atomic_value(object) __ncc_new = (desired); __atomic_store(object, &__ncc_new, order); })
+    __extension__({ __npkcee_atomic_value(object) __npkcee_new = (desired); __atomic_store(object, &__npkcee_new, order); })
 #define atomic_store(object, desired) atomic_store_explicit(object, desired, __ATOMIC_SEQ_CST)
 #define atomic_load_explicit(object, order) \
-    __extension__({ __ncc_atomic_value(object) __ncc_old; __atomic_load(object, &__ncc_old, order); __ncc_old; })
+    __extension__({ __npkcee_atomic_value(object) __npkcee_old; __atomic_load(object, &__npkcee_old, order); __npkcee_old; })
 #define atomic_load(object) atomic_load_explicit(object, __ATOMIC_SEQ_CST)
 #define atomic_exchange_explicit(object, desired, order) \
-    __extension__({ __ncc_atomic_value(object) __ncc_new = (desired), __ncc_old; __atomic_exchange(object, &__ncc_new, &__ncc_old, order); __ncc_old; })
+    __extension__({ __npkcee_atomic_value(object) __npkcee_new = (desired), __npkcee_old; __atomic_exchange(object, &__npkcee_new, &__npkcee_old, order); __npkcee_old; })
 #define atomic_exchange(object, desired) atomic_exchange_explicit(object, desired, __ATOMIC_SEQ_CST)
 #define atomic_compare_exchange_strong_explicit(object, expected, desired, yes, no) \
-    __extension__({ __ncc_atomic_value(object) __ncc_new = (desired); __atomic_compare_exchange(object, expected, &__ncc_new, 0, yes, no); })
+    __extension__({ __npkcee_atomic_value(object) __npkcee_new = (desired); __atomic_compare_exchange(object, expected, &__npkcee_new, 0, yes, no); })
 #define atomic_compare_exchange_strong(object, expected, desired) \
     atomic_compare_exchange_strong_explicit(object, expected, desired, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)
 #define atomic_compare_exchange_weak_explicit(object, expected, desired, yes, no) \
-    __extension__({ __ncc_atomic_value(object) __ncc_new = (desired); __atomic_compare_exchange(object, expected, &__ncc_new, 1, yes, no); })
+    __extension__({ __npkcee_atomic_value(object) __npkcee_new = (desired); __atomic_compare_exchange(object, expected, &__npkcee_new, 1, yes, no); })
 #define atomic_compare_exchange_weak(object, expected, desired) \
     atomic_compare_exchange_weak_explicit(object, expected, desired, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)
 #define atomic_fetch_add_explicit(object, operand, order) __atomic_fetch_add(object, operand, order)

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""What a debugger sees of a program that ncc compiled with -g.
+"""What a debugger sees of a program that npkcee compiled with -g.
 
     tests/debug.py
 
-For each tests/debug/NAME.c, gdb runs NAME.gdb on the program from ncc and on the one from
+For each tests/debug/NAME.c, gdb runs NAME.gdb on the program from npkcee and on the one from
 Clang, both at -O0. All that gdb says has to be the same, but for addresses and the
 compiler's name. Then every program of tests/run and tests/debug is compiled with -g at
 -O0 and -O2: LLVM's checker has to find nothing wrong with the DWARF.
@@ -11,7 +11,7 @@ compiler's name. Then every program of tests/run and tests/debug is compiled wit
 import concurrent.futures, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NCC = os.path.join(HERE, "..", "build", "ncc")
+NPKCEE = os.path.join(HERE, "..", "build", "npkcee")
 
 
 def run(words, **more):
@@ -33,21 +33,21 @@ def talk(tmp, compiler, source, script):
 def one_talk(tmp, name):
     source = os.path.join(HERE, "debug", name + ".c")
     script = os.path.join(HERE, "debug", name + ".gdb")
-    mine, theirs = (talk(tmp, c, source, script) for c in (NCC, "clang-20"))
+    mine, theirs = (talk(tmp, c, source, script) for c in (NPKCEE, "clang-20"))
     if "Error in sourced command file" in theirs or theirs.count("\n") < 5:
         return f"{name}: gdb's own script doesn't work: {theirs[-200:]}"
     if mine == theirs:
         return ""
     a, b = mine.split("\n"), theirs.split("\n")
     at = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
-    return f"{name}, line {at + 1} of what gdb says:\n    ncc:   {a[at:at + 2]}\n    Clang: {b[at:at + 2]}"
+    return f"{name}, line {at + 1} of what gdb says:\n    npkcee:   {a[at:at + 2]}\n    Clang: {b[at:at + 2]}"
 
 
 def one_check(tmp, source, level):
     out = os.path.join(tmp, os.path.basename(source)[:-2] + level + ".o")
     with open(source) as f:
-        options = re.findall(r"/\* ncc: (.*?) \*/", f.readline())
-    r = run([NCC, "-g", level, "-w", "-c", source, "-o", out] + " ".join(options).split())
+        options = re.findall(r"/\* npkcee: (.*?) \*/", f.readline())
+    r = run([NPKCEE, "-g", level, "-w", "-c", source, "-o", out] + " ".join(options).split())
     if r.returncode:
         return f"{source} {level}: doesn't compile: {r.stdout[:300]}"
     r = run(["llvm-dwarfdump-20", "--verify", out])

@@ -1,4 +1,4 @@
-/* ncc: -w -std=c17 */
+/* npkcee: -w -std=c17 */
 // What the fourth round of planted mistakes got past the other tests with.
 #include <stdio.h>
 #include <string.h>

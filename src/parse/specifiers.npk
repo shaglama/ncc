@@ -500,7 +500,7 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
                 Loc:loc = s.tok.loc;
                 w.bits = relay constant_value(s, "a _BitInt's width");
                 if (w.bits < 1i64 || w.bits > 64i64) {
-                    drop err(s, loc, SYN + 12i64, "ncc's _BitInt has from 1 to 64 bits");
+                    drop err(s, loc, SYN + 12i64, "npkcee's _BitInt has from 1 to 64 bits");
                     w.bits = 32i64;
                 }
                 relay expect(s, Tok.RParen, `")"`);
@@ -508,8 +508,8 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
                 continue;
             },
             (Tok.KwComplex) { w.cplx = true; worded = true; },
-            (Tok.KwImaginary) { relay wrong(s, 13i64, "ncc has no imaginary types: a _Complex has both parts"); },
-            (Tok.KwFloat128) { relay wrong(s, 14i64, "ncc has no __float128"); },
+            (Tok.KwImaginary) { relay wrong(s, 13i64, "npkcee has no imaginary types: a _Complex has both parts"); },
+            (Tok.KwFloat128) { relay wrong(s, 14i64, "npkcee has no __float128"); },
             (Tok.KwStruct, Tok.KwUnion, Tok.KwEnum, Tok.KwTypeof, Tok.KwTypeofUnqual, Tok.KwAutoType) {
                 if (worded || p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
                 if (t.kind == Tok.KwAutoType) { p.infer = true; drop advance(s); worded = true; continue; }
@@ -562,7 +562,7 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
     }
     p.ty = raw qualified(s, p.ty, q);
     if ((q & Q_ATOMIC) != 0i64 && !(raw is_scalar(s, p.ty)) && !(raw is_bad(p.ty)) && !(raw atomic_record(s, p.ty))) {
-        drop err(s, p.loc, SYN + 16i64, `ncc's _Atomic is for numbers, pointers, and structs of 1, 2, 4, 8 or 16 bytes. This is a "&{raw type_text(s, raw unqual(p.ty))}"`);
+        drop err(s, p.loc, SYN + 16i64, `npkcee's _Atomic is for numbers, pointers, and structs of 1, 2, 4, 8 or 16 bytes. This is a "&{raw type_text(s, raw unqual(p.ty))}"`);
     }
     pass p;
 };

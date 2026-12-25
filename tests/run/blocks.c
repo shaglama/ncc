@@ -1,4 +1,4 @@
-/* ncc: -w */
+/* npkcee: -w */
 // C99 makes a block of what an `if` or a loop has in it, and sizeof and typeof work out what they're
 // given when its size depends on a variable.
 #include <stdio.h>

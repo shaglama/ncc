@@ -3,16 +3,16 @@
 
     tests/lines.py [-j N] [-v]
 
-tests/lines/taken.txt has right ones and wrong ones: ncc has to take what both of the others take, and to
-refuse what both refuse. tests/lines/values.txt has variables with what they start with: ncc's have to have
+tests/lines/taken.txt has right ones and wrong ones: npkcee has to take what both of the others take, and to
+refuse what both refuse. tests/lines/values.txt has variables with what they start with: npkcee's have to have
 the same bytes as Clang's or GCC's. ⏎ is a new line.
 
-A line that ends in `//! why` goes another way in ncc on purpose, or for now. -v shows where the others differ.
+A line that ends in `//! why` goes another way in npkcee on purpose, or for now. -v shows where the others differ.
 """
 import argparse, concurrent.futures, os, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-COMPILERS = [ROOT + "/build/ncc", "clang", "gcc"]
+COMPILERS = [ROOT + "/build/npkcee", "clang", "gcc"]
 
 
 def objects(path):
@@ -60,7 +60,7 @@ def main():
             if line.strip():
                 jobs.append((line.rstrip("\n").replace("⏎", "\n") + "\n", standard, values))
     wrong = 0
-    with tempfile.TemporaryDirectory(prefix="ncc-lines-") as folder, concurrent.futures.ThreadPoolExecutor(a.j) as pool:
+    with tempfile.TemporaryDirectory(prefix="npkcee-lines-") as folder, concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         def one(k):
             return [compiled(c, *jobs[k], folder, k) for c in COMPILERS]
         for (text, _, values), (mine, clang, gcc) in zip(jobs, pool.map(one, range(len(jobs)))):
@@ -68,7 +68,7 @@ def main():
             fits = mine in (clang, gcc)
             if fits == bool(why):
                 wrong += 1
-                print(line.strip() + ("\n    is as it should be, though it says otherwise" if fits else f"\n    ncc: {mine}\n    clang: {clang}\n    gcc: {gcc}"))
+                print(line.strip() + ("\n    is as it should be, though it says otherwise" if fits else f"\n    npkcee: {mine}\n    clang: {clang}\n    gcc: {gcc}"))
             elif a.v and clang != gcc:
                 print(f"{line.strip()}\n    clang: {clang}\n    gcc: {gcc}")
     print(f"{len(jobs)} programs of one line, {wrong} wrong")

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""ncc's <xmmintrin.h> and <emmintrin.h> against Clang's: does everything in them give the same?
+"""npkcee's <xmmintrin.h> and <emmintrin.h> against Clang's: does everything in them give the same?
 
     tests/sse.py [ROUNDS] [SEED]
 
-What's tried is read from ncc's own headers: each function, and each macro that takes a vector,
+What's tried is read from npkcee's own headers: each function, and each macro that takes a vector,
 with random bits, and with the numbers where things change: infinities, zeros of both kinds, NaNs,
 the largest and the smallest. A number that has to be a constant is tried with all that differ.
 """
@@ -39,15 +39,15 @@ def bits(r):
 
 def found():
     for h in ("xmmintrin.h", "emmintrin.h"):
-        text = open(f"{ROOT}/include/ncc/{h}").read()
-        for ret, name, args in re.findall(r"^__NCC_SSE (.*?) ?_mm_(\w+)\((.*?)\) \{", text, re.M):
+        text = open(f"{ROOT}/include/npkcee/{h}").read()
+        for ret, name, args in re.findall(r"^__NPKCEE_SSE (.*?) ?_mm_(\w+)\((.*?)\) \{", text, re.M):
             if name not in NOT_THESE:
                 yield ret.strip(), name, [] if args == "void" else [re.sub(r"__\w+$", "", a.strip()).strip() for a in args.split(",")]
 
 
 def program(r, rounds):
     out = ["#include <emmintrin.h>", "#include <stdio.h>", "#include <string.h>",
-           "#if defined __clang__ && !defined __NCC__          // GCC's names",
+           "#if defined __clang__ && !defined __NPKCEE__          // GCC's names",
            *(f"#define _mm_{n} _mm_{n.replace('si64x', 'si64')}" for _, n, _ in found() if "si64x" in n), "#endif", "_Alignas(16) unsigned char data[] = {"]
     for _ in range(BLOCKS):
         out.append(",".join(map(str, bits(r))) + ",")
@@ -104,7 +104,7 @@ def main():
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     with tempfile.TemporaryDirectory() as tmp:
         open(tmp + "/a.c", "w").write(program(r, rounds))
-        ways = ((ROOT + "/build/ncc", "-O0"), (ROOT + "/build/ncc", "-O2"), ("clang-20", "-O0"))
+        ways = ((ROOT + "/build/npkcee", "-O0"), (ROOT + "/build/npkcee", "-O2"), ("clang-20", "-O0"))
         started = [subprocess.Popen([*cc, "-w", "-ffp-contract=off", "a.c", "-o", f"a{i}"], cwd=tmp, stderr=subprocess.PIPE, text=True) for i, cc in enumerate(ways)]
         said = []
         for i, p in enumerate(started):

@@ -1,5 +1,5 @@
-/* ncc: -std=gnu2x */
-// One thing of each kind that a mistake in ncc could hide behind.
+/* npkcee: -std=gnu2x */
+// One thing of each kind that a mistake in npkcee could hide behind.
 #include <stddef.h>
 #include <stdio.h>
 struct a { char c; int b : 3 __attribute__((aligned(8))); char d; }; struct b { char c; short b : 9 __attribute__((aligned(4))); int e : 20; };

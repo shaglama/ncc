@@ -1,4 +1,4 @@
-// Names that mean something to ncc outside of C's keywords: directives, pragmas,
+// Names that mean something to npkcee outside of C's keywords: directives, pragmas,
 // attributes and built-in functions. The spelling decides, and where the name stands
 // says which of its meanings counts.
 
@@ -22,7 +22,7 @@ pub enum:Word = {
     ReturnsTwice; Cleanup; VectorSize; Mode; Common; NoCommon; AlwaysInline; NoInline; GnuInline;
     TransparentUnion; MayAlias; TlsModel; Const; Fallthrough; Deprecated; Nodiscard; MaybeUnused;
     Artificial; WeakImport;
-    KnownAttribute;     // one that ncc takes and does nothing with
+    KnownAttribute;     // one that npkcee takes and does nothing with
     // clobbers of an asm
     Memory; Cc;
 };

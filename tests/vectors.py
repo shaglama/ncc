@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Random work with vectors: do ncc's and Clang's programs print the same?
+"""Random work with vectors: do npkcee's and Clang's programs print the same?
 
     tests/vectors.py [COUNT [SEED]] [--other gcc]
 
@@ -159,15 +159,15 @@ class Maker:
 
 def one(job):
     seed, count, other = job
-    with tempfile.TemporaryDirectory(prefix="ncc-vectors-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="npkcee-vectors-") as tmp:
         text = Maker(seed).program(count)
         with open(tmp + "/a.c", "w") as f:
             f.write(text)
         with open(tmp + "/s.c", "w") as f:
             f.write(Maker(seed).shuffles(40))
         said = []
-        ncc = ROOT + "/build/ncc"
-        for k, c in enumerate([[other, "-O0"], [ncc, "-O0"], [other, "-O2", "-ffp-contract=off"], [ncc, "-O2"]]):
+        npkcee = ROOT + "/build/npkcee"
+        for k, c in enumerate([[other, "-O0"], [npkcee, "-O0"], [other, "-O2", "-ffp-contract=off"], [npkcee, "-O2"]]):
             r = subprocess.run([*c, "-w", tmp + "/a.c", "-o", f"{tmp}/{k}"], capture_output=True, text=True, timeout=300)
             if r.returncode:
                 return seed, [f"{c}: {r.stderr[:1500]}"]
@@ -175,11 +175,11 @@ def one(job):
             said.append(r.stdout.split("\n") + [f"exit {r.returncode}"])
         bad = []
         for level in ("-O0", "-O2"):
-            r = subprocess.run([ncc, level, "-w", tmp + "/s.c", "-o", tmp + "/s"], capture_output=True, text=True, timeout=300)
+            r = subprocess.run([npkcee, level, "-w", tmp + "/s.c", "-o", tmp + "/s"], capture_output=True, text=True, timeout=300)
             if r.returncode or subprocess.run([tmp + "/s"], capture_output=True).returncode:
                 bad.append(f"__builtin_shuffle at {level}: {r.stderr[:500]}")
         lines = [x for x in text.split("\n") if x.startswith("    { v_")] + ["the end"] * 2
-        bad += [f"{lines[i]}\n   {other}      {a}\n   ncc       {b}\n   {other} -O2  {c}\n   ncc   -O2 {d}" for i, (a, b, c, d) in enumerate(zip(*said)) if a != b or c != d]
+        bad += [f"{lines[i]}\n   {other}      {a}\n   npkcee       {b}\n   {other} -O2  {c}\n   npkcee   -O2 {d}" for i, (a, b, c, d) in enumerate(zip(*said)) if a != b or c != d]
         return seed, bad + ([] if len(set(map(len, said))) == 1 else ["not as many lines"])
 
 

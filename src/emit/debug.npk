@@ -440,7 +440,7 @@ pub func:unit_text = string(Session->:s) never fails {
     drop finish_types(s);
     SymId:main = s.files[s.main_file.i].name;
     int64:file = raw file_node(s, main);
-    string:t = `!llvm.dbg.cu = !{!&{UNIT}}` + "\n" + `!&{UNIT} = distinct !DICompileUnit(language: DW_LANG_C11, file: !&{file}, producer: "ncc", isOptimized: &{is (s.opt.optimize) : "true" : "false"}, runtimeVersion: 0, emissionKind: FullDebug, globals: !&{VARIABLES}, splitDebugInlining: false, nameTableKind: None)` + "\n";
+    string:t = `!llvm.dbg.cu = !{!&{UNIT}}` + "\n" + `!&{UNIT} = distinct !DICompileUnit(language: DW_LANG_C11, file: !&{file}, producer: "npkcee", isOptimized: &{is (s.opt.optimize) : "true" : "false"}, runtimeVersion: 0, emissionKind: FullDebug, globals: !&{VARIABLES}, splitDebugInlining: false, nameTableKind: None)` + "\n";
     drop put_list(s, VARIABLES, @s.dbg.variables, true);
     pass t;
 };

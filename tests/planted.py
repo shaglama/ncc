@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Mistakes put into ncc on purpose, one at a time, to see whether the tests notice.
+"""Mistakes put into npkcee on purpose, one at a time, to see whether the tests notice.
 
     tests/planted.py [COUNT [SEED]] [-j N] [--in FILE] [--only FILE:LINE] [--log FILE]
 
 Each one is a small change somewhere in src/: a `<` that becomes `<=`, a number that's one
-more, an `&&` that's an `||`, a condition turned round, a step left out. ncc is built with
+more, an `&&` that's an `||`, a condition turned round, a step left out. npkcee is built with
 it, and the tests run until one fails. A change that no test notices is printed: either the
 tests have a gap, or the change makes no difference to anybody.
 """
@@ -89,7 +89,7 @@ def make_room(tmp, k):
         shutil.copytree(f"{ROOT}/{d}", f"{room}/{d}", ignore=shutil.ignore_patterns("__pycache__"))
     os.symlink(ROOT + "/.nitpick", room + "/.nitpick")
     os.symlink(ROOT + "/build/suites", room + "/build/suites")
-    shutil.copy(ROOT + "/build/ncc", room + "/build/ncc")
+    shutil.copy(ROOT + "/build/npkcee", room + "/build/npkcee")
     return room
 
 
@@ -105,8 +105,8 @@ def run(command, room, limit):
 
 
 def build(room):
-    return run("ulimit -v 12000000; .nitpick/build/npkc src/ncc_core.npk -o build/c.ll --extra-picky=no-wildx && llc-20 -O1 -filetype=obj -relocation-model=static build/c.ll -o build/c.o"
-               " && ld.lld-20 -static -o build/ncc_core build/c.o .nitpick/build/npkrt.o", room, 200)
+    return run("ulimit -v 12000000; .nitpick/build/npkc src/npkcee_core.npk -o build/c.ll --extra-picky=no-wildx && llc-20 -O1 -filetype=obj -relocation-model=static build/c.ll -o build/c.o"
+               " && ld.lld-20 -static -o build/npkcee_core build/c.o .nitpick/build/npkrt.o", room, 200)
 
 
 def one(rooms, where):
@@ -149,11 +149,11 @@ def main():
     p.add_argument("--in", dest="only", default="")
     p.add_argument("--log")
     a = p.parse_args()
-    everything = [(os.path.relpath(f, ROOT), s) for f in sorted(glob.glob(ROOT + "/src/**/*.npk", recursive=True)) if not f.endswith("src/ncc.npk") and a.only in f for s in sites(f)]
+    everything = [(os.path.relpath(f, ROOT), s) for f in sorted(glob.glob(ROOT + "/src/**/*.npk", recursive=True)) if not f.endswith("src/npkcee.npk") and a.only in f for s in sites(f)]
     chosen = random.Random(a.seed).sample(everything, min(a.count, len(everything)))
     count = {}
     log = open(a.log, "a") if a.log else None
-    tmp = tempfile.mkdtemp(prefix="ncc-planted-")
+    tmp = tempfile.mkdtemp(prefix="npkcee-planted-")
     rooms = queue.Queue()
     for k in range(a.j):
         rooms.put(make_room(tmp, k))

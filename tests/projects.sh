@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build real programs with ncc and run their own tests.
+# Build real programs with npkcee and run their own tests.
 #
 #     tests/projects.sh [NAME...]        qoi xxhash lz4 lua chibicc sqlite, or all of these
 #     tests/projects.sh more             zlib zstd brotli cjson jansson expat pcre2 libpng libtommath
@@ -8,7 +8,7 @@
 # scripts/suites.sh fetches them, and with --more the others. Everything goes in build/projects.
 set -u
 cd "$(dirname "$0")/.."
-N=$PWD/build/ncc
+N=$PWD/build/npkcee
 S=$PWD/build/suites
 bad=0
 
@@ -44,9 +44,9 @@ one() {         # NAME -O0 or -O2
     printf '#!/bin/sh\nexec "%s" -w "$@" %s\n' "$N" $O > "$P/cc" && chmod +x "$P/cc"
     case $name in
     qoi)        # what's encoded comes back, and the bytes are Clang's
-        "$N" -w $O -I$S/qoi tests/projects/qoi_there_and_back.c -o "$P/ncc" &&
+        "$N" -w $O -I$S/qoi tests/projects/qoi_there_and_back.c -o "$P/npkcee" &&
         clang-20 -w -O2 -I$S/qoi tests/projects/qoi_there_and_back.c -o "$P/clang" &&
-        passes "qoi $O" "^$("$P/clang")\$" "$P/ncc" ;;
+        passes "qoi $O" "^$("$P/clang")\$" "$P/npkcee" ;;
     xxhash)
         "$N" -w $O -I$S/xxhash $S/xxhash/tests/sanity_test.c -o "$P/test" && passes "xxhash $O" "OK" "$P/test" ;;
     lz4)
@@ -62,7 +62,7 @@ one() {         # NAME -O0 or -O2
         "$N" "$P"/l*.o -o "$P/lua" -Wl,-E -lm -ldl &&
         cp -r $S/lua/testes "$P/" &&
         passes "lua $O" "final OK" sh -c 'cd "$1/testes" && ulimit -s unlimited && exec ../lua -e"_U=true" all.lua' - "$P" ;;
-    chibicc)    # a C compiler: ncc builds it, it builds itself, and both have to pass its tests
+    chibicc)    # a C compiler: npkcee builds it, it builds itself, and both have to pass its tests
         cp -r $S/chibicc/. "$P/" &&
         passes "chibicc $O" "stage2/test/vla.exe" make -C "$P" -j4 CC="$N -w $O" test-all ;;
     sqlite)
@@ -82,7 +82,7 @@ one() {         # NAME -O0 or -O2
     jansson) with_cmake $S/jansson "100% tests passed" -DJANSSON_BUILD_DOCS=OFF ;;
     expat) with_cmake $S/expat/expat "100% tests passed" ;;
     pcre2) with_cmake $S/pcre2 "100% tests passed" -DPCRE2_SUPPORT_JIT=OFF -DPCRE2_BUILD_PCRE2_16=ON ;;
-    libpng)     # on the zlib that ncc makes too
+    libpng)     # on the zlib that npkcee makes too
         name=zlib copied && (cd "$P/source" && CC="$P/cc" ./configure --static && make -j4 libz.a && cd "$P" &&
             cmake -DCMAKE_C_COMPILER="$P/cc" -DZLIB_INCLUDE_DIR="$P/source" -DZLIB_LIBRARY="$P/source/libz.a" -DPNG_SHARED=OFF $S/libpng && make -j4) > "$P/log" 2>&1 &&
         "$P/cc" -I"$P" -I"$P/source" -I$S/libpng $S/libpng/contrib/libtests/pngvalid.c "$P/libpng.a" "$P/source/libz.a" -lm -o "$P/pngvalid" &&
@@ -110,7 +110,7 @@ one() {         # NAME -O0 or -O2
         copied && (cd "$P/source/unix" && CC="$P/cc" ./configure && make -j4 tclsh tcltest) > "$P/log" 2>&1 &&
         passes "Tcl $O" "Failed.0\$" env LANG=C.UTF-8 LD_LIBRARY_PATH="$P/source/unix" TCL_LIBRARY="$P/source/library" \
             sh -c 'cd "$1/source/unix" && ./tcltest ../tests/all.tcl -singleproc 0 -tmpdir "$1" -file "string*.test expr*.test list*.test dict.test format.test scan.test reg*.test proc*.test uplevel.test var.test"' - "$P" ;;
-    redis)      # Its tests are run by the Tcl that ncc made.
+    redis)      # Its tests are run by the Tcl that npkcee made.
         L=$PWD/build/projects/tcl$O/source
         [ -x "$L/unix/tclsh" ] || { echo "redis $O: needs tcl $O, which goes first"; return 1; }
         # The first step writes down how it's built, and would clean what's made before it.

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Damaged C: ncc must accept or refuse it, and never fail itself.
+"""Damaged C: npkcee must accept or refuse it, and never fail itself.
 
     tests/malformed.py [COUNT] [SEED] [-j N] [--keep DIR]
 
-Takes ncc's own test programs and c-testsuite's, and damages them: pieces of text dropped,
+Takes npkcee's own test programs and c-testsuite's, and damages them: pieces of text dropped,
 doubled, swapped or put in from another file, characters changed, brackets and numbers
-made extreme. ncc_core has to return 0 or 1. Anything else, or taking more than 20 seconds
-or 1 GiB, is a mistake in ncc.
+made extreme. npkcee_core has to return 0 or 1. Anything else, or taking more than 20 seconds
+or 1 GiB, is a mistake in npkcee.
 """
 import argparse, concurrent.futures, glob, os, random, re, resource, subprocess, sys, tempfile
 
@@ -64,7 +64,7 @@ def one(seed):
         f.write(text)
         f.flush()
         try:
-            run = subprocess.run([ROOT + "/build/ncc_core", "-I" + ROOT + "/include", "-isystem", "/usr/include/x86_64-linux-gnu", "-isystem", "/usr/include", f.name, "-o", "/dev/null"],
+            run = subprocess.run([ROOT + "/build/npkcee_core", "-I" + ROOT + "/include", "-isystem", "/usr/include/x86_64-linux-gnu", "-isystem", "/usr/include", f.name, "-o", "/dev/null"],
                                  capture_output=True, timeout=20, preexec_fn=limits)
         except subprocess.TimeoutExpired:
             return seed, "takes too long", text, 0
@@ -92,7 +92,7 @@ def main():
                     os.makedirs(a.keep, exist_ok=True)
                     with open("%s/%d.c" % (a.keep, seed), "wb") as f:
                         f.write(text)
-    print("%d damaged programs: %d refused, %d on which ncc itself fails" % (a.count, refused, bad))
+    print("%d damaged programs: %d refused, %d on which npkcee itself fails" % (a.count, refused, bad))
     sys.exit(1 if bad else 0)
 
 

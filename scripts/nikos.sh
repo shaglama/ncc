@@ -3,7 +3,7 @@
 #
 # On Ubuntu it wants: cmake g++ llvm-20-dev libgmp-dev libtbb-dev libedit-dev libzstd-dev
 # libsqlite3-dev nlohmann-json3-dev and Boost's libboost-dev, -filesystem-, -thread- and
-# -test-dev. Nothing is installed: `ncc --nikos-verify` needs build/nikos/bin on the PATH.
+# -test-dev. Nothing is installed: `npkcee --nikos-verify` needs build/nikos/bin on the PATH.
 set -eu
 cd "$(dirname "$0")/.."
 COMMIT=7014a1a71976349e7aad54a0c324dc41f3858630

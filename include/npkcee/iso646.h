@@ -1,6 +1,6 @@
-/* ncc: other spellings. C17 7.9. */
-#ifndef __NCC_ISO646_H
-#define __NCC_ISO646_H
+/* npkcee: other spellings. C17 7.9. */
+#ifndef __NPKCEE_ISO646_H
+#define __NPKCEE_ISO646_H
 #define and &&
 #define and_eq &=
 #define bitand &

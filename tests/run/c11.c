@@ -1,4 +1,4 @@
-/* ncc: -std=gnu17 */
+/* npkcee: -std=gnu17 */
 // What C99 and C11 added, and what GNU has besides.
 #include <stdio.h>
 #include <stdlib.h>

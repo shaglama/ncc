@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Random macros, and random uses of them: does ncc -E write what Clang's does, or GCC's?
+"""Random macros, and random uses of them: does npkcee -E write what Clang's does, or GCC's?
 
     tests/random_pp.py [PROGRAMS] [SEED]
 
@@ -177,7 +177,7 @@ def main():
                 kept = open(tmp + "/a.c").read().split("\n")
                 open(tmp + "/a.c", "w").write("\n".join("" if k in bad and l.startswith("@") else l for k, l in enumerate(kept, 1)))
             said = []
-            for cc in (ROOT + "/build/ncc", "clang-20", "gcc"):
+            for cc in (ROOT + "/build/npkcee", "clang-20", "gcc"):
                 p = subprocess.run([cc, "-std=gnu2x", "-w", "-E", "-P", "-x", "c", "a.c"], cwd=tmp, capture_output=True, text=True, timeout=20)
                 said.append((p.returncode, lines_of(p.stdout), p.stderr))
             mine, clang, gcc = said
@@ -185,7 +185,7 @@ def main():
                 refused += 1
                 if mine[0] not in (0, 1) or mine[0] == 0:
                     wrong += 1
-                    print(f"program {i} of seed {seed}: both refuse it, and ncc says {mine[0]}: {clang[2][:200]}")
+                    print(f"program {i} of seed {seed}: both refuse it, and npkcee says {mine[0]}: {clang[2][:200]}")
                 continue
             if mine[0] and (clang[0] or gcc[0]):
                 refused += 1
@@ -195,7 +195,7 @@ def main():
                 if not fine(mine[1].get(k), clang[1][k], gcc[1].get(k)):
                     wrong += 1
                     if wrong < 6:
-                        print(f"program {i} of seed {seed}, line @{k}:\n  ncc   {mine[1].get(k)}\n  Clang {clang[1][k]}\n  GCC   {gcc[1].get(k)}\n  {mine[2][:200]}")
+                        print(f"program {i} of seed {seed}, line @{k}:\n  npkcee   {mine[1].get(k)}\n  Clang {clang[1][k]}\n  GCC   {gcc[1].get(k)}\n  {mine[2][:200]}")
     print(f"{asked} uses of macros and of #if in {count} programs ({refused} refused), {wrong} wrong")
     return wrong > 0
 

@@ -1,4 +1,4 @@
-/* ncc: -std=gnu17 */
+/* npkcee: -std=gnu17 */
 // Things declared twice, each time with a part of what there's to know; and what few programs have.
 #include <math.h>
 #include <stdio.h>

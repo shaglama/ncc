@@ -49,7 +49,7 @@ func:parameters = Wanted(Session->:s, Tok:last) never fails {
         Word:which = is (t.kind == Tok.Ident) : s.syms[t.sym.i].word : Word.Plain;
         bool:known = which == Word.LimitWord || which == Word.Prefix || which == Word.Suffix || which == Word.IfEmpty;
         if (!known || (raw next_plain(s)).kind != Tok.LParen) {
-            drop err(s, t.loc, PP + 60i64, `"&{raw spelling(s, t)}" isn't a parameter of #embed that ncc knows`);
+            drop err(s, t.loc, PP + 60i64, `"&{raw spelling(s, t)}" isn't a parameter of #embed that npkcee knows`);
             w.fine = false;
             pass w;
         }
@@ -85,7 +85,7 @@ pub func:embed = Token(Session->:s, Token:hash) never fails {
     }
     int64:len = f.content.len;
     if (w.limited && w.most < (len =>! uint64)) { len = w.most =>! int64; }
-    if (s.text.count + len > MAX_TEXT) { drop fatal(s, hash.loc, SRC + 1i64, "this is more source text than ncc can hold: 1 GiB"); pass none; }
+    if (s.text.count + len > MAX_TEXT) { drop fatal(s, hash.loc, SRC + 1i64, "this is more source text than npkcee can hold: 1 GiB"); pass none; }
     int64:first = s.pool.count;
     if (len == 0i64) { for (int64:i in w.empty...w.empty + w.empty_count) { drop list_push(@s.pool, s.out[i]); } }
     else {

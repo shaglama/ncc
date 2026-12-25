@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""The `ncc` command: which files it makes, what it says to make, and what it links.
+"""The `npkcee` command: which files it makes, what it says to make, and what it links.
 
 The rules for make are compared with Clang's; the rest is what gcc and clang do.
 """
 import os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NCC = ROOT + "/build/ncc"
+NPKCEE = ROOT + "/build/npkcee"
 bad = []
 count = 0
 FILES = {
@@ -25,7 +25,7 @@ def run(folder, *words):
 
 
 def fresh():
-    folder = tempfile.mkdtemp(prefix="ncc-command-")
+    folder = tempfile.mkdtemp(prefix="npkcee-command-")
     os.mkdir(folder + "/sub")
     for name, text in FILES.items():
         with open(folder + "/" + name, "w") as f:
@@ -60,12 +60,12 @@ def rules(text):
 # What it's made from: the same files with the same rules in them.
 for options in ("-M", "-MM", "-MM -MP", "-M -MF x.d", "-MD -c", "-MMD -c", "-MMD -MP -c -o sub/a.o", "-MMD -MF z.d -MT foo -MQ a$b -c", "-MM -MT all", "-MMD -c -MT x.o -MT y.o", "-MD -S", "-MM -o list"):
     told = []
-    for compiler in (NCC, "clang-20"):
+    for compiler in (NPKCEE, "clang-20"):
         folder = fresh()
         code, out, err = run(folder, compiler, *options.split(), "a.c")
         told.append((code, rules(out), {f: rules(open(folder + "/" + f).read()) if f.endswith(".d") or f == "list" else "" for f in files_in(folder)}))
         shutil.rmtree(folder)
-    check(options, told[0] == told[1], f"\n  ncc   {told[0]}\n  Clang {told[1]}")
+    check(options, told[0] == told[1], f"\n  npkcee  {told[0]}\n  Clang   {told[1]}")
 
 # What's made, what it's called, and what the program says.
 MADE = [
@@ -79,7 +79,7 @@ if os.path.exists("/usr/lib/x86_64-linux-musl/crti.o"):
     MADE += [("--target=x86_64-linux-musl a.c o.c -o p", 0, ["p"], "42"), ("--target=x86_64-linux-musl -static -O2 threads.c -lm -o p", 0, ["p"], "4")]
 for options, code, files, says in MADE:
     folder = fresh()
-    got, out, err = run(folder, NCC, *options.split())
+    got, out, err = run(folder, NPKCEE, *options.split())
     made = files_in(folder)
     check(options, bool(got) == bool(code) and made == files and (not got or err), f"status {got}, made {made}: {err[:200]}")
     if says is not None and made == files:
@@ -98,21 +98,21 @@ folder = fresh()
 for options, line, says in SHOWN:
     with open(folder + "/shown.c", "w") as f:
         f.write(line + "\n")
-    code, out, err = run(folder, NCC, "-E", "-P", *options.split(), "shown.c")
+    code, out, err = run(folder, NPKCEE, "-E", "-P", *options.split(), "shown.c")
     check(f"{options}: {line}", code == 0 and out.strip() == says, f"{out!r} {err[:200]}")
 shutil.rmtree(folder)
 
 # A library, and a program that needs it.
 folder = fresh()
-for words in ([NCC, "-shared", "-fPIC", "lib.c", "-o", "libother.so"], [NCC, "a.c", "-L.", "-lother", "-Wl,-rpath," + folder, "-o", "p"]):
+for words in ([NPKCEE, "-shared", "-fPIC", "lib.c", "-o", "libother.so"], [NPKCEE, "a.c", "-L.", "-lother", "-Wl,-rpath," + folder, "-o", "p"]):
     code, out, err = run(folder, *words)
     check(" ".join(words[1:]), code == 0, err[:300])
 check("a program with a library", run(folder, "./p")[1] == "7\n")
-code, out, err = run(folder, NCC, "-E", "-P", "b h.h", "a.c")
+code, out, err = run(folder, NPKCEE, "-E", "-P", "b h.h", "a.c")
 check("-E", code == 0 and "printf" in out and "#" not in out, err[:200])
 with open(folder + "/s.S", "w") as f:
     f.write('.section .note.GNU-stack,"",@progbits\n a.b.c x..y 1.2 .5.e a.1\n#define M .foo\n#define N(x) -x+x 1.x x.x\n M.x -M N(+) N(-)\n')
-code, out, err = run(folder, NCC, "-E", "-P", "s.S")
+code, out, err = run(folder, NPKCEE, "-E", "-P", "s.S")
 theirs = run(folder, "clang-20", "-E", "-P", "s.S")[1]
 check("-E of assembly", out.split() == theirs.split(), f"{out!r}, and Clang {theirs!r}")
 # What -E writes has to be read as the same tokens again, whatever a macro has put beside what.
@@ -120,19 +120,19 @@ marks = "+ - & | < > = # / % : * ! ^ . , ; ( ) [ ] { } ~ ? ... -> ++ -- << >> <=
 with open(folder + "/t.c", "w") as f:
     f.write("#define I(x) x\n#define N\n#define C(a, ...) a, ## __VA_ARGS__;a,__VA_ARGS__\nC(1,2) C( 1 , 2 ) C(1) C(1, )\n")
     f.write("".join(f"x I({a}){b} {a}N {b}\n" for a in marks for b in marks if a not in "()," and b not in "(),"))
-code, out, err = run(folder, NCC, "-E", "-P", "t.c")
+code, out, err = run(folder, NPKCEE, "-E", "-P", "t.c")
 with open(folder + "/t2.c", "w") as f:
     f.write(out)
 tokens = [[l.split("\t")[0].replace("unknown", "hashhash") for l in run(folder, "clang-20", "-fsyntax-only", "-Xclang", "-dump-tokens", x)[2].split("\n") if "\t" in l] for x in ("t.c", "t2.c")]
 check("-E of marks side by side", code == 0 and len(tokens[0]) > 5000 and tokens[0] == tokens[1], str([(x, y) for x, y in zip(*tokens) if x != y][:3]) + err[:200])
-spaced = run(folder, NCC, "-E", "-P", "t.c")[1].split("\n")[0].strip(), run(folder, "clang-20", "-E", "-P", "t.c")[1].split("\n")[0].strip()
+spaced = run(folder, NPKCEE, "-E", "-P", "t.c")[1].split("\n")[0].strip(), run(folder, "clang-20", "-E", "-P", "t.c")[1].split("\n")[0].strip()
 check("the spaces of -E", spaced[0] == spaced[1], str(spaced))
 # A file whose last line doesn't end, and a line longer than what's shown of it.
 with open(folder + "/cut.h", "w") as f:
     f.write("int cut;\n#define CUT 3")
 with open(folder + "/long.c", "w") as f:
     f.write('#include "cut.h"\nint x = CUT;' + " " * 200 + "int y = z;" + " " * 200)
-code, out, err = run(folder, NCC, "-c", "long.c")
+code, out, err = run(folder, NPKCEE, "-c", "long.c")
 lines = err.split("\n")
 check("a long line", lines[0].startswith("long.c:2:221: error: ") and lines[1][lines[2].index("^")] == "z" and len(lines[1]) < 220 and len(lines) == 4, err[:900])
 # A program from standard input, and the macros that -dM lists.
@@ -141,13 +141,13 @@ def typed(text, *words, cwd=folder):
     return r.returncode, r.stdout, r.stderr
 
 
-code, out, err = typed('#include "sub/c.h"\nint main(void) { return __LINE__ + 5; }\n', NCC, "-x", "c", "-", "-o", "from-stdin")
+code, out, err = typed('#include "sub/c.h"\nint main(void) { return __LINE__ + 5; }\n', NPKCEE, "-x", "c", "-", "-o", "from-stdin")
 check("-x c -", code == 0 and run(folder, "./from-stdin")[0] == 7, err[:200])
-code, out, err = typed("int x = y;\n", NCC, "-c", "-xc", "-", "-o", "no.o")
+code, out, err = typed("int x = y;\n", NPKCEE, "-c", "-xc", "-", "-o", "no.o")
 check("a mistake in -", code == 1 and err.startswith("<stdin>:1:9: error: ") and not os.path.exists(folder + "/no.o"), err[:200])
-code, out, err = typed("int x;\n", NCC, "-c", "-")
+code, out, err = typed("int x;\n", NPKCEE, "-c", "-")
 check("- alone", code == 2 and "-x c" in err, err[:200])
-check("-MM -", typed('#include "b h.h"\n', NCC, "-E", "-MM", "-")[1] == typed('#include "b h.h"\n', "clang-20", "-E", "-MM", "-")[1])
+check("-MM -", typed('#include "b h.h"\n', NPKCEE, "-E", "-MM", "-")[1] == typed('#include "b h.h"\n', "clang-20", "-E", "-MM", "-")[1])
 macros = """#define a(x, y...) #x y ## x  #y
 #define b( x , ... ) __VA_OPT__( (x) , ) x+ +x ## __VA_ARGS__ ## 3 "a  b" /* c */ z
 #define c() (1)
@@ -159,18 +159,18 @@ macros = """#define a(x, y...) #x y ## x  #y
 #undef g
 #define A B
 """
-told = [sorted(line.rstrip() for line in typed(macros, c, "-E", "-dM", "-")[1].split("\n") if re.match(r"#define ([a-z]\d?|A)\b", line)) for c in (NCC, "clang-20")]
-check("-dM", told[0] == told[1] and len(told[0]) == 8, f"\n  ncc   {told[0]}\n  Clang {told[1]}")
-check("-dM of nothing", "#define __x86_64__ 1\n" in typed("", NCC, "-E", "-dM", "-")[1])
+told = [sorted(line.rstrip() for line in typed(macros, c, "-E", "-dM", "-")[1].split("\n") if re.match(r"#define ([a-z]\d?|A)\b", line)) for c in (NPKCEE, "clang-20")]
+check("-dM", told[0] == told[1] and len(told[0]) == 8, f"\n  npkcee  {told[0]}\n  Clang   {told[1]}")
+check("-dM of nothing", "#define __x86_64__ 1\n" in typed("", NPKCEE, "-E", "-dM", "-")[1])
 for limit, fine in (("999999999", True), ("1000000000", False), ("", False), ("1x", False), ("0", True)):
-    code, out, err = run(folder, NCC, "-c", "o.c", "-ferror-limit=" + limit)
+    code, out, err = run(folder, NPKCEE, "-c", "o.c", "-ferror-limit=" + limit)
     check("-ferror-limit=" + limit, (code == 0) == fine and (fine or "needs a number" in err), err[:200])
 # Every word of a message, a note and where they're from.
 for name, text in (("in.h", "int twice;\n"), ("say.h", '#include "in.h"\n#define TWO(x) twice x\nextern char TWO(;)\n'), ("say.c", 'int z;\n#include "say.h"\n')):
     open(folder + "/" + name, "w").write(text)
-said = run(folder, NCC, "-c", "say.c")[2]
+said = run(folder, NPKCEE, "-c", "say.c")[2]
 want = """in a file included from say.c:2:
-say.h:3:13: error: "twice" was a "int", and here it's a "char" [NCC-TYP-043]
+say.h:3:13: error: "twice" was a "int", and here it's a "char" [NPKCEE-TYP-043]
      3 | extern char TWO(;)
        |             ^
   in what the macro "TWO" stands for
@@ -186,7 +186,7 @@ unsigned short (*(*(*)(int (*)(char)))[2])(long, ...)|signed char|unsigned __int
 with open(folder + "/types.c", "w") as f:
     f.write("struct s { int a; }; typedef struct { int z; } anon; enum e { Q }; union u { int x; };\nvoid f(void) {\nstruct s v; struct no_way *n;\n")
     f.write("".join(f"v = *({t} *)0;\n" if "(" not in t else f"v = ({t})0;\n" for t in types) + "}\n")
-told = [re.findall(p, run(folder, *c, "-std=gnu17", "-ferror-limit=0", "-c", "types.c", "-o", "no.o")[2]) for c, p in (((NCC,), r' from "(.*?)" to'), (("clang-20",), r"incompatible type '(.*?)'\n"))]
+told = [re.findall(p, run(folder, *c, "-std=gnu17", "-ferror-limit=0", "-c", "types.c", "-o", "no.o")[2]) for c, p in (((NPKCEE,), r' from "(.*?)" to'), (("clang-20",), r"incompatible type '(.*?)'\n"))]
 check("types in messages", len(told[0]) == len(types) and told[0] == told[1], str([x for x in zip(types, *told) if x[1] != x[2]]) + str([len(t) for t in told]))
 # Which names other libraries can see, as Clang has it.
 SEEN = """#pragma GCC visibility push(hidden)
@@ -200,21 +200,21 @@ int c = 3; __attribute__((visibility("protected"))) int p = 3; extern int e; int
 """
 for more in [], ["-fvisibility=hidden"], ["-fvisibility=default"]:
     told = []
-    for compiler in NCC, "clang-20":
+    for compiler in NPKCEE, "clang-20":
         typed(SEEN, compiler, "-w", "-fPIC", *more, "-x", "c", "-c", "-", "-o", "seen.o")
         rows = [line.split() for line in run(folder, "readelf", "-sW", "seen.o")[1].splitlines()]
         told.append(sorted((r[7], r[5]) for r in rows if len(r) == 8 and r[4] == "GLOBAL"))
     check("who sees what " + " ".join(more), len(told[0]) >= 11 and told[0] == told[1], str(told))
-# What ncc can't do is refused, and not left out without a word.
+# What npkcee can't do is refused, and not left out without a word.
 for option in ("-m32", "-funsigned-char", "-fshort-enums", "-fexec-charset=latin1", "-mcmodel=large", "-fsanitize=address", "-fprofile-arcs", "-fpack-struct", "-ftrapv"):
-    code, _, err = typed("int x;\n", NCC, option, "-x", "c", "-c", "-", "-o", "no.o")
+    code, _, err = typed("int x;\n", NPKCEE, option, "-x", "c", "-c", "-", "-o", "no.o")
     check(option + " is refused", code != 0 and option in err and not os.path.exists(folder + "/no.o"), err)
 for option in ("-fexec-charset=UTF-8", "-mcmodel=small", "-march=native", "-fstack-protector-strong", "-ffunction-sections", "-O9"):
-    check(option + " is taken", typed("int x;\n", NCC, option, "-x", "c", "-c", "-", "-o", "yes.o")[0] == 0)
+    check(option + " is taken", typed("int x;\n", NPKCEE, option, "-x", "c", "-c", "-", "-o", "yes.o")[0] == 0)
 TOP = "int f(int x) { volatile int a[4]; a[x] = 1; return a[0]; }\n"
-check("-mno-red-zone", ["sub" in typed(TOP, NCC, "-O2", *o, "-x", "c", "-S", "-", "-o", "-")[1] for o in ([], ["-mno-red-zone"])] == [False, True])
-check("--version", run(folder, NCC, "--version")[1].startswith("ncc"))
-check("-dumpmachine", run(folder, NCC, "-dumpmachine")[1] == "x86_64-linux-gnu\n")
+check("-mno-red-zone", ["sub" in typed(TOP, NPKCEE, "-O2", *o, "-x", "c", "-S", "-", "-o", "-")[1] for o in ([], ["-mno-red-zone"])] == [False, True])
+check("--version", run(folder, NPKCEE, "--version")[1].startswith("npkcee"))
+check("-dumpmachine", run(folder, NPKCEE, "-dumpmachine")[1] == "x86_64-linux-gnu\n")
 shutil.rmtree(folder)
 
 for b in bad:

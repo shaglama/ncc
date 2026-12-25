@@ -1,4 +1,4 @@
-// Mistakes that ncc took without a word, until GCC's larger collection of tests asked about them.
+// Mistakes that npkcee took without a word, until GCC's larger collection of tests asked about them.
 float a_float;
 int an_int;
 int numbers[4];

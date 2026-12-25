@@ -1,6 +1,6 @@
 #!/bin/sh
-# Fetch the test suites and programs that ncc is tried on, into build/suites. They're
-# other people's, under their own licences, and none of them is part of ncc.
+# Fetch the test suites and programs that npkcee is tried on, into build/suites. They're
+# other people's, under their own licences, and none of them is part of npkcee.
 #
 #     scripts/suites.sh           what scripts/test.sh needs
 #     scripts/suites.sh --more    and the 15 other programs of `tests/projects.sh more`: 400 MB

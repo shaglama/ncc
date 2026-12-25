@@ -1,10 +1,10 @@
-// ncc: the command. It runs ncc_core on each C file, LLVM's opt and llc on what comes
+// npkcee: the command. It runs npkcee_core on each C file, LLVM's opt and llc on what comes
 // out, and LLVM's linker on it all.
 //
 // Everything in between goes in a folder of its own, which nobody else can write to and
 // which is gone afterwards.
 
-mod:ncc;
+mod:npkcee;
 
 use "../.nitpick/lib/nfs.npk".*;
 use "../.nitpick/lib/nio.npk".*;
@@ -12,8 +12,8 @@ use "../.nitpick/lib/nproc.npk".*;
 
 error:Failed;                       // it has been said why
 
-fixed string:VERSION = "ncc 0.1 (experimental), a C compiler written in Nitpick\nTarget: x86_64-linux-gnu";
-fixed string:USAGE = "usage: ncc [options] file...        (-x c - reads a program from standard input)\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess (with -dM: list the macros there are at the end)\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  -MD -MMD -M -MM -MF FILE -MT NAME -MP   what the file is made from, for make\n  --target=x86_64-linux-musl   with musl's headers and library\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
+fixed string:VERSION = "npkcee 0.1 (experimental), a C compiler written in Nitpick\nTarget: x86_64-linux-gnu";
+fixed string:USAGE = "usage: npkcee [options] file...        (-x c - reads a program from standard input)\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess (with -dM: list the macros there are at the end)\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  -MD -MMD -M -MM -MF FILE -MT NAME -MP   what the file is made from, for make\n  --target=x86_64-linux-musl   with musl's headers and library\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
 
 // --- text ------------------------------------------------------------------------------------------
 
@@ -82,13 +82,13 @@ struct:Work = {
     string:deps_for;                // -MT and -MQ
     bool:musl;
     bool:no_headers;                // -nostdinc
-    List<string>:core;              // options for ncc_core
+    List<string>:core;              // options for npkcee_core
     List<string>:files;
     List<string>:kinds;             // what -x said of each, or nothing
     List<string>:link;              // files, -l and -L, in the order they were given
     // the machine
     List<string>:env;
-    string:home;                    // where ncc is
+    string:home;                    // where npkcee is
     string:room;                    // the folder for what's in between
     int64:made;                     // how many files are in it
 };
@@ -138,18 +138,18 @@ func:find_program = string(Work->:w, string:name) never fails {
 };
 
 func:llvm_program = string(Work->:w, string:name) {
-    string:given = raw setting(w, "NCC_LLVM");
+    string:given = raw setting(w, "NPKCEE_LLVM");
     if (given.len > 0i64) { pass given + "/" + name; }
     string:a = raw find_program(w, name + "-20");
     if (a.len > 0i64) { pass a; }
     string:b = raw find_program(w, name);
     if (b.len > 0i64) { pass b; }
-    drop say(`ncc: LLVM 20's "&{name}" isn't on this machine's PATH`);
+    drop say(`npkcee: LLVM 20's "&{name}" isn't on this machine's PATH`);
     fail Failed;
 };
 
 func:next_word = string(cstring[]:argv, int64->:i, string:option) {
-    if ((<-i) >= argv.len) { drop say(`ncc: "&{option}" needs something after it`); fail Failed; }
+    if ((<-i) >= argv.len) { drop say(`npkcee: "&{option}" needs something after it`); fail Failed; }
     string:t = string_from_bytes(argv[<-i].ptr, argv[<-i].len) + "";
     <-i = (<-i) + 1i64;
     pass t;
@@ -203,7 +203,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw starts(a, "--target=")) {
             string:t = raw part(a, 9i64, a.len);
             w.musl = raw stops(t, "-musl");
-            if (!(raw starts(t, "x86_64-")) || !(raw stops(t, "-linux-gnu") || raw stops(t, "-linux-musl"))) { drop say(`ncc: it's only for x86_64-linux-gnu and x86_64-linux-musl, and not "&{t}"`); fail Failed; }
+            if (!(raw starts(t, "x86_64-")) || !(raw stops(t, "-linux-gnu") || raw stops(t, "-linux-musl"))) { drop say(`npkcee: it's only for x86_64-linux-gnu and x86_64-linux-musl, and not "&{t}"`); fail Failed; }
         }
         else if (raw a.eq("-nostdinc")) { w.no_headers = true; }
         else if (raw a.eq("-shared")) { w.shared = true; }
@@ -240,7 +240,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         }
     }
     if (typed) {
-        if (w.stage != Stage.Preprocess) { drop say("ncc: a program from standard input needs -x c before the -"); fail Failed; }
+        if (w.stage != Stage.Preprocess) { drop say("npkcee: a program from standard input needs -x c before the -"); fail Failed; }
         for (int64:k in 0i64...w.files.count) { if (raw w.files[k].eq("-") && w.kinds[k].len == 0i64) { w.kinds[k] = "c"; } }
     }
     pass NIL;
@@ -259,11 +259,11 @@ async func:run = NIL(Work->:w, string:exe, List<string>->:words) {
     for (int64:i in 0i64...w.env.count) { args_push(@env, w.env[i]) ?! Failed; }
     if (w.show) { drop say(shown); }
     Result<Path>:p = path_parse(exe);
-    if (p.is_error) { drop say(`ncc: "&{exe}" isn't a path that can be run`); fail Failed; }
+    if (p.is_error) { drop say(`npkcee: "&{exe}" isn't a path that can be run`); fail Failed; }
     Result<Proc>:child = proc_spawn(p.value, @a, @env);
-    if (child.is_error) { drop say(`ncc: "&{exe}" can't be run`); fail Failed; }
+    if (child.is_error) { drop say(`npkcee: "&{exe}" can't be run`); fail Failed; }
     Result<ProcExit>:r = await proc_wait(move(child.value), raw duration_secs(86400i64));
-    if (r.is_error) { drop say(`ncc: "&{exe}" didn't come to an end`); fail Failed; }
+    if (r.is_error) { drop say(`npkcee: "&{exe}" didn't come to an end`); fail Failed; }
     ProcExit:x = move(r.value);
     if (x.err.len > 0i64) {
         NioW:e = raw nio_stderr();
@@ -275,8 +275,8 @@ async func:run = NIL(Work->:w, string:exe, List<string>->:words) {
         relay nio_put(@o, x.out);
         relay nio_end(@o);
     }
-    if (!x.exited) { drop say(`ncc: "&{exe}" was stopped by signal &{x.signal}`); fail Failed; }
-    if (x.status == 3i64 && raw stops(exe, "/ncc_core")) { drop say("ncc: that's a mistake in ncc itself, and not in the program"); }
+    if (!x.exited) { drop say(`npkcee: "&{exe}" was stopped by signal &{x.signal}`); fail Failed; }
+    if (x.status == 3i64 && raw stops(exe, "/npkcee_core")) { drop say("npkcee: that's a mistake in npkcee itself, and not in the program"); }
     if (x.status != 0i64) { fail Failed; }
     pass NIL;
 };
@@ -288,7 +288,7 @@ func:between = string(Work->:w, string:path, string:ending) never fails {
 
 func:include_words = NIL(Work->:w, List<string>->:words) never fails {
     if (w.no_headers) { pass NIL; }
-    string[5]:folders = [ w.home + "/../include/ncc", w.home + "/include/ncc", "/usr/local/include", "/usr/include/x86_64-linux-gnu", "/usr/include" ];
+    string[5]:folders = [ w.home + "/../include/npkcee", w.home + "/include/npkcee", "/usr/local/include", "/usr/include/x86_64-linux-gnu", "/usr/include" ];
     if (w.musl) { folders[2] = "/usr/include/x86_64-linux-musl"; }
     for (int64:i in 0i64...(is (w.musl) : 3i64 : 5i64)) {
         if (i < 2i64 && !(raw exists(folders[i] + "/stddef.h"))) { continue; }
@@ -309,7 +309,7 @@ func:for_make = string(string:t) never fails {
     pass r;
 };
 
-// ncc_core on one file.
+// npkcee_core on one file.
 async func:front = NIL(Work->:w, string:path, string:to) {
     List<string>:words = raw list_init::<string>(32i64);
     for (int64:i in 0i64...w.core.count) { drop list_push(@words, w.core[i] + ""); }
@@ -317,10 +317,10 @@ async func:front = NIL(Work->:w, string:path, string:to) {
     drop include_words(w, @words);
     string:from = path + "";
     if (raw path.eq("-")) {
-        // What ncc runs has no standard input, so it's put in a file for it.
+        // What npkcee runs has no standard input, so it's put in a file for it.
         from = w.room + "/stdin.c";
         Result<string>:typed = read_stdin();
-        if (typed.is_error) { drop say("ncc: standard input can't be read"); fail Failed; }
+        if (typed.is_error) { drop say("npkcee: standard input can't be read"); fail Failed; }
         NioW:f = nio_create(to_cstring(from) ?! Failed, NioEnding.Lf) ?! Failed;
         f.mode = NioMode.Full;
         nio_put(@f, typed.value) ?! Failed;
@@ -348,7 +348,7 @@ async func:front = NIL(Work->:w, string:path, string:to) {
     if (!w.pie && !w.pic && !w.shared) { drop list_push(@words, "-fno-pic"); }
     if (to.len > 0i64) { drop list_push(@words, "-o"); drop list_push(@words, to + ""); }
     drop list_push(@words, move(from));
-    pass relay await run(w, w.home + "/ncc_core", @words);
+    pass relay await run(w, w.home + "/npkcee_core", @words);
 };
 
 async func:back = NIL(Work->:w, string:from, string:to, bool:assembly) {
@@ -450,9 +450,9 @@ func:gcc_folder = string() never fails {
 async func:link = NIL(Work->:w, List<string>->:made) {
     string:lld = relay llvm_program(w, "ld.lld");
     string:gcc = raw gcc_folder();
-    if (gcc.len == 0i64 && !(w.no_libraries && w.no_start)) { drop say("ncc: the C library's start-up files aren't here (they come with gcc or libgcc-dev, and libc6-dev)"); fail Failed; }
+    if (gcc.len == 0i64 && !(w.no_libraries && w.no_start)) { drop say("npkcee: the C library's start-up files aren't here (they come with gcc or libgcc-dev, and libc6-dev)"); fail Failed; }
     string:lib = is (w.musl) : "/usr/lib/x86_64-linux-musl/" : "/usr/lib/x86_64-linux-gnu/";
-    if (w.musl && !(raw exists(lib + "crti.o"))) { drop say("ncc: musl isn't on this machine (musl-tools has it)"); fail Failed; }
+    if (w.musl && !(raw exists(lib + "crti.o"))) { drop say("npkcee: musl isn't on this machine (musl-tools has it)"); fail Failed; }
     List<string>:words = raw list_init::<string>(32i64);
     string[4]:always = [ "--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64" ];
     for (int64:i in 0i64...4i64) { drop list_push(@words, always[i] + ""); }
@@ -501,14 +501,14 @@ func:make_room = NIL(Work->:w) {
     string:temp = raw setting(w, "TMPDIR");
     if (temp.len == 0i64) { temp = "/tmp"; }
     string:tag = raw whole_file("/proc/sys/kernel/random/uuid");
-    if (tag.len < 36i64) { drop say("ncc: there's no telling what to call the temporary folder"); fail Failed; }
-    string:name = "ncc-" + raw part(tag, 0i64, 36i64);
+    if (tag.len < 36i64) { drop say("npkcee: there's no telling what to call the temporary folder"); fail Failed; }
+    string:name = "npkcee-" + raw part(tag, 0i64, 36i64);
     Path:p = path_parse(temp) ?! Failed;
     fd:d = dir_open(p) ?! Failed;
     // Only its owner can look in it, and it's an error if it's there already.
     Result<NIL>:r = mkdir_at_mode(d, name, S_IRUSR | S_IWUSR | S_IXUSR);
     close(d) ?! Failed;
-    if (r.is_error) { drop say(`ncc: a folder can't be made in "&{temp}"`); fail Failed; }
+    if (r.is_error) { drop say(`npkcee: a folder can't be made in "&{temp}"`); fail Failed; }
     w.room = temp + "/" + name;
     pass NIL;
 };
@@ -539,7 +539,7 @@ func:read_settings = NIL(Work->:w, cstring[]:argv) never fails {
     }
     string:me = string_from_bytes(argv[0i64].ptr, argv[0i64].len) + "";
     if (raw last_of(me, 47u8) < 0i64) { me = raw find_program(w, me); }
-    w.home = raw setting(w, "NCC_HOME");
+    w.home = raw setting(w, "NPKCEE_HOME");
     if (w.home.len == 0i64) {
         w.home = raw folder_of(me);
         if (!(raw starts(w.home, "/"))) { w.home = raw setting(w, "PWD") + "/" + w.home; }
@@ -550,11 +550,11 @@ func:read_settings = NIL(Work->:w, cstring[]:argv) never fails {
 func:nikos_program = string(Work->:w, string:name) {
     string:a = raw find_program(w, name);
     if (a.len > 0i64) { pass a; }
-    drop say(`ncc: NIKOS's "&{name}" isn't on this machine's PATH`);
+    drop say(`npkcee: NIKOS's "&{name}" isn't on this machine's PATH`);
     fail Failed;
 };
 
-// NIKOS reads LLVM's code and gets the types from what's there for a debugger. ncc's own code has
+// NIKOS reads LLVM's code and gets the types from what's there for a debugger. npkcee's own code has
 // the bytes of a struct where Clang's has its members, so it has to be told not to mind that.
 async func:verify = NIL(Work->:w, List<string>->:made) {
     string:whole = raw between(w, "whole", ".bc");
@@ -596,8 +596,8 @@ async func:verify = NIL(Work->:w, List<string>->:made) {
 };
 
 async func:all_of_it = NIL(Work->:w) {
-    if (w.files.count == 0i64) { drop say("ncc: which file?"); fail Failed; }
-    if (w.output.len > 0i64 && w.files.count > 1i64 && w.stage != Stage.Program && w.stage != Stage.Verify) { drop say("ncc: there's one name for what comes of several files"); fail Failed; }
+    if (w.files.count == 0i64) { drop say("npkcee: which file?"); fail Failed; }
+    if (w.output.len > 0i64 && w.files.count > 1i64 && w.stage != Stage.Program && w.stage != Stage.Verify) { drop say("npkcee: there's one name for what comes of several files"); fail Failed; }
     List<string>:made = raw list_init::<string>(8i64);
     bool:fine = true;
     for (int64:i in 0i64...w.files.count) {
@@ -632,7 +632,7 @@ async func:main = int32(cstring[]:argv) {
     if (room.is_error) { exit 2i32; }
     Result<NIL>:r = await all_of_it(@w);
     Result<NIL>:c = clear_room(@w);
-    if (c.is_error) { drop say(`ncc: "&{w.room}" couldn't be cleared away`); }
+    if (c.is_error) { drop say(`npkcee: "&{w.room}" couldn't be cleared away`); }
     exit is (r.is_error) : 1i32 : 0i32;
 };
 

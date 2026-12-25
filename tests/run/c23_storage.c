@@ -1,4 +1,4 @@
-/* ncc: -std=c23 */
+/* npkcee: -std=c23 */
 // C23's words before a compound literal, constexpr of more than numbers, and the types of enum constants.
 #include <stdio.h>
 struct s { int a; float b; int c[3]; const char *p; };

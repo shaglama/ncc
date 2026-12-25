@@ -3,9 +3,9 @@
 
     tests/errors.py [FILE.c...]         all of tests/errors, if none are named
 
-`/* ncc: OPTIONS */` at the top of a file gives options. A line's comment `//~ error TYP-101 warning PP-008` says what's to be said there; `TYP-*` is
-any message of that part; `//~@2 ...` is about line 2. An error in ncc's own header or in one
-of the system's would be one that wasn't asked for. After an error ncc goes on, so one file
+`/* npkcee: OPTIONS */` at the top of a file gives options. A line's comment `//~ error TYP-101 warning PP-008` says what's to be said there; `TYP-*` is
+any message of that part; `//~@2 ...` is about line 2. An error in npkcee's own header or in one
+of the system's would be one that wasn't asked for. After an error npkcee goes on, so one file
 holds many. With --clang, the lines on which Clang has nothing at all to say are listed.
 """
 import glob, os, re, subprocess, sys
@@ -30,11 +30,11 @@ def main():
                     else:
                         wanted.setdefault(int(m.group(1) or i), []).append((kind, word))
                         asked += 1
-        own = re.match(r"/\* ncc: (.*?) \*/", open(path).readline())
+        own = re.match(r"/\* npkcee: (.*?) \*/", open(path).readline())
         options = own.group(1).split() if own else []
-        r = subprocess.run([ROOT + "/build/ncc"] + options + ["-ferror-limit=0", "-c", path, "-o", "/dev/null"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([ROOT + "/build/npkcee"] + options + ["-ferror-limit=0", "-c", path, "-o", "/dev/null"], capture_output=True, text=True, timeout=60)
         got = {}
-        for m in re.finditer(r"^(.*?):(\d+):\d+: (error|fatal error|warning): (.*) \[NCC-(\w+-\d+)\]$", r.stderr, re.M):
+        for m in re.finditer(r"^(.*?):(\d+):\d+: (error|fatal error|warning): (.*) \[NPKCEE-(\w+-\d+)\]$", r.stderr, re.M):
             line = int(m[2]) if os.path.abspath(m[1]) == os.path.abspath(path) else 0
             got.setdefault(line, []).append((m[3].replace("fatal ", ""), m[5], m[4]))
         wrong = []

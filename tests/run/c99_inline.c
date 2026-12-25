@@ -1,4 +1,4 @@
-/* ncc: -std=c99 */
+/* npkcee: -std=c99 */
 // C99's inline: `extern` with it is what makes the one that other files can call.
 #include <stdio.h>
 extern inline int here(void) { return 1; }

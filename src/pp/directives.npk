@@ -188,7 +188,7 @@ func:include = NIL(Session->:s, Token:hash, bool:next) never fails {
     SymId:path = raw intern(s, f.path);
     FileId:id = raw file_at(s, path);
     if (id.i == 0i64) {
-        if (s.text.count + f.content.len > MAX_TEXT) { pass raw fatal(s, hash.loc, SRC + 1i64, "this is more source text than ncc can hold: 1 GiB"); }
+        if (s.text.count + f.content.len > MAX_TEXT) { pass raw fatal(s, hash.loc, SRC + 1i64, "this is more source text than npkcee can hold: 1 GiB"); }
         id = raw add_file(s, path, path, f.content, f.root, f.system, hash.loc);
         if (raw same_as_once(s, id)) { s.files[id.i].once = true; pass NIL; }
     }
@@ -439,7 +439,7 @@ func:pack = NIL(Session->:s) never fails {
             if (w == Word.Pop) { pop = true; }
             any_word = true;
         }
-        else { pass raw warn(s, t.loc, PP + 31i64, "this #pragma pack isn't one that ncc knows, and is ignored"); }
+        else { pass raw warn(s, t.loc, PP + 31i64, "this #pragma pack isn't one that npkcee knows, and is ignored"); }
     }
     if (push) { drop list_push(@s.pack_stack, s.pack); }
     if (pop) {
@@ -462,7 +462,7 @@ func:visibility = NIL(Session->:s) never fails {
     }
     Token:open = raw lex(s);
     string:which = raw spelling(s, raw lex(s));
-    if (w != Word.Push || open.kind != Tok.LParen) { pass raw warn(s, t.loc, PP + 31i64, "this #pragma isn't one that ncc knows, and is ignored"); }
+    if (w != Word.Push || open.kind != Tok.LParen) { pass raw warn(s, t.loc, PP + 31i64, "this #pragma isn't one that npkcee knows, and is ignored"); }
     drop list_push(@s.shown_stack, s.shown);
     if (raw which.eq("default")) { s.shown = Visibility.Default; }
     else if (raw which.eq("hidden")) { s.shown = Visibility.Hidden; }

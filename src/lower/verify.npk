@@ -1,5 +1,5 @@
 // What has to be true of every function's steps before they're written out. It's never
-// the C that's wrong when one of these isn't so: it's ncc.
+// the C that's wrong when one of these isn't so: it's npkcee.
 
 mod:verify;
 
@@ -49,7 +49,7 @@ func:reach = NIL(Session->:s, List<int64>->:left, int64:b) never fails {
 };
 
 func:broken = NIL(Session->:s, DeclId:f, int64:at, string:what) never fails {
-    pass raw fatal(s, s.decls[f.i].loc, GEN + 1i64, `ncc made a mistake in "&{raw name_of(s, s.decls[f.i].name)}", at step &{at}: &{what}`);
+    pass raw fatal(s, s.decls[f.i].loc, GEN + 1i64, `npkcee made a mistake in "&{raw name_of(s, s.decls[f.i].name)}", at step &{at}: &{what}`);
 };
 
 func:same_types = bool(Session->:s, int64:a, int64:b) never fails { pass s.cir.ins[a].ty == s.cir.ins[b].ty; };

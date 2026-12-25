@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""How fast are programs built by ncc, next to Clang's and GCC's? And how fast is ncc?
+"""How fast are programs built by npkcee, next to Clang's and GCC's? And how fast is npkcee?
 
     tests/speed.py [TIMES]
 
 SQLite's own speedtest1, Lua running tests/speed/work.lua, and xxHash over 256 MB, each built by
-ncc, Clang and GCC. The best of TIMES (5) runs is what's given, in seconds of processor time.
+npkcee, Clang and GCC. The best of TIMES (5) runs is what's given, in seconds of processor time.
 What the programs print must be the same whoever built them. Needs scripts/suites.sh and
 tests/projects.sh sqlite once before.
 """
@@ -14,7 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 S, P = ROOT + "/build/suites", ROOT + "/build/projects"
 OUT = P + "/speed"
 Q = P + "/sqlite-source"
-COMPILERS = [("ncc", ROOT + "/build/ncc"), ("clang", "clang-20"), ("gcc", "gcc")]
+COMPILERS = [("npkcee", ROOT + "/build/npkcee"), ("clang", "clang-20"), ("gcc", "gcc")]
 
 HASH = """#define XXH_INLINE_ALL
 #include "xxhash.h"
@@ -66,9 +66,9 @@ def main():
                     answers.add(re.sub(rb" *[0-9.]+s$", b"", text, flags=re.M))
             print("%-20s %-4s %s%s" % (name, level, "".join("%9.2fs" % b for b in best), "" if len(answers) == 1 else "   THEY DON'T SAY THE SAME"))
     for f in (Q + "/sqlite3.c",):
-        ncc, _ = run([ROOT + "/build/ncc", "-w", "-S", "-emit-llvm", f, "-o", OUT + "/out.ll"])
+        npkcee, _ = run([ROOT + "/build/npkcee", "-w", "-S", "-emit-llvm", f, "-o", OUT + "/out.ll"])
         clang, _ = run(["clang-20", "-w", "-O0", "-S", "-emit-llvm", f, "-o", OUT + "/out.ll"])
-        print("C to LLVM IR, %s, %d lines: ncc %.2fs, clang %.2fs" % (os.path.basename(f), open(f, errors="replace").read().count("\n"), ncc, clang))
+        print("C to LLVM IR, %s, %d lines: npkcee %.2fs, clang %.2fs" % (os.path.basename(f), open(f, errors="replace").read().count("\n"), npkcee, clang))
 
 
 main()

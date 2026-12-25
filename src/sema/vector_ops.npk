@@ -40,7 +40,7 @@ pub func:vector_over = QT(Session->:s, QT:ty, int64:bytes, Loc:loc) never fails 
     QT:elem = raw unqual(is (d.kind == TKind.Enum) : d.elem : ty);
     TKind:k = raw kind_of(s, elem);
     if (raw has_q(ty, Q_ATOMIC) || !(raw is_integer(s, elem)) && k != TKind.Float && k != TKind.Double || k == TKind.Bool || k == TKind.BitInt) {
-        drop err(s, loc, TYP + 168i64, `ncc has no vector of "&{raw type_text(s, ty)}"`);
+        drop err(s, loc, TYP + 168i64, `npkcee has no vector of "&{raw type_text(s, ty)}"`);
         pass raw plain(T_BAD);
     }
     int64:size = raw size_of(s, elem);

@@ -1,6 +1,6 @@
 // What the processor says of itself: the CPUID instruction.
-#ifndef __NCC_CPUID_H
-#define __NCC_CPUID_H
+#ifndef __NPKCEE_CPUID_H
+#define __NPKCEE_CPUID_H
 
 #define __cpuid(__leaf, __a, __b, __c, __d) \
     __asm__ __volatile__("cpuid" : "=a"(__a), "=b"(__b), "=c"(__c), "=d"(__d) : "0"(__leaf))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare ncc's floating point with Clang's, bit for bit.
+"""Compare npkcee's floating point with Clang's, bit for bit.
 
 usage: tests/softfloat.py [COUNT] [SEED]        COUNT numbers, a million by default
 
@@ -199,7 +199,7 @@ def main():
     wrong += bad
     for line, want, got in wrong[:20]:
         text = ' '.join(line)
-        print('%s\n    right %s\n    ncc   %s' % (text if len(text) < 200 else text[:200] + '...', want, got))
+        print('%s\n    right %s\n    npkcee   %s' % (text if len(text) < 200 else text[:200] + '...', want, got))
     print('softfloat: %d compared, %d wrong' % (done, len(wrong)))
     return 1 if wrong or done < count else 0
 

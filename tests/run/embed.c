@@ -1,4 +1,4 @@
-/* ncc: -std=c23 */
+/* npkcee: -std=c23 */
 // #embed: the bytes of a file, as numbers in a list.
 #include <stdio.h>
 #include <string.h>

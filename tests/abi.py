@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do functions compiled by ncc and by Clang understand each other?
+"""Do functions compiled by npkcee and by Clang understand each other?
 
     tests/abi.py [COUNT] [SEED] [-j N] [--other gcc]
 
@@ -7,13 +7,13 @@ Makes COUNT random functions (10,000 if not said), 50 to a program: with records
 every shape, bit-fields, packed and aligned ones, long doubles and __int128s, some of
 them variadic. Each program is in two halves, one with the functions and one that calls
 them, and every value that crosses is printed on both sides. It's built four ways, with
-ncc and the other compiler on either side, and all four have to print the same. The
+npkcee and the other compiler on either side, and all four have to print the same. The
 sizes and offsets that each half sees are printed too.
 """
 import argparse, concurrent.futures, os, random, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NCC = os.path.join(ROOT, "build", "ncc")
+NPKCEE = os.path.join(ROOT, "build", "npkcee")
 PER_FILE = 50
 
 # Vectors, whose elements are printed one at a time: the name, the type of an element, and how many.
@@ -212,7 +212,7 @@ class Maker:
         for f in range(PER_FILE):
             ret = None if r.random() < 0.1 else self.type(0.55)
             # Without AVX, GCC returns the large vectors in memory and Clang in several registers. A vector of
-            # one float is GCC's in memory and Clang's in a register: see scalar(). ncc does as GCC, both times.
+            # one float is GCC's in memory and Clang's in a register: see scalar(). npkcee does as GCC, both times.
             if not self.gcc and isinstance(ret, str) and (ret == "v1df" or ret in VECTORS and SIZES[VECTORS[ret][0]] * VECTORS[ret][1] > 16):
                 ret = "v4si"
             params = [self.type(0.45) for _ in range(r.choices(range(12), [1, 4, 5, 5, 4, 3, 3, 2, 2, 2, 1, 1])[0])]
@@ -267,20 +267,20 @@ class Maker:
 
 
 def check(seed, other, keep):
-    folder = tempfile.mkdtemp(prefix="ncc-abi-")
+    folder = tempfile.mkdtemp(prefix="npkcee-abi-")
     try:
         a, b = Maker(seed, "gcc" in other).program()
         for name, text in (("a.c", a), ("b.c", b)):
             with open(os.path.join(folder, name), "w") as f:
                 f.write(text)
         level = ["-O0", "-O2"][seed % 2]
-        for who, command in (("ncc", [NCC, "-w", level]), ("other", [other, "-w", "-std=gnu17", level])):
+        for who, command in (("npkcee", [NPKCEE, "-w", level]), ("other", [other, "-w", "-std=gnu17", level])):
             for half in "ab":
                 r = subprocess.run(command + ["-c", half + ".c", "-o", "%s-%s.o" % (who, half)], cwd=folder, capture_output=True, timeout=120)
                 if r.returncode != 0:
                     return seed, "%s can't compile %s.c: %s" % (who, half, r.stderr.decode(errors="replace")[:500])
         wanted = None
-        for x, y in (("other", "other"), ("ncc", "ncc"), ("ncc", "other"), ("other", "ncc")):
+        for x, y in (("other", "other"), ("npkcee", "npkcee"), ("npkcee", "other"), ("other", "npkcee")):
             subprocess.run(["clang-20", x + "-a.o", y + "-b.o", "-o", "p"], cwd=folder, check=True, capture_output=True)
             r = subprocess.run(["./p"], cwd=folder, capture_output=True, timeout=20)
             got = (r.returncode, r.stdout.decode(errors="replace").split("\n"))

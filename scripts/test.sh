@@ -1,10 +1,10 @@
 #!/bin/bash
-# All of ncc's tests, or a shorter round of them.
+# All of npkcee's tests, or a shorter round of them.
 #
 #     scripts/test.sh            what every commit passes: a few minutes
 #     scripts/test.sh --long     the real programs, more random ones and the whole of the torture tests too
 #
-# scripts/suites.sh fetches what isn't ncc's own, once.
+# scripts/suites.sh fetches what isn't npkcee's own, once.
 set -u
 cd "$(dirname "$0")/.."
 long=no
@@ -27,11 +27,11 @@ alone() {
 }
 pick() { [ $long = yes ] && echo $2 || echo $1; }
 
-alone "build" scripts/build.sh src/ncc_core.npk
-alone "build the command" scripts/build.sh src/ncc.npk
+alone "build" scripts/build.sh src/npkcee_core.npk
+alone "build the command" scripts/build.sh src/npkcee.npk
 alone "build the number tests" scripts/build.sh tests/tools/softfloat_bits.npk
 [ -e "$out/bad" ] && { rm -r "$out"; exit 1; }
-step "ncc's own programs" tests/programs.py tests/run/*.c
+step "npkcee's own programs" tests/programs.py tests/run/*.c
 step "the command" tests/command.py
 step "mistakes in C" tests/errors.py
 step "programs of one line, against Clang and GCC" tests/lines.py
@@ -60,7 +60,7 @@ step "random programs" tests/random_c.py $(pick 100 3000)
 step "a compiler that builds itself" tests/bootstrap.sh
 if [ $long = yes ]; then
     step "real programs" tests/projects.sh
-    [ -e build/nikos/bin/ikos-analyzer ] && step "NIKOS on ncc's code" tests/nikos.py
+    [ -e build/nikos/bin/ikos-analyzer ] && step "NIKOS on npkcee's code" tests/nikos.py
     step "DOOM's pictures, against Clang" tests/doom.py
     step "programs by Csmith" tests/csmith.py 200
     step "GCC's torture tests" tests/torture.py

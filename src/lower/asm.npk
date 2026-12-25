@@ -146,12 +146,12 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
             (116u8) { w.text = "{st}"; reg = true; },
             (117u8) { w.text = "{st(1)}"; reg = true; },
             (102u8) { w.text = "f"; reg = true; },
-            (*) { drop err(s, loc, SYN + 91i64, `ncc doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
+            (*) { drop err(s, loc, SYN + 91i64, `npkcee doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
         }
     }
     if (reg || w.tied) { w.memory = false; }                    // a register does whenever it may
     if (!reg && !w.tied && !w.memory) {
-        if (!immediate || is_out) { drop err(s, loc, SYN + 91i64, `ncc doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
+        if (!immediate || is_out) { drop err(s, loc, SYN + 91i64, `npkcee doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
         else if (!s.opt.optimize && !(raw is_constant(s, o.e)) && !(raw fixed_value(s, o.e)).fine) { drop err(s, loc, SYN + 93i64, "this has to be a constant, and it isn't one that's known now"); }
         w.text = "i";
     }

@@ -1,14 +1,14 @@
 #!/bin/bash
-# A compiler built by a compiler built by ncc.
+# A compiler built by a compiler built by npkcee.
 #
 #     tests/bootstrap.sh
 #
-# ncc builds chibicc, a small C compiler (S1). S1 builds chibicc (S2), and S2 builds it again (S3).
+# npkcee builds chibicc, a small C compiler (S1). S1 builds chibicc (S2), and S2 builds it again (S3).
 # Clang does the same start: R1, and R1 builds R2. Everything S1, S2 and R1 write must be the same,
-# byte for byte: R1 catches a mistake of ncc's that S1 would hand on to S2 and S3 alike.
+# byte for byte: R1 catches a mistake of npkcee's that S1 would hand on to S2 and S3 alike.
 set -eu
 cd "$(dirname "$0")/.."
-N=$PWD/build/ncc
+N=$PWD/build/npkcee
 P=$PWD/build/projects/bootstrap
 bad=0
 for O in -O0 -O2; do

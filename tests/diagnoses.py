@@ -7,14 +7,14 @@ A test with a `dg-error` in it has to be refused. Any other has to compile, and 
 runs. Those in tests/diagnoses_known.txt go another way, for the reasons given there, and one of them that
 doesn't is a mistake in the list. --list shows what goes another way and why, whether it's known or not.
 
-What the tests expect of warnings and of optimizing isn't looked at. Tests that ask for something ncc's
+What the tests expect of warnings and of optimizing isn't looked at. Tests that ask for something npkcee's
 targets don't have (another processor, decimal floating point, LTO and the like) are left out.
 """
 import argparse, concurrent.futures, os, re, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = ROOT + "/build/suites/gcc-tests/gcc/testsuite/gcc.dg"
-NCC = ROOT + "/build/ncc"
+NPKCEE = ROOT + "/build/npkcee"
 HERE = re.compile(r"x86_64|i\?86|\*-\*-\*|linux|lp64|int32|native|\|\|")
 NOT_HERE = re.compile(r"dg-require-effective-target\s+(\{?\s*)(dfp|lto|int128|vect|ilp32|bitint|offload|size20|tls_run|pie_enabled|powerpc|arm|mips|sparc|label_values_x)")
 KEPT = re.compile(r"-(std=|ansi|D|O|U|funsigned|fsigned|include|trigraphs|fwrapv|fno-common|fcommon|fgnu89|fms-ext|fplan9|ffree|fno-built|lm|w$|pedantic)")
@@ -39,7 +39,7 @@ def one(name, folder):
         return None
     wrong = re.search(r"dg-error|dg-bogus-x", text) is not None
     exe = f"{folder}/{name}"
-    words = [NCC, "-w", *options(text), path, "-o", exe] + (["-lm"] if runs else ["-c"])
+    words = [NPKCEE, "-w", *options(text), path, "-o", exe] + (["-lm"] if runs else ["-c"])
     try:
         r = subprocess.run(words, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=60)
     except subprocess.TimeoutExpired:
@@ -75,7 +75,7 @@ def main():
     known = {line.strip() for line in open(ROOT + "/tests/diagnoses_known.txt") if line.strip() and not line.startswith("#")}
     names = sorted(f[:-2] for f in os.listdir(TESTS) if f.endswith(".c"))[k - 1::n]
     count = other = bad = 0
-    with tempfile.TemporaryDirectory(prefix="ncc-dg-") as folder, concurrent.futures.ThreadPoolExecutor(a.j) as pool:
+    with tempfile.TemporaryDirectory(prefix="npkcee-dg-") as folder, concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         for name, said in zip(names, pool.map(lambda x: one(x, folder), names)):
             if said is None:
                 continue

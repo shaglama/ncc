@@ -1,4 +1,4 @@
-// Constraints that ncc doesn't know, which are looked at last.
+// Constraints that npkcee doesn't know, which are looked at last.
 int f(int n)
 {
     asm("" : "=!"(n));          //~ error SYN-091

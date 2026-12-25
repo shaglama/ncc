@@ -1,4 +1,4 @@
-// Everything ncc knows while it compiles one file. One of these is made in `main`, and
+// Everything npkcee knows while it compiles one file. One of these is made in `main`, and
 // a pointer to it goes down to every function.
 //
 // ALL TEXT IS IN ONE POOL. Source files, pasted tokens and macros from the command line
@@ -33,7 +33,7 @@ pub struct:Options = {
     int64:max_steps;            // how many macros may be expanded
     bool:pic;                   // the code can be put anywhere
     bool:pie;                   // and it's for a program
-    bool:optimize;              // something after ncc will: only __OPTIMIZE__ tells
+    bool:optimize;              // something after npkcee will: only __OPTIMIZE__ tells
     bool:wrapv;                 // signed arithmetic goes round
     bool:c94;                   // C90 with the amendment of 1994
     bool:c89;                   // no __STDC_VERSION__
@@ -43,7 +43,7 @@ pub struct:Options = {
     bool:ms;                    // -fms-extensions: a struct with a tag or a typedef's name can be an unnamed member
     bool:common;                // a variable without a value can be in several files
     bool:debug;
-    string:folder;              // where ncc was started, for a debugger to find the files
+    string:folder;              // where npkcee was started, for a debugger to find the files
     bool:no_builtin;            // a function called memcpy can be anyone's
     string:date;                // what __DATE__ and __TIME__ say
     string:time;
@@ -59,7 +59,7 @@ pub struct:Session = {
     bool:broken_output;         // a message couldn't be written
     DebugState:dbg;
     int64:extent;               // where the values of the last initializer end
-    bool:defect;                // the mistake is in ncc
+    bool:defect;                // the mistake is in npkcee
     bool:careful_registers;     // LLVM has to give them out with care at -O0 too: see lower/asm.npk
     Loc:first_bad;              // the first expression that has no meaning
 

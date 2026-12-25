@@ -1,4 +1,4 @@
-/* ncc: -std=gnu17 -pthread */
+/* npkcee: -std=gnu17 -pthread */
 // _Atomic and <stdatomic.h>, alone and with four threads at once.
 #include <stdatomic.h>
 #include <stdio.h>

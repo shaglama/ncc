@@ -1,5 +1,5 @@
-/* ncc: -O2 */
-// What real programs had, and ncc hadn't: from TinyCC's tests, Janet, Redis and others.
+/* npkcee: -O2 */
+// What real programs had, and npkcee hadn't: from TinyCC's tests, Janet, Redis and others.
 #include <stdio.h>
 extern int weak_one __attribute__((weak)); static int own; static struct { int a, b[3]; } st;
 int s1[] = { "a" ? 5 : 6, &s1 ? 42 : -1, !&own, &own && 1, &s1[1] ? 1 : 2 }, s2 = st.b ? 7 : 8;

@@ -93,7 +93,7 @@ def main():
             "for (int i = 0; i < (int)(sizeof all / sizeof *all); i++) __builtin_printf(\"%d\\n\", all[i]); }\n"
         open(tmp + "/a.c", "w").write(text)
         said = []
-        for cc in (ROOT + "/build/ncc", "clang-20", "gcc"):
+        for cc in (ROOT + "/build/npkcee", "clang-20", "gcc"):
             p = subprocess.run([cc, "-std=gnu17", "-w", "a.c", "-o", "a"], cwd=tmp, capture_output=True, text=True)
             if p.returncode:
                 print(f"{cc} refuses it:\n" + p.stderr[:1500])

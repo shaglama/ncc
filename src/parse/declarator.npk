@@ -224,7 +224,7 @@ func:steps_of = NIL(Session->:s, Declared->:d, bool:named, Attrs->:a) {
     List<DOp>:stars = raw list_init::<DOp>(4i64);
     relay attributes(s, a);
     while (raw at(s, Tok.Star) || raw at(s, Tok.Caret)) unbounded {
-        if (raw at(s, Tok.Caret)) { relay wrong(s, 21i64, "ncc has no blocks"); }
+        if (raw at(s, Tok.Caret)) { relay wrong(s, 21i64, "npkcee has no blocks"); }
         DOp:op = raw new_op(DOpKind.Pointer, s.tok.loc);
         drop advance(s);
         op.q = relay pointer_words(s, a);

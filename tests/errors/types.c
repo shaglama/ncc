@@ -1,4 +1,4 @@
-/* ncc: -std=c23 */ // Declarations that say something impossible.
+/* npkcee: -std=c23 */ // Declarations that say something impossible.
 #include <stddef.h>
 struct later;
 typedef void nothing;

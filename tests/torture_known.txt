@@ -50,7 +50,7 @@ printf-chk-1.c
 vfprintf-chk-1.c
 vprintf-chk-1.c
 
-# GCC's own types for wide bit-fields: Clang promotes them as ncc does
+# GCC's own types for wide bit-fields: Clang promotes them as npkcee does
 bitfld-3.c
 bitfld-5.c
 pr32244-1.c
@@ -71,7 +71,7 @@ va-arg-pack-1.c
 # it writes a llabs of its own, and expects a call to it to be the built-in one all the same
 20021127-1.c
 
-# a struct larger than ncc's largest
+# a struct larger than npkcee's largest
 991014-1.c
 
 # it wants an optimization at -O0 too

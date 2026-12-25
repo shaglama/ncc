@@ -1,6 +1,6 @@
-// ncc-core: from one C file to LLVM IR. The driver runs it, and what comes after it.
+// npkcee-core: from one C file to LLVM IR. The driver runs it, and what comes after it.
 
-mod:ncc_core;
+mod:npkcee_core;
 
 use "../.nitpick/lib/nio.npk".*;
 use "./contracts/c_tokens.npk".*;
@@ -23,7 +23,7 @@ use "./source/source_map.npk".*;
 
 error:CannotWrite;
 
-fixed string:USAGE = "usage: ncc_core [-E | -fsyntax-only] [-o FILE] [-std=c17|gnu17|c23|gnu23] [-I DIR] [-iquote DIR] [-isystem DIR]\n                [-D NAME[=VALUE]] [-U NAME] [-include FILE] [-w] [-Werror] [-g] [-O] [-fwrapv] [-ffreestanding]\n                [-fno-builtin] [-fno-pic] [-fno-pie] [-trigraphs] FILE.c\nWrites LLVM IR for x86-64 Linux to FILE, or to standard output.";
+fixed string:USAGE = "usage: npkcee_core [-E | -fsyntax-only] [-o FILE] [-std=c17|gnu17|c23|gnu23] [-I DIR] [-iquote DIR] [-isystem DIR]\n                [-D NAME[=VALUE]] [-U NAME] [-include FILE] [-w] [-Werror] [-g] [-O] [-fwrapv] [-ffreestanding]\n                [-fno-builtin] [-fno-pic] [-fno-pie] [-trigraphs] FILE.c\nWrites LLVM IR for x86-64 Linux to FILE, or to standard output.";
 
 struct:Job = {
     bool:only_pp;
@@ -74,7 +74,7 @@ func:set_standard = NIL(Session->:s, string:name) never fails {
     else if (raw name.eq("c99") || raw name.eq("gnu99") || raw name.eq("iso9899:1999")) { s.opt.std = 9i64; }
     // Older ones are read as C99 with GNU's additions: nothing they have is missing from it but `int` that isn't written.
     else if (raw name.eq("c89") || raw name.eq("c90") || raw name.eq("gnu89") || raw name.eq("gnu90") || raw name.eq("ansi") || raw name.eq("iso9899:1990") || raw name.eq("iso9899:199409")) { s.opt.std = 9i64; s.opt.c89 = true; s.opt.gnu_inline = true; }
-    else { drop complain(s, `ncc knows C17 and C23, and not "-std=&{name}"`); }
+    else { drop complain(s, `npkcee knows C17 and C23, and not "-std=&{name}"`); }
     pass NIL;
 };
 
@@ -172,7 +172,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-fgnu89-inline")) { s.opt.gnu_inline = true; }
         else if (raw starts(a, "-fvisibility=")) {
             s.opt.hides = raw a.eq("-fvisibility=hidden") || raw a.eq("-fvisibility=internal");
-            if (!s.opt.hides && !(raw a.eq("-fvisibility=default"))) { drop complain(s, `ncc doesn't do what "&{a}" asks for`); }
+            if (!s.opt.hides && !(raw a.eq("-fvisibility=default"))) { drop complain(s, `npkcee doesn't do what "&{a}" asks for`); }
         }
         else if (raw a.eq("-mno-red-zone")) { s.opt.no_red_zone = true; }
         else if (raw a.eq("-mred-zone")) { s.opt.no_red_zone = false; }
@@ -187,9 +187,9 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-ferror-limit=")) { int64:n = raw number_after(s, a, 14i64); s.opt.max_errors = is (n == 0i64) : 1000000000i64 : n; }
         else if (raw starts(a, "-fmax-errors=")) { int64:n = raw number_after(s, a, 13i64); s.opt.max_errors = is (n == 0i64) : 1000000000i64 : n; }
         else if (raw starts(a, "--max-expansions=")) { s.opt.max_steps = raw number_after(s, a, 17i64); }
-        else if (raw is_beyond(a)) { drop complain(s, `ncc doesn't do what "&{a}" asks for`); }
-        else if (raw starts(a, "-W") || raw starts(a, "-f") || raw starts(a, "-m") || raw a.eq("-pedantic") || raw a.eq("-pedantic-errors") || raw a.eq("-pipe")) { }      // nothing ncc does depends on it
-        else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `ncc_core doesn't know the option "&{a}"`); }
+        else if (raw is_beyond(a)) { drop complain(s, `npkcee doesn't do what "&{a}" asks for`); }
+        else if (raw starts(a, "-W") || raw starts(a, "-f") || raw starts(a, "-m") || raw a.eq("-pedantic") || raw a.eq("-pedantic-errors") || raw a.eq("-pipe")) { }      // nothing npkcee does depends on it
+        else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `npkcee_core doesn't know the option "&{a}"`); }
         else if (job.input.len > 0i64) { drop complain(s, `one file at a time: "&{job.input}", and not "&{a}" too`); }
         else { job.input = move(a); }
     }
@@ -248,7 +248,7 @@ func:main = int32(cstring[]:argv) {
         drop translation_unit(@s);
         drop end_of_file(@s);
         // Whatever has no meaning has had its error.
-        if (s.first_bad.v != 0i64 && s.errors == 0i64) { drop fatal(@s, s.first_bad, GEN + 2i64, "ncc can't make sense of this, and doesn't say why: that's a mistake in ncc"); }
+        if (s.first_bad.v != 0i64 && s.errors == 0i64) { drop fatal(@s, s.first_bad, GEN + 2i64, "npkcee can't make sense of this, and doesn't say why: that's a mistake in npkcee"); }
     }
     if (job.only_pp || !job.only_check && s.errors == 0i64) {
         // Only now: a file with a mistake in it leaves no output behind.
