@@ -56,20 +56,25 @@ func:classify_into = NIL(Session->:s, QT:ty, int64:offset, Halves->:h) never fai
     pick (d.kind) {
         (TKind.Record) {
             Record:r = s.records[d.rec.i];
+            // The rules that come after merging hold for a record in a record too.
+            Halves:own = Halves{ low: Class8.Nothing, high: Class8.Nothing };
             for (int64:i in 0i64...r.count) {
                 Member:m = s.members[r.first + i];
                 if (m.is_bits) {
                     if (m.name.i == 0i64) { continue; }
                     int64:first = (offset + m.offset) * 8i64 + m.bit;
-                    drop add_class(h, first / 8i64, Class8.Whole);
-                    drop add_class(h, (first + m.width - 1i64) / 8i64, Class8.Whole);
+                    drop add_class(@own, first / 8i64, Class8.Whole);
+                    drop add_class(@own, (first + m.width - 1i64) / 8i64, Class8.Whole);
                     continue;
                 }
                 // A member that isn't where its type wants it puts all of this in memory.
                 int64:a = raw align_of(s, m.ty);
                 if (a > 0i64 && (offset + m.offset) % a != 0i64) { h.low = Class8.Memory; pass NIL; }
-                drop classify_into(s, m.ty, offset + m.offset, h);
+                drop classify_into(s, m.ty, offset + m.offset, @own);
             }
+            if (own.high == Class8.X87Up && own.low != Class8.X87) { own.low = Class8.Memory; }
+            h.low = raw merged(h.low, own.low);
+            h.high = raw merged(h.high, own.high);
         },
         (TKind.Array) {
             int64:size = raw size_of(s, d.elem);
