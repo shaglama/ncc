@@ -1,0 +1,479 @@
+// Statements: C17 6.8, and GNU's labels and asm.
+
+mod:statement;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/words.npk".*;
+use "../lex/literals.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/operators.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./attributes.npk".*;
+use "./declaration.npk".*;
+use "./expression.npk".*;
+use "./scope.npk".*;
+use "./strings.npk".*;
+use "./tokens.npk".*;
+
+pub func:add_stmt = StmtId(Session->:s, Stmt:st) never fails {
+    drop list_push(@s.stmts, st);
+    pass StmtId{ i: s.stmts.count - 1i64 };
+};
+
+func:new_stmt = Stmt(SOp:op, Loc:loc) never fails {
+    Stmt:st = BLANK_STMT;
+    st.op = op;
+    st.loc = loc;
+    pass st;
+};
+
+// Statements one after the other.
+#[derive(Copy)]
+pub struct:Chain = { StmtId:first; StmtId:last; };
+
+pub func:link = NIL(Session->:s, Chain->:c, StmtId:st) never fails {
+    if (st.i == 0i64) { pass NIL; }
+    if (c.first.i == 0i64) { c.first = st; } else { s.stmts[c.last.i].next = st; }
+    c.last = st;
+    pass NIL;
+};
+
+// The sizes that have to be worked out before what comes next.
+pub func:link_sizes = NIL(Session->:s, Chain->:c, int64:from) never fails {
+    for (int64:i in from...s.sizes.count) { drop link(s, c, s.sizes[i]); }
+    drop list_truncate(@s.sizes, from);
+    pass NIL;
+};
+
+// --- labels --------------------------------------------------------------------------------------------
+
+pub func:new_label = LabelId(Session->:s, SymId:name, Loc:loc) never fails {
+    drop list_push(@s.labels, Label{ name: name, placed: false, taken: false, block: 0i64, scope: 0i64, loc: loc });
+    pass LabelId{ i: s.labels.count - 1i64 };
+};
+
+// The label called `name`, wherever in the function it is.
+pub func:label_called = LabelId(Session->:s, SymId:name, Loc:loc) never fails {
+    int64:i = s.labels.count;
+    while (i > 1i64) decreases i {
+        i -= 1i64;
+        if (s.labels[i].name.i == name.i) { pass LabelId{ i: i }; }
+    }
+    pass raw new_label(s, name, loc);
+};
+
+func:labeled = StmtId(Session->:s, LabelId:l, Loc:loc) {
+    Stmt:st = raw new_stmt(SOp.Labeled, loc);
+    st.label = l;
+    s.labels[l.i].placed = true;
+    Attrs:a = raw no_attrs();
+    relay attributes(s, @a);
+    // C23 lets a label stand before a declaration, or at the end of a block.
+    if (!(raw at(s, Tok.RBrace)) && !(raw starts_declaration(s, s.tok))) { st.s1 = relay statement(s); }
+    pass raw add_stmt(s, st);
+};
+
+// --- switch --------------------------------------------------------------------------------------------------
+
+func:case_label = StmtId(Session->:s) {
+    Loc:loc = s.tok.loc;
+    drop advance(s);
+    if (s.switches == 0i64) { relay wrong(s, 50i64, `"case" belongs in a switch`); }
+    int64:of = s.switches;
+    QT:ty = raw type_of(s, s.stmts[of].a);
+    ExprId:e = relay constant(s, "a case");
+    Case:c = Case{ low: 0u128, high: 0u128, label: raw new_label(s, NO_SYM, loc), next: s.stmts[of].n, loc: loc };
+    if (raw is_integer(s, ty)) {
+        c.low = raw fitted(s, s.exprs[e.i].v, ty);
+        if (c.low != s.exprs[e.i].v && raw small_value(s, e) >= 0i64) { drop warn(s, loc, TYP + 130i64, `this doesn't fit in "&{raw type_text(s, ty)}", which the switch is about`); }
+    }
+    c.high = c.low;
+    if (raw accept(s, Tok.Ellipsis)) {
+        ExprId:h = relay constant(s, "a case");
+        if (raw is_integer(s, ty)) { c.high = raw fitted(s, s.exprs[h.i].v, ty); }
+        bool:upside_down = is (raw is_unsigned(s, ty)) : c.high < c.low : (c.high =>! int128) < (c.low =>! int128);
+        if (upside_down) { drop warn(s, loc, TYP + 131i64, "this range has nothing in it"); c.high = c.low; }
+    }
+    relay expect(s, Tok.Colon, `":"`);
+    drop list_push(@s.cases, c);
+    s.stmts[of].n = s.cases.count - 1i64;
+    pass relay labeled(s, c.label, loc);
+};
+
+// No value may be there twice.
+func:check_cases = NIL(Session->:s, int64:first, bool:uns) never fails {
+    List<Case>:sorted = raw list_init::<Case>(16i64);
+    int64:i = first;
+    while (i != 0i64) unbounded {               // the chain ends
+        drop list_push(@sorted, s.cases[i]);
+        i = s.cases[i].next;
+    }
+    // The last comes first in the chain, and most are written in order, so they're turned
+    // round before they're put in order.
+    uint128:flip = is (uns) : 0u128 : 1u128 << 127u128;
+    int64:n = sorted.count;
+    for (int64:k in 0i64...n / 2i64) { Case:c = sorted[k]; Case:d = sorted[n - 1i64 - k]; sorted[k] = d; sorted[n - 1i64 - k] = c; }
+    for (int64:k in 1i64...n) {
+        Case:x = sorted[k];
+        int64:to = k;
+        while (to > 0i64 && (sorted[to - 1i64].low ^ flip) > (x.low ^ flip)) decreases to { Case:up = sorted[to - 1i64]; sorted[to] = up; to -= 1i64; }
+        sorted[to] = x;
+    }
+    for (int64:k in 1i64...n) {
+        if ((sorted[k].low ^ flip) <= (sorted[k - 1i64].high ^ flip)) {
+            drop err(s, sorted[k].loc, TYP + 132i64, "this switch has the same case twice");
+            drop note(s, sorted[k - 1i64].loc, "the other is here");
+        }
+    }
+    pass NIL;
+};
+
+func:switch_statement = StmtId(Session->:s, Loc:loc) {
+    relay expect(s, Tok.LParen, `"("`);
+    ExprId:e = raw value_of(s, relay expression(s));
+    relay expect(s, Tok.RParen, `")"`);
+    if (!(raw is_bad_expr(s, e)) && !(raw is_integer(s, raw type_of(s, e)))) {
+        drop err(s, loc, TYP + 133i64, `a switch is about an integer, and this is a "&{raw type_text(s, raw type_of(s, e))}"`);
+        e = raw int_of(s, 0i64, T_INT, loc);
+    }
+    Stmt:st = raw new_stmt(SOp.Switch, loc);
+    st.a = raw promoted(s, e);
+    StmtId:id = raw add_stmt(s, st);
+    int64:outer = s.switches;
+    s.switches = id.i;
+    s.breaks += 1i64;
+    Result<StmtId>:body = statement(s);
+    s.switches = outer;
+    s.breaks -= 1i64;
+    if (body.is_error) { fail Syntax; }
+    s.stmts[id.i].s1 = body ?! Syntax;
+    drop check_cases(s, s.stmts[id.i].n, raw is_unsigned(s, raw type_of(s, st.a)));
+    pass id;
+};
+
+// --- loops --------------------------------------------------------------------------------------------------------
+
+func:loop_body = StmtId(Session->:s) {
+    s.loops += 1i64;
+    s.breaks += 1i64;
+    Result<StmtId>:r = statement(s);
+    s.loops -= 1i64;
+    s.breaks -= 1i64;
+    if (r.is_error) { fail Syntax; }
+    pass r ?! Syntax;
+};
+
+func:bracketed_condition = ExprId(Session->:s) {
+    relay expect(s, Tok.LParen, `"("`);
+    ExprId:e = raw condition(s, relay expression(s));
+    relay expect(s, Tok.RParen, `")"`);
+    pass e;
+};
+
+func:for_statement = StmtId(Session->:s, Loc:loc) {
+    relay expect(s, Tok.LParen, `"("`);
+    int64:mark = raw open_scope(s);
+    Result<StmtId>:r = rest_of_for(s, loc);
+    drop close_scope(s, mark);
+    if (r.is_error) { fail Syntax; }
+    pass r ?! Syntax;
+};
+
+func:rest_of_for = StmtId(Session->:s, Loc:loc) {
+    Stmt:st = raw new_stmt(SOp.For, loc);
+    if (raw starts_declaration(s, s.tok)) {
+        Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
+        relay local_declaration(s, @c);
+        st.s1 = c.first;
+    }
+    else if (!(raw accept(s, Tok.Semi))) {
+        Stmt:first = raw new_stmt(SOp.Expr, s.tok.loc);
+        first.a = raw value_of(s, relay expression(s));
+        st.s1 = raw add_stmt(s, first);
+        relay expect(s, Tok.Semi, `";"`);
+    }
+    if (!(raw at(s, Tok.Semi))) { st.a = raw condition(s, relay expression(s)); }
+    relay expect(s, Tok.Semi, `";"`);
+    if (!(raw at(s, Tok.RParen))) { st.b = raw value_of(s, relay expression(s)); }
+    relay expect(s, Tok.RParen, `")"`);
+    st.s2 = relay loop_body(s);
+    pass raw add_stmt(s, st);
+};
+
+// --- return ----------------------------------------------------------------------------------------------------------
+
+func:return_statement = StmtId(Session->:s, Loc:loc) {
+    Stmt:st = raw new_stmt(SOp.Return, loc);
+    QT:ret = raw elem_of(s, s.decls[s.fun.i].ty);
+    if (!(raw at(s, Tok.Semi))) {
+        ExprId:e = raw value_of(s, relay expression(s));
+        if (raw is_void(s, ret)) {
+            if (!(raw is_void(s, raw type_of(s, e))) && !(raw is_bad_expr(s, e))) { drop warn(s, loc, TYP + 134i64, "this function returns nothing, and this has a value"); }
+            st.a = raw cast_to(s, e, raw plain(T_VOID));
+        }
+        else { st.a = raw assign_to(s, e, ret, "what's returned"); }
+    }
+    else if (!(raw is_void(s, ret))) { drop warn(s, loc, TYP + 135i64, `this function returns a "&{raw type_text(s, ret)}", and there's nothing here`); }
+    relay expect(s, Tok.Semi, `";"`);
+    pass raw add_stmt(s, st);
+};
+
+// --- asm ----------------------------------------------------------------------------------------------------------------
+
+func:asm_operand_list = int64(Session->:s, bool:outputs) {
+    int64:n = 0i64;
+    while (!(raw at(s, Tok.Colon)) && !(raw at(s, Tok.ColonColon)) && !(raw at(s, Tok.RParen))) unbounded {       // each turn reads one
+        AsmOperand:o = AsmOperand{ name: NO_SYM, at: 0i64, len: 0i64, e: NO_EXPR };
+        if (raw accept(s, Tok.LBracket)) {
+            o.name = relay expect_name(s, "a name");
+            relay expect(s, Tok.RBracket, `"]"`);
+        }
+        SymId:c = relay string_name(s);
+        o.at = s.syms[c.i].at;
+        o.len = s.syms[c.i].len;
+        relay expect(s, Tok.LParen, `"("`);
+        ExprId:e = relay expression(s);
+        relay expect(s, Tok.RParen, `")"`);
+        bool:in_memory = false;
+        for (int64:i in 0i64...o.len) { if (s.text[o.at + i] == 109u8) { in_memory = true; } }
+        o.e = is (outputs || in_memory && s.exprs[e.i].lval) : e : raw value_of(s, e);
+        if (outputs && !s.exprs[e.i].lval && !(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "what an asm writes to has to be a thing, not a value"); }
+        drop list_push(@s.asm_operands, o);
+        n += 1i64;
+        if (!(raw accept(s, Tok.Comma))) { break; }
+    }
+    pass n;
+};
+
+// `:`, or the first half of `::`.
+func:asm_colon = bool(Session->:s, bool->:half) never fails {
+    if (<-half) { <-half = false; drop advance(s); pass true; }
+    if (raw at(s, Tok.ColonColon)) { <-half = true; pass true; }
+    pass raw accept(s, Tok.Colon);
+};
+
+pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
+    AsmStmt:x = AsmStmt{
+        at: 0i64, len: 0i64, first: s.asm_operands.count, outs: 0i64, ins: 0i64, clobbers: s.asm_clobbers.count, clobber_count: 0i64,
+        labels: s.asm_labels.count, label_count: 0i64, is_volatile: false, basic: true };
+    while (raw at(s, Tok.KwVolatile) || raw at(s, Tok.KwInline) || raw at(s, Tok.KwGoto)) unbounded {
+        if (raw at(s, Tok.KwVolatile)) { x.is_volatile = true; }
+        drop advance(s);
+    }
+    relay expect(s, Tok.LParen, `"("`);
+    SymId:t = relay string_name(s);
+    x.at = s.syms[t.i].at;
+    x.len = s.syms[t.i].len;
+    bool:half = false;
+    if (raw asm_colon(s, @half)) {
+        x.basic = false;
+        if (!half) { x.outs = relay asm_operand_list(s, true); }
+        if (raw asm_colon(s, @half)) {
+            if (!half) { x.ins = relay asm_operand_list(s, false); }
+            if (raw asm_colon(s, @half)) {
+                while (!half && raw at(s, Tok.Str)) unbounded {         // each turn reads one
+                    drop list_push(@s.asm_clobbers, relay string_name(s));
+                    x.clobber_count += 1i64;
+                    if (!(raw accept(s, Tok.Comma))) { break; }
+                }
+                if (raw asm_colon(s, @half)) {
+                    while (raw at(s, Tok.Ident)) unbounded {
+                        Loc:at_label = s.tok.loc;
+                        SymId:name = relay expect_name(s, "a label");
+                        drop list_push(@s.asm_labels, raw label_called(s, name, at_label));
+                        x.label_count += 1i64;
+                        if (!(raw accept(s, Tok.Comma))) { break; }
+                    }
+                }
+            }
+        }
+    }
+    relay expect(s, Tok.RParen, `")"`);
+    relay expect(s, Tok.Semi, `";"`);
+    if (x.label_count > 0i64) { drop err(s, loc, SYN + 92i64, "ncc has no asm goto"); }
+    drop list_push(@s.asms, x);
+    Stmt:st = raw new_stmt(SOp.Asm, loc);
+    st.n = s.asms.count - 1i64;
+    pass raw add_stmt(s, st);
+};
+
+// --- all of them -------------------------------------------------------------------------------------------------------------
+
+func:local_labels = NIL(Session->:s) {
+    drop advance(s);
+    while (true) unbounded {                    // each turn reads a name
+        Loc:loc = s.tok.loc;
+        SymId:name = relay expect_name(s, "a label");
+        discard(raw new_label(s, name, loc));
+        if (!(raw accept(s, Tok.Comma))) { break; }
+    }
+    pass relay expect(s, Tok.Semi, `";"`);
+};
+
+func:block_item = NIL(Session->:s, Chain->:c) {
+    if (raw at(s, Tok.KwLabel)) { pass relay local_labels(s); }
+    if (raw at(s, Tok.KwExtension)) {
+        while (raw accept(s, Tok.KwExtension)) unbounded { }
+        if (raw starts_declaration(s, s.tok)) { pass relay local_declaration(s, c); }
+    }
+    // `T: x;` is a label even when T is a type. An attribute alone can belong to either.
+    bool:is_label = raw at(s, Tok.Ident) && (raw peek(s)).kind == Tok.Colon;
+    if (!is_label && raw starts_declaration(s, s.tok)) { pass relay local_declaration(s, c); }
+    if (raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) {
+        Attrs:a = raw no_attrs();
+        relay attributes(s, @a);
+        pass relay block_item(s, c);
+    }
+    StmtId:st = relay statement(s);
+    drop link(s, c, st);
+    pass NIL;
+};
+
+// What's between the braces. The parser is after the `{`, and stops at the `}`.
+pub func:block_items = StmtId(Session->:s) {
+    Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
+    int64:labels = s.labels.count;
+    while (!(raw at(s, Tok.RBrace))) unbounded {            // each turn reads a statement
+        if (raw at(s, Tok.Eof)) { relay wrong(s, 1i64, `there should be "}" before the end of the file`); }
+        int64:nest = s.nest;
+        int64:switches = s.switches;
+        int64:mark = s.bindings.count;
+        int64:depth = s.scope;
+        Result<NIL>:r = block_item(s, @c);
+        if (r.is_error) {
+            s.nest = nest;
+            s.switches = switches;
+            drop back_to_scope(s, mark, depth);
+            drop list_clear(@s.sizes);
+            drop skip_statement(s);
+        }
+    }
+    pass c.first;
+};
+
+pub func:block = StmtId(Session->:s) {
+    relay deeper(s);
+    Stmt:st = raw new_stmt(SOp.Block, s.tok.loc);
+    relay expect(s, Tok.LBrace, `"{"`);
+    int64:mark = raw open_scope(s);
+    int64:labels = s.labels.count;
+    bool:own = raw at(s, Tok.KwLabel);
+    Result<StmtId>:r = block_items(s);
+    drop close_scope(s, mark);
+    if (r.is_error) { fail Syntax; }
+    st.s1 = r ?! Syntax;
+    // Labels declared here with __label__ are nobody else's.
+    if (own) { for (int64:i in labels...s.labels.count) { s.labels[i].name = NO_SYM; } }
+    drop advance(s);
+    s.nest -= 1i64;
+    pass raw add_stmt(s, st);
+};
+
+pub func:statement = StmtId(Session->:s) {
+    Token:t = s.tok;
+    relay deeper(s);
+    StmtId:id = relay one_statement(s, t);
+    s.nest -= 1i64;
+    pass id;
+};
+
+func:one_statement = StmtId(Session->:s, Token:t) {
+    Loc:loc = t.loc;
+    pick (t.kind) {
+        (Tok.LBrace) { pass relay block(s); },
+        (Tok.Semi) { drop advance(s); pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); },
+        (Tok.KwIf) {
+            drop advance(s);
+            Stmt:st = raw new_stmt(SOp.If, loc);
+            int64:mark = raw open_scope(s);
+            st.a = relay bracketed_condition(s);
+            st.s1 = relay statement(s);
+            if (raw accept(s, Tok.KwElse)) { st.s2 = relay statement(s); }
+            drop close_scope(s, mark);
+            pass raw add_stmt(s, st);
+        },
+        (Tok.KwWhile) {
+            drop advance(s);
+            Stmt:st = raw new_stmt(SOp.While, loc);
+            st.a = relay bracketed_condition(s);
+            st.s1 = relay loop_body(s);
+            pass raw add_stmt(s, st);
+        },
+        (Tok.KwDo) {
+            drop advance(s);
+            Stmt:st = raw new_stmt(SOp.DoWhile, loc);
+            st.s1 = relay loop_body(s);
+            relay expect(s, Tok.KwWhile, `"while"`);
+            st.a = relay bracketed_condition(s);
+            relay expect(s, Tok.Semi, `";"`);
+            pass raw add_stmt(s, st);
+        },
+        (Tok.KwFor) { drop advance(s); pass relay for_statement(s, loc); },
+        (Tok.KwSwitch) { drop advance(s); pass relay switch_statement(s, loc); },
+        (Tok.KwCase) { pass relay case_label(s); },
+        (Tok.KwDefault) {
+            drop advance(s);
+            if (s.switches == 0i64) { relay wrong(s, 50i64, `"default" belongs in a switch`); }
+            relay expect(s, Tok.Colon, `":"`);
+            LabelId:l = raw new_label(s, NO_SYM, loc);
+            if (s.stmts[s.switches].label.i != 0i64) { drop err(s, loc, TYP + 132i64, "this switch has two defaults"); }
+            s.stmts[s.switches].label = l;
+            pass relay labeled(s, l, loc);
+        },
+        (Tok.KwGoto) {
+            drop advance(s);
+            Stmt:st = raw new_stmt(SOp.Goto, loc);
+            if (raw accept(s, Tok.Star)) {
+                st.op = SOp.GotoValue;
+                ExprId:e = raw value_of(s, relay expression(s));
+                st.a = raw cast_to(s, e, raw pointer_to(s, raw plain(T_VOID)));
+            }
+            else {
+                Loc:at_name = s.tok.loc;
+                SymId:name = relay expect_name(s, "a label");
+                st.label = raw label_called(s, name, at_name);
+            }
+            relay expect(s, Tok.Semi, `";"`);
+            pass raw add_stmt(s, st);
+        },
+        (Tok.KwBreak, Tok.KwContinue) {
+            bool:leaves = t.kind == Tok.KwBreak;
+            if ((is (leaves) : s.breaks : s.loops) == 0i64) {
+                drop err(s, loc, SYN + 52i64, is (leaves) : `there's no loop or switch here for "break" to leave` : `there's no loop here for "continue" to go on with`);
+            }
+            drop advance(s);
+            relay expect(s, Tok.Semi, `";"`);
+            pass raw add_stmt(s, raw new_stmt(is (leaves) : SOp.Break : SOp.Continue, loc));
+        },
+        (Tok.KwReturn) { drop advance(s); pass relay return_statement(s, loc); },
+        (Tok.KwAsm) { drop advance(s); pass relay asm_statement(s, loc); },
+        (Tok.Ident) {
+            if ((raw peek(s)).kind == Tok.Colon) {
+                drop advance(s);
+                drop advance(s);
+                LabelId:l = raw label_called(s, t.sym, loc);
+                if (s.labels[l.i].placed) { drop err(s, loc, SYN + 53i64, `there's a label "&{raw name_of(s, t.sym)}" already`); }
+                pass relay labeled(s, l, loc);
+            }
+        },
+        (Tok.KwAttribute) {
+            Attrs:a = raw no_attrs();
+            relay attributes(s, @a);
+            pass relay statement(s);
+        },
+        (Tok.KwElse) { relay wrong(s, 54i64, `there's no "if" for this "else"`); },
+        (*) { }
+    }
+    Stmt:st = raw new_stmt(SOp.Expr, loc);
+    ExprId:e = relay expression(s);
+    st.a = raw value_of(s, e);
+    relay expect(s, Tok.Semi, `";"`);
+    pass raw add_stmt(s, st);
+};

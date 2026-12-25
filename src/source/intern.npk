@@ -46,7 +46,7 @@ pub func:intern_hashed = SymId(Session->:s, int64:at, int64:len, uint64:hash) ne
     int64:n = s.syms.count;
     s.sym_slots[slot =>! int64] = n =>! int32;
     drop list_push(@s.syms, Symbol{
-        at: at, len: len, hash: hash, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD });
+        at: at, len: len, hash: hash, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL });
     if (n * 4i64 > s.sym_slots.count * 3i64) { drop grow(s); }
     pass SymId{ i: n };
 };

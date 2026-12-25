@@ -1,0 +1,387 @@
+// The table of types. Two types that are the same have the same number: pointers, arrays
+// and functions are looked up before they're made. Each struct, union and enum is its own.
+
+mod:types;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/intern.npk".*;
+
+fixed int64:HASH_SLOTS = 1024i64;
+
+func:basic = NIL(Session->:s, TKind:k, int64:size, bool:uns) never fails {
+    drop list_push(@s.types, TypeDesc{
+        kind: k, elem: NO_QT, len: 0i64, rec: NO_RECORD, size: size, align: is (size > 0i64) : size : 1i64,
+        complete: size > 0i64, uns: uns, proto: Proto.Fixed, first: 0i64, count: 0i64, next: 0i64, vla: NO_DECL, depth: 0i64 });
+    pass NIL;
+};
+
+// The types with fixed places, T_VOID to T_BAD.
+pub func:fill_types = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...HASH_SLOTS) { drop list_push(@s.type_slots, 0i64); }
+    drop basic(s, TKind.None, 0i64, false);
+    drop basic(s, TKind.Void, 0i64, false);
+    drop basic(s, TKind.Bool, 1i64, true);
+    drop basic(s, TKind.Char, 1i64, false);
+    drop basic(s, TKind.SChar, 1i64, false);
+    drop basic(s, TKind.UChar, 1i64, true);
+    drop basic(s, TKind.Short, 2i64, false);
+    drop basic(s, TKind.UShort, 2i64, true);
+    drop basic(s, TKind.Int, 4i64, false);
+    drop basic(s, TKind.UInt, 4i64, true);
+    drop basic(s, TKind.Long, 8i64, false);
+    drop basic(s, TKind.ULong, 8i64, true);
+    drop basic(s, TKind.LLong, 8i64, false);
+    drop basic(s, TKind.ULLong, 8i64, true);
+    drop basic(s, TKind.Int128, 16i64, false);
+    drop basic(s, TKind.UInt128, 16i64, true);
+    drop basic(s, TKind.Float, 4i64, false);
+    drop basic(s, TKind.Double, 8i64, false);
+    drop basic(s, TKind.LDouble, 16i64, false);
+    drop basic(s, TKind.Nullptr, 8i64, true);
+    drop basic(s, TKind.Bad, 4i64, false);
+    pass NIL;
+};
+
+pub func:plain = QT(TypeId:t) pure never fails { pass QT{ t: t, q: 0i64 }; };
+pub func:unqual = QT(QT:t) pure never fails { pass QT{ t: t.t, q: 0i64 }; };
+pub func:same = bool(QT:a, QT:b) pure never fails { pass a.t.i == b.t.i && a.q == b.q; };
+pub func:has_q = bool(QT:t, int64:q) pure never fails { pass (t.q & q) != 0i64; };
+
+pub func:desc = TypeDesc(Session->:s, QT:t) never fails { pass s.types[t.t.i]; };
+pub func:kind_of = TKind(Session->:s, QT:t) never fails { pass s.types[t.t.i].kind; };
+
+// The kind that arithmetic goes by: an enum's is that of what it's stored as.
+pub func:number_kind = TKind(Session->:s, QT:t) never fails {
+    TKind:k = s.types[t.t.i].kind;
+    if (k == TKind.Enum) { pass s.types[s.types[t.t.i].elem.t.i].kind; }
+    pass k;
+};
+
+// With more qualifiers. An array's are its elements'.
+pub func:qualified = QT(Session->:s, QT:t, int64:q) never fails {
+    if (q == 0i64) { pass t; }
+    TypeDesc:d = s.types[t.t.i];
+    if (d.kind == TKind.Array) {
+        QT:elem = raw qualified(s, d.elem, q);
+        pass raw make_array(s, elem, d.len, d.vla);
+    }
+    if (d.kind == TKind.Function) { pass t; }
+    pass QT{ t: t.t, q: t.q | q };
+};
+
+func:hash_of = int64(TypeDesc:d) pure never fails {
+    uint64:h = HASH_START;
+    pick (d.kind) {
+        (TKind.Pointer) { h = 11u64; },
+        (TKind.Array) { h = 12u64; },
+        (*) { h = 13u64; }
+    }
+    h = (h ^ (d.elem.t.i =>! uint64)) *% HASH_STEP;
+    h = (h ^ (d.elem.q =>! uint64)) *% HASH_STEP;
+    h = (h ^ (d.len =>! uint64)) *% HASH_STEP;
+    h = (h ^ (d.vla.i =>! uint64)) *% HASH_STEP;
+    h = (h ^ (d.count =>! uint64)) *% HASH_STEP;
+    h = h ^ (h >> 29u64);
+    pass (h & ((HASH_SLOTS - 1i64) =>! uint64)) =>! int64;
+};
+
+func:same_params = bool(Session->:s, int64:a, int64:b, int64:count) never fails {
+    for (int64:i in 0i64...count) { if (!(raw same(s.params[a + i], s.params[b + i]))) { pass false; } }
+    pass true;
+};
+
+// The type that's like `d`, which is made if there's none yet.
+func:find_type = TypeId(Session->:s, TypeDesc:d) never fails {
+    int64:slot = raw hash_of(d);
+    int64:i = s.type_slots[slot];
+    while (i != 0i64) unbounded {               // each one leads to an older one
+        TypeDesc:o = s.types[i];
+        if (o.kind == d.kind && raw same(o.elem, d.elem) && o.len == d.len && o.vla.i == d.vla.i && o.proto == d.proto && o.count == d.count
+            && raw same_params(s, o.first, d.first, d.count)) { pass TypeId{ i: i }; }
+        i = o.next;
+    }
+    TypeDesc:n = d;
+    n.next = s.type_slots[slot];
+    drop list_push(@s.types, n);
+    s.type_slots[slot] = s.types.count - 1i64;
+    pass TypeId{ i: s.types.count - 1i64 };
+};
+
+func:made_of = TypeDesc(Session->:s, TKind:k, QT:elem) never fails {
+    pass TypeDesc{
+        kind: k, elem: elem, len: 0i64, rec: NO_RECORD, size: 8i64, align: 8i64, complete: true, uns: true, proto: Proto.Fixed,
+        first: 0i64, count: 0i64, next: 0i64, vla: NO_DECL, depth: s.types[elem.t.i].depth + 1i64 };
+};
+
+pub func:pointer_to = QT(Session->:s, QT:t) never fails { pass raw plain(raw find_type(s, raw made_of(s, TKind.Pointer, t))); };
+
+// `len` can be UNKNOWN_LEN, or VLA_LEN with the declaration that keeps its size.
+pub func:make_array = QT(Session->:s, QT:elem, int64:len, DeclId:vla) never fails {
+    TypeDesc:d = raw made_of(s, TKind.Array, elem);
+    d.len = len;
+    d.vla = vla;
+    d.complete = len != UNKNOWN_LEN;
+    d.size = 0i64;                      // size_of works it out
+    d.align = 0i64;
+    pass raw plain(raw find_type(s, d));
+};
+
+pub func:array_of = QT(Session->:s, QT:elem, int64:len) never fails { pass raw make_array(s, elem, len, NO_DECL); };
+
+// Its parameters are the last `count` of the session's `params`, and go again if there's one like it.
+pub func:function_of = QT(Session->:s, QT:ret, Proto:proto, int64:count) never fails {
+    TypeDesc:d = raw made_of(s, TKind.Function, ret);
+    d.proto = proto;
+    d.first = s.params.count - count;
+    d.count = count;
+    d.size = 1i64;                      // GNU's sizeof says so
+    d.align = 1i64;
+    d.complete = false;
+    int64:before = s.types.count;
+    TypeId:t = raw find_type(s, d);
+    if (t.i < before) { drop list_truncate(@s.params, d.first); }
+    pass raw plain(t);
+};
+
+// A new struct, union or enum, of which nothing is known yet.
+pub func:new_record = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_enum, Loc:loc) never fails {
+    int64:r = s.records.count;
+    TypeDesc:d = raw made_of(s, is (is_enum) : TKind.Enum : TKind.Record, NO_QT);
+    d.rec = RecordId{ i: r };
+    d.complete = false;
+    d.size = 0i64;
+    d.align = 1i64;
+    d.uns = false;
+    d.depth = 0i64;
+    drop list_push(@s.types, d);
+    drop list_push(@s.records, Record{
+        tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false,
+        flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc });
+    pass RecordId{ i: r };
+};
+
+// --- what a type is like ----------------------------------------------------------------------
+
+pub func:is_void = bool(Session->:s, QT:t) never fails { pass t.t.i == T_VOID.i; };
+pub func:is_bad = bool(QT:t) pure never fails { pass t.t.i == T_BAD.i; };
+pub func:is_integer = bool(Session->:s, QT:t) never fails { pass raw is_integer_kind(raw kind_of(s, t)); };
+pub func:is_float = bool(Session->:s, QT:t) never fails { pass raw is_float_kind(raw kind_of(s, t)); };
+pub func:is_number = bool(Session->:s, QT:t) never fails { pass raw is_integer(s, t) || raw is_float(s, t); };
+pub func:is_pointer = bool(Session->:s, QT:t) never fails { pass raw kind_of(s, t) == TKind.Pointer; };
+pub func:is_function = bool(Session->:s, QT:t) never fails { pass raw kind_of(s, t) == TKind.Function; };
+pub func:is_array = bool(Session->:s, QT:t) never fails { pass raw kind_of(s, t) == TKind.Array; };
+pub func:is_record = bool(Session->:s, QT:t) never fails { pass raw kind_of(s, t) == TKind.Record; };
+pub func:is_scalar = bool(Session->:s, QT:t) never fails {
+    pass raw is_number(s, t) || raw is_pointer(s, t) || raw kind_of(s, t) == TKind.Nullptr;
+};
+pub func:elem_of = QT(Session->:s, QT:t) never fails { pass s.types[t.t.i].elem; };
+pub func:is_unsigned = bool(Session->:s, QT:t) never fails { pass s.types[t.t.i].uns; };
+
+// Does its size depend on something that's only known when the program runs?
+pub func:is_variable = bool(Session->:s, QT:t) never fails {
+    TypeDesc:d = s.types[t.t.i];
+    if (d.kind != TKind.Array) { pass false; }
+    pass d.len == VLA_LEN || raw is_variable(s, d.elem);
+};
+
+// Or anywhere in it?
+pub func:is_modified = bool(Session->:s, QT:t) never fails {
+    TypeDesc:d = s.types[t.t.i];
+    pick (d.kind) {
+        (TKind.Array) { pass d.len == VLA_LEN || raw is_modified(s, d.elem); },
+        (TKind.Pointer, TKind.Function) { pass raw is_modified(s, d.elem); },
+        (*) { pass false; }
+    }
+};
+
+pub func:is_complete = bool(Session->:s, QT:t) never fails {
+    TypeDesc:d = s.types[t.t.i];
+    if (d.kind == TKind.Array) { pass d.len != UNKNOWN_LEN && raw is_complete(s, d.elem); }
+    pass d.complete;
+};
+
+// In bytes, for a type whose size is known.
+pub func:size_of = int64(Session->:s, QT:t) never fails {
+    TypeDesc:d = s.types[t.t.i];
+    if (d.kind == TKind.Array) { pass is (d.len > 0i64) : d.len * raw size_of(s, d.elem) : 0i64; }
+    pass d.size;
+};
+
+pub func:align_of = int64(Session->:s, QT:t) never fails {
+    TypeDesc:d = s.types[t.t.i];
+    if (d.kind == TKind.Array) { pass raw align_of(s, d.elem); }
+    pass d.align;
+};
+
+// How many bits an integer has.
+pub func:bits_of = int64(Session->:s, QT:t) never fails {
+    TypeDesc:d = s.types[t.t.i];
+    if (d.kind == TKind.Bool) { pass 1i64; }
+    if (d.kind == TKind.BitInt) { pass d.len; }
+    pass d.size * 8i64;
+};
+
+pub func:bit_int = QT(Session->:s, int64:bits, bool:uns) never fails {
+    TypeDesc:d = raw made_of(s, TKind.BitInt, NO_QT);
+    d.len = bits;
+    d.uns = uns;
+    d.count = 0i64;
+    d.proto = is (uns) : Proto.Open : Proto.Fixed;      // only to tell the two apart
+    d.size = is (bits <= 8i64) : 1i64 : (is (bits <= 16i64) : 2i64 : (is (bits <= 32i64) : 4i64 : (is (bits <= 64i64) : 8i64 : 16i64)));
+    d.align = d.size;
+    pass raw plain(raw find_type(s, d));
+};
+
+// --- are two types compatible? C17 6.2.7 ----------------------------------------------------------------
+
+// What a value of the type becomes when it's passed with nothing said of it.
+pub func:default_promoted = QT(Session->:s, QT:t) never fails {
+    TKind:k = raw number_kind(s, t);
+    if (k == TKind.Float) { pass raw plain(T_DOUBLE); }
+    if (raw is_integer_kind(k) && k != TKind.BitInt && raw kind_rank(k) < raw kind_rank(TKind.Int)) { pass raw plain(T_INT); }
+    if (raw kind_of(s, t) == TKind.Enum) { pass raw unqual(raw elem_of(s, t)); }
+    pass raw unqual(t);
+};
+
+pub func:compatible = bool(Session->:s, QT:a, QT:b) never fails {
+    if (a.q != b.q) { pass false; }
+    if (a.t.i == b.t.i) { pass true; }
+    TypeDesc:x = s.types[a.t.i];
+    TypeDesc:y = s.types[b.t.i];
+    if (x.kind == TKind.Enum && y.kind != TKind.Enum && x.complete) { pass x.elem.t.i == b.t.i; }
+    if (y.kind == TKind.Enum && x.kind != TKind.Enum && y.complete) { pass y.elem.t.i == a.t.i; }
+    if (x.kind != y.kind) { pass false; }
+    if (x.kind == TKind.Pointer) { pass raw compatible(s, x.elem, y.elem); }
+    if (x.kind == TKind.Array) {
+        if (x.len >= 0i64 && y.len >= 0i64 && x.len != y.len) { pass false; }
+        pass raw compatible(s, x.elem, y.elem);
+    }
+    if (x.kind == TKind.Function) {
+        if (!(raw compatible(s, x.elem, y.elem))) { pass false; }
+        if (x.proto == Proto.Open || y.proto == Proto.Open) {
+            // Every parameter that's named has to be one that arrives as it was passed.
+            if (x.proto == Proto.Variadic || y.proto == Proto.Variadic) { pass false; }
+            TypeDesc:named = is (x.proto == Proto.Open) : y : x;
+            for (int64:i in 0i64...named.count) {
+                QT:p = raw unqual(s.params[named.first + i]);
+                if (!(raw compatible(s, p, raw default_promoted(s, p)))) { pass false; }
+            }
+            pass true;
+        }
+        if (x.proto != y.proto || x.count != y.count) { pass false; }
+        for (int64:i in 0i64...x.count) {
+            if (!(raw compatible(s, raw unqual(s.params[x.first + i]), raw unqual(s.params[y.first + i])))) { pass false; }
+        }
+        pass true;
+    }
+    pass false;
+};
+
+// Of two types that are compatible, one with all that either says.
+pub func:composite = QT(Session->:s, QT:a, QT:b) never fails {
+    if (a.t.i == b.t.i) { pass a; }
+    TypeDesc:x = s.types[a.t.i];
+    TypeDesc:y = s.types[b.t.i];
+    if (x.kind != y.kind) { pass a; }
+    if (x.kind == TKind.Pointer) {
+        QT:to = raw composite(s, x.elem, y.elem);
+        QT:p = raw pointer_to(s, to);
+        pass QT{ t: p.t, q: a.q };
+    }
+    if (x.kind == TKind.Array) {
+        QT:elem = raw composite(s, x.elem, y.elem);
+        if (x.len >= 0i64 || y.len < 0i64) { pass raw make_array(s, elem, x.len, x.vla); }
+        pass raw make_array(s, elem, y.len, y.vla);
+    }
+    if (x.kind == TKind.Function) {
+        QT:ret = raw composite(s, x.elem, y.elem);
+        if (y.proto == Proto.Open && x.proto != Proto.Open) { y = x; }
+        if (x.proto == Proto.Open) { x = y; }
+        // Each may make types, and so parameters, of its own: they come first.
+        List<QT>:both = raw list_init::<QT>(x.count + 1i64);
+        for (int64:i in 0i64...x.count) { drop list_push(@both, raw composite(s, s.params[x.first + i], s.params[y.first + i])); }
+        for (int64:i in 0i64...x.count) { drop list_push(@s.params, both[i]); }
+        pass raw function_of(s, ret, x.proto, x.count);
+    }
+    pass a;
+};
+
+// --- in words -------------------------------------------------------------------------------------------------
+
+func:qualifier_text = string(int64:q) never fails {
+    string:t = "";
+    if ((q & Q_CONST) != 0i64) { t = t + "const "; }
+    if ((q & Q_VOLATILE) != 0i64) { t = t + "volatile "; }
+    if ((q & Q_RESTRICT) != 0i64) { t = t + "restrict "; }
+    if ((q & Q_ATOMIC) != 0i64) { t = t + "_Atomic "; }
+    pass t;
+};
+
+func:joined_text = string(string:a, string:b) never fails {
+    if (b.len == 0i64) { pass a + ""; }
+    if (b.ptr[0i64] == 91u8) { pass a + b; }        // an array's bracket
+    pass a + " " + b;
+};
+
+// `inner` is what stands where the name would.
+func:text_around = string(Session->:s, QT:t, string:inner) never fails {
+    TypeDesc:d = s.types[t.t.i];
+    string:q = raw qualifier_text(t.q);
+    pick (d.kind) {
+        (TKind.Pointer) {
+            string:mine = raw star_text(t.q, inner);
+            TKind:to = s.types[d.elem.t.i].kind;
+            if (to == TKind.Array || to == TKind.Function) { pass raw text_around(s, d.elem, `(&{mine})`); }
+            pass raw text_around(s, d.elem, mine);
+        },
+        (TKind.Array) {
+            string:n = is (d.len >= 0i64) : `[&{d.len}]` : (is (d.len == VLA_LEN) : "[*]" : "[]");
+            pass raw text_around(s, d.elem, inner + n);
+        },
+        (TKind.Function) {
+            string:list = "";
+            for (int64:i in 0i64...d.count) {
+                if (i > 0i64) { list = list + ", "; }
+                list = list + raw text_around(s, s.params[d.first + i], "");
+            }
+            if (d.proto == Proto.Variadic) { list = list + (is (d.count > 0i64) : ", ..." : "..."); }
+            if (d.proto == Proto.Fixed && d.count == 0i64) { list = "void"; }
+            pass raw text_around(s, d.elem, `&{inner}(&{list})`);
+        },
+        (TKind.Record, TKind.Enum) {
+            Record:r = s.records[d.rec.i];
+            string:word = is (r.is_enum) : "enum" : (is (r.is_union) : "union" : "struct");
+            string:name = is (r.tag.i == 0i64) : "with no name" : raw name_of(s, r.tag);
+            pass raw joined_text(`&{q}&{word} &{name}`, inner);
+        },
+        (TKind.BitInt) { pass raw joined_text(`&{q}&{is (d.uns) : "unsigned " : ""}_BitInt(&{d.len})`, inner); },
+        (*) { pass raw joined_text(q + raw basic_name(d.kind), inner); }
+    }
+};
+
+func:star_text = string(int64:q, string:inner) never fails {
+    if (q == 0i64) { pass "*" + inner; }
+    string:words = "";
+    if ((q & Q_CONST) != 0i64) { words = words + " const"; }
+    if ((q & Q_VOLATILE) != 0i64) { words = words + " volatile"; }
+    if ((q & Q_RESTRICT) != 0i64) { words = words + " restrict"; }
+    if ((q & Q_ATOMIC) != 0i64) { words = words + " _Atomic"; }
+    pass "*" + words + (is (inner.len > 0i64) : " " + inner : "");
+};
+
+func:basic_name = string(TKind:k) never fails {
+    pick (k) {
+        (TKind.Void) { pass "void"; }, (TKind.Bool) { pass "_Bool"; }, (TKind.Char) { pass "char"; },
+        (TKind.SChar) { pass "signed char"; }, (TKind.UChar) { pass "unsigned char"; }, (TKind.Short) { pass "short"; },
+        (TKind.UShort) { pass "unsigned short"; }, (TKind.Int) { pass "int"; }, (TKind.UInt) { pass "unsigned int"; },
+        (TKind.Long) { pass "long"; }, (TKind.ULong) { pass "unsigned long"; }, (TKind.LLong) { pass "long long"; },
+        (TKind.ULLong) { pass "unsigned long long"; }, (TKind.Int128) { pass "__int128"; }, (TKind.UInt128) { pass "unsigned __int128"; },
+        (TKind.Float) { pass "float"; }, (TKind.Double) { pass "double"; }, (TKind.LDouble) { pass "long double"; },
+        (TKind.Nullptr) { pass "nullptr_t"; }, (*) { pass "an unknown type"; }
+    }
+};
+
+pub func:type_text = string(Session->:s, QT:t) never fails { pass raw text_around(s, t, ""); };

@@ -1,0 +1,433 @@
+// Initializers: C17 6.7.9. Each piece is put down with the offset it goes to, so what
+// comes out is a list of (offset, value), whatever braces and designators were used.
+//
+// Inside one pair of braces there's a stack of places: the thing the braces are for at
+// the bottom, and above it what a value without braces of its own has gone into. The
+// next value goes to the next place of the top one, and when that has none left, to the
+// next place of the one below.
+
+mod:initializer;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/operators.npk".*;
+use "../sema/static_data.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./expression.npk".*;
+use "./scope.npk".*;
+use "./tokens.npk".*;
+
+// Which member of a union has been given a value.
+#[derive(Copy)]
+struct:Chosen = { int64:offset; TypeId:ty; int64:member; };
+
+struct:Fill = {
+    List<Item>:items;
+    List<Chosen>:chosen;
+    bool:jumped;            // there was a designator, so a value can take another's place
+};
+
+#[derive(Copy)]
+struct:Step = {
+    QT:ty;                  // an array, struct or union
+    int64:offset;
+    int64:next;             // the index of its element or member that's next
+    int64:count;            // how many it has
+};
+
+struct:Spot = { QT:ty; int64:offset; int64:bit; int64:width; };
+
+fixed int64:NO_END = 4611686018427387904i64;
+
+func:is_aggregate = bool(Session->:s, QT:ty) never fails { pass raw is_array(s, ty) || raw is_record(s, ty); };
+
+// Members that a value can go to: not a bit-field without a name.
+func:past_unnamed = NIL(Session->:s, Step->:p) never fails {
+    if (!(raw is_record(s, p.ty))) { pass NIL; }
+    Record:r = s.records[(raw desc(s, p.ty)).rec.i];
+    while (p.next < p.count && s.members[r.first + p.next].is_bits && s.members[r.first + p.next].name.i == 0i64) decreases p.count - p.next { p.next += 1i64; }
+    pass NIL;
+};
+
+func:step_into = Step(Session->:s, QT:ty, int64:offset) never fails {
+    Step:p = Step{ ty: ty, offset: offset, next: 0i64, count: 0i64 };
+    TypeDesc:d = raw desc(s, ty);
+    if (d.kind == TKind.Array) { p.count = is (d.len == UNKNOWN_LEN) : NO_END : d.len; }
+    else { p.count = s.records[d.rec.i].count; }
+    drop past_unnamed(s, @p);
+    pass p;
+};
+
+func:spot_of = Spot(Session->:s, Step:p) never fails {
+    TypeDesc:d = raw desc(s, p.ty);
+    if (d.kind == TKind.Array) { pass Spot{ ty: d.elem, offset: p.offset + p.next * raw size_of(s, d.elem), bit: 0i64, width: 0i64 }; }
+    Member:m = s.members[s.records[d.rec.i].first + p.next];
+    pass Spot{ ty: m.ty, offset: p.offset + m.offset, bit: m.bit, width: is (m.is_bits) : m.width : 0i64 };
+};
+
+func:go_on = NIL(Session->:s, Step->:p) never fails {
+    bool:is_union = raw is_record(s, p.ty) && s.records[(raw desc(s, p.ty)).rec.i].is_union;
+    p.next = is (is_union) : p.count : p.next + 1i64;
+    pass raw past_unnamed(s, p);
+};
+
+// --- one value in place of another ---------------------------------------------------------------------
+
+// Takes out what was put in the bits from `from` to `stop`. A value that does something
+// is still worked out.
+func:clear_bits = NIL(Session->:s, Fill->:f, int64:from, int64:stop) never fails {
+    if (!f.jumped) { pass NIL; }
+    for (int64:i in 0i64...f.items.count) {
+        Item:it = f.items[i];
+        if (raw is_void(s, it.ty)) { continue; }
+        int64:low = it.offset * 8i64 + it.bit;
+        int64:high = low + (is (it.width > 0i64) : it.width : raw size_of(s, it.ty) * 8i64);
+        if (low < stop && high > from) {
+            it.ty = raw plain(T_VOID);
+            if (raw is_constant(s, it.e)) { it.offset = -1i64; }        // nothing is left of it
+            f.items[i] = it;
+        }
+    }
+    pass NIL;
+};
+
+func:clear_spot = NIL(Session->:s, Fill->:f, Spot->:at) never fails {
+    int64:from = at.offset * 8i64 + at.bit;
+    int64:len = is (at.width > 0i64) : at.width : raw size_of(s, at.ty) * 8i64;
+    if (!(raw is_complete(s, at.ty))) { len = NO_END - from; }
+    drop clear_bits(s, f, from, from + len);
+    if (f.jumped && at.width == 0i64) {
+        // And what was chosen inside it.
+        int64:kept = 0i64;
+        for (int64:i in 0i64...f.chosen.count) {
+            Chosen:c = f.chosen[i];
+            if (c.offset < at.offset || c.offset * 8i64 >= from + len) { f.chosen[kept] = c; kept += 1i64; }
+        }
+        drop list_truncate(@f.chosen, kept);
+    }
+    pass NIL;
+};
+
+// A designator goes to the member `m` of a union: another member's value is gone.
+func:choose = NIL(Session->:s, Fill->:f, Step->:p) never fails {
+    TypeDesc:d = raw desc(s, p.ty);
+    if (d.kind != TKind.Record || !s.records[d.rec.i].is_union) { pass NIL; }
+    for (int64:i in 0i64...f.chosen.count) {
+        Chosen:c = f.chosen[i];
+        if (c.offset == p.offset && c.ty.i == p.ty.t.i) {
+            if (c.member != p.next) {
+                drop clear_bits(s, f, p.offset * 8i64, (p.offset + d.size) * 8i64);
+                f.chosen[i].member = p.next;
+            }
+            pass NIL;
+        }
+    }
+    // The first value went to the first member, if there's any.
+    if (p.next != 0i64) { drop clear_bits(s, f, p.offset * 8i64, (p.offset + d.size) * 8i64); }
+    drop list_push(@f.chosen, Chosen{ offset: p.offset, ty: p.ty.t, member: p.next });
+    pass NIL;
+};
+
+func:put_item = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
+    drop clear_spot(s, f, at);
+    drop list_push(@f.items, Item{ offset: at.offset, ty: at.ty, bit: at.bit, width: at.width, e: e, next: 0i64 });
+    pass NIL;
+};
+
+// --- values --------------------------------------------------------------------------------------------------
+
+// Is `e` a string that an array of `ty` can be made of?
+func:string_for = bool(Session->:s, QT:ty, ExprId:e) never fails {
+    if (!(raw is_array(s, ty)) || s.exprs[e.i].op != EOp.Str) { pass false; }
+    QT:elem = raw elem_of(s, ty);
+    if (!(raw is_integer(s, elem))) { pass false; }
+    pass raw size_of(s, elem) == s.strs[s.exprs[e.i].n].width;
+};
+
+func:put_string = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
+    int64:len = (raw desc(s, raw type_of(s, e))).len;
+    TypeDesc:d = raw desc(s, at.ty);
+    if (d.len >= 0i64 && len - 1i64 > d.len) { drop warn(s, s.exprs[e.i].loc, TYP + 120i64, `this string is longer than the &{d.len} elements it's for`); }
+    pass raw put_item(s, f, at, e);
+};
+
+// A value for `at`, or for the first place in it that takes it: the stack grows on the way.
+func:put_value = NIL(Session->:s, Fill->:f, List<Step>->:steps, Spot:first, ExprId:e) never fails {
+    Spot:at = first;
+    ExprId:v = e;
+    bool:is_string = s.exprs[e.i].op == EOp.Str;
+    while (true) unbounded {                    // each turn goes one type deeper
+        if (is_string && raw string_for(s, at.ty, e)) { pass raw put_string(s, f, @at, e); }
+        if (!(raw is_aggregate(s, at.ty))) { break; }
+        if (raw is_record(s, at.ty) && at.ty.t.i == s.exprs[e.i].ty.t.i) { pass raw put_item(s, f, @at, raw value_of(s, e)); }
+        Step:into = raw step_into(s, at.ty, at.offset);
+        if (into.next >= into.count) {
+            if (raw is_record(s, raw type_of(s, e)) || true) { drop warn(s, s.exprs[e.i].loc, TYP + 121i64, "there's no place for this value"); }
+            pass NIL;
+        }
+        if (f.jumped) { drop choose(s, f, @into); }
+        drop list_push(steps, into);
+        at = raw spot_of(s, into);
+    }
+    v = raw assign_to(s, raw value_of(s, e), at.ty, "a value");
+    if (at.width > 0i64 && raw is_int(s, v)) {
+        bool:uns = raw is_unsigned(s, at.ty);
+        if (raw number_kind(s, at.ty) != TKind.Bool && raw extended(s.exprs[v.i].v, at.width, uns) != s.exprs[v.i].v) {
+            drop warn(s, s.exprs[v.i].loc, TYP + 122i64, `this value doesn't fit in &{at.width} bits`);
+        }
+    }
+    pass raw put_item(s, f, @at, v);
+};
+
+// --- designators ----------------------------------------------------------------------------------------------
+
+// Goes from the top of the stack to the member called `name`.
+func:to_member = bool(Session->:s, Fill->:f, List<Step>->:steps, SymId:name) never fails {
+    int64:top = steps.count - 1i64;
+    Record:r = s.records[(raw desc(s, (<-steps)[top].ty)).rec.i];
+    for (int64:i in 0i64...r.count) {
+        Member:m = s.members[r.first + i];
+        bool:inside = m.name.i == 0i64 && raw is_record(s, m.ty) && raw has_member(s, m.ty, name);
+        if (m.name.i != name.i && !inside) { continue; }
+        (<-steps)[top].next = i;
+        Step:p = (<-steps)[top];
+        drop choose(s, f, @p);
+        if (!inside) { pass true; }
+        drop list_push(steps, raw step_into(s, m.ty, p.offset + m.offset));
+        pass raw to_member(s, f, steps, name);
+    }
+    pass false;
+};
+
+struct:Range = { int64:top; int64:low; int64:high; };       // the step whose elements it's for
+
+func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range->:many) {
+    drop list_truncate(steps, 1i64);
+    f.jumped = true;
+    bool:first = true;
+    while (raw at(s, Tok.Dot) || raw at(s, Tok.LBracket) || first) unbounded {      // each turn reads one
+        if (!first) {
+            // Into what the last one named.
+            Spot:inner = raw spot_of(s, (<-steps)[steps.count - 1i64]);
+            if (!(raw is_aggregate(s, inner.ty))) { relay wrong(s, 40i64, `a "&{raw type_text(s, inner.ty)}" has no parts`); }
+            drop list_push(steps, raw step_into(s, inner.ty, inner.offset));
+        }
+        first = false;
+        int64:top = steps.count - 1i64;
+        QT:ty = (<-steps)[top].ty;
+        Loc:loc = s.tok.loc;
+        if (raw at(s, Tok.LBracket)) {
+            drop advance(s);
+            if (!(raw is_array(s, ty))) { relay wrong(s, 41i64, `"[ ]" is for an array, and this is a "&{raw type_text(s, ty)}"`); }
+            int64:low = relay constant_value(s, "an index");
+            int64:high = low;
+            if (raw accept(s, Tok.Ellipsis)) { high = relay constant_value(s, "an index"); }
+            relay expect(s, Tok.RBracket, `"]"`);
+            int64:count = (<-steps)[top].count;
+            if (low < 0i64 || high < low || high >= count || high > 1073741824i64) {
+                drop err(s, loc, TYP + 123i64, "there's no such element in this array");
+                low = 0i64;
+                high = 0i64;
+            }
+            (<-steps)[top].next = low;
+            if (high > low) { many.top = top; many.low = low; many.high = high; }
+        }
+        else {
+            if (!(raw is_record(s, ty))) { relay wrong(s, 41i64, `"." is for a struct or union, and this is a "&{raw type_text(s, ty)}"`); }
+            bool:colon = raw at(s, Tok.Ident);          // GNU's old `name:`
+            if (!colon) { drop advance(s); }
+            SymId:name = relay expect_name(s, "the name of a member");
+            if (!(raw to_member(s, f, steps, name))) {
+                drop err(s, loc, TYP + 30i64, `a "&{raw type_text(s, ty)}" has no member called "&{raw name_of(s, name)}"`);
+                fail Syntax;
+            }
+            if (colon) { pass relay expect(s, Tok.Colon, `":"`); }
+        }
+    }
+    discard(raw accept(s, Tok.Eq));             // GNU lets it be left out
+    pass NIL;
+};
+
+// The same value for the rest of `[low ... high]`.
+func:repeat = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range->:many, int64:from) never fails {
+    Step:p = (<-steps)[many.top];
+    int64:size = raw size_of(s, raw elem_of(s, p.ty));
+    int64:stop = f.items.count;
+    for (int64:k in 1i64..(many.high - many.low)) {
+        for (int64:i in from...stop) {
+            Item:it = f.items[i];
+            if (it.offset < 0i64) { continue; }
+            Spot:at = Spot{ ty: it.ty, offset: it.offset + k * size, bit: it.bit, width: it.width };
+            drop put_item(s, f, @at, it.e);
+        }
+    }
+    (<-steps)[many.top].next = many.high;
+    pass NIL;
+};
+
+// --- braces ------------------------------------------------------------------------------------------------------
+
+// `{ ... }`, for a `ty` at `offset`. The answer is how many elements an array turned out to have.
+func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
+    relay deeper(s);
+    Loc:loc = s.tok.loc;
+    relay expect(s, Tok.LBrace, `"{"`);
+    int64:largest = 0i64;
+    if (!(raw is_aggregate(s, ty))) {
+        if (raw at(s, Tok.RBrace)) {
+            if (s.opt.std < 23i64) { drop warn(s, loc, TYP + 124i64, "there's nothing in these braces"); }
+            if (raw is_scalar(s, ty)) { drop put_item(s, f, whole, raw cast_to(s, raw int_of(s, 0i64, T_INT, loc), ty)); }
+        }
+        else if (raw at(s, Tok.LBrace)) { discard(relay braced(s, f, ty, whole)); }
+        else {
+            ExprId:e = raw value_of(s, relay assignment(s));
+            drop put_item(s, f, whole, raw assign_to(s, e, ty, "a value"));
+        }
+        if (raw accept(s, Tok.Comma) && !(raw at(s, Tok.RBrace))) {
+            drop warn(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
+            while (!(raw at(s, Tok.RBrace))) unbounded {
+                discard(relay assignment(s));
+                if (!(raw accept(s, Tok.Comma))) { break; }
+            }
+        }
+        relay expect(s, Tok.RBrace, `"}"`);
+        s.nest -= 1i64;
+        pass 0i64;
+    }
+    List<Step>:steps = raw list_init::<Step>(4i64);
+    drop list_push(@steps, raw step_into(s, ty, whole.offset));
+    bool:first = true;
+    while (!(raw at(s, Tok.RBrace))) unbounded {            // each turn reads a value
+        Range:many = Range{ top: -1i64, low: 0i64, high: 0i64 };
+        bool:named = raw at(s, Tok.Dot) || raw at(s, Tok.LBracket) || raw at(s, Tok.Ident) && (raw peek(s)).kind == Tok.Colon;
+        if (named) { relay designator(s, f, @steps, @many); }
+        else {
+            // Out of whatever is full.
+            while (steps.count > 1i64 && steps[steps.count - 1i64].next >= steps[steps.count - 1i64].count) decreases steps.count {
+                drop list_truncate(@steps, steps.count - 1i64);
+                drop go_on(s, @steps[steps.count - 1i64]);
+            }
+        }
+        int64:top = steps.count - 1i64;
+        if (steps[top].next >= steps[top].count) {
+            drop warn(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
+            if (raw at(s, Tok.LBrace)) { drop advance(s); drop skip_brackets(s); } else { discard(relay assignment(s)); }
+        }
+        else {
+            Spot:spot = raw spot_of(s, steps[top]);
+            int64:from = f.items.count;
+            if (raw at(s, Tok.LBrace)) {
+                drop clear_spot(s, f, @spot);
+                discard(relay braced(s, f, spot.ty, @spot));
+            }
+            else {
+                ExprId:e = relay assignment(s);
+                // { "abc" } for a string alone
+                if (first && !named && s.exprs[e.i].op == EOp.Str && raw string_for(s, ty, e) && (raw at(s, Tok.RBrace) || raw at(s, Tok.Comma) && (raw peek(s)).kind == Tok.RBrace)) {
+                    drop put_string(s, f, whole, e);
+                    discard(raw accept(s, Tok.Comma));
+                    relay expect(s, Tok.RBrace, `"}"`);
+                    s.nest -= 1i64;
+                    pass (raw desc(s, raw type_of(s, e))).len;
+                }
+                if (raw is_bad_expr(s, e)) { drop list_push(@f.items, Item{ offset: spot.offset, ty: raw plain(T_VOID), bit: 0i64, width: 0i64, e: e, next: 0i64 }); }
+                else { drop put_value(s, f, @steps, spot, e); }
+            }
+            if (many.top >= 0i64) {
+                drop repeat(s, f, @steps, @many, from);
+                if (many.top == 0i64) { largest = is (many.high >= largest) : many.high + 1i64 : largest; }
+            }
+            if (steps[0i64].next >= largest) { largest = steps[0i64].next + 1i64; }
+            drop go_on(s, @steps[steps.count - 1i64]);
+        }
+        first = false;
+        if (!(raw accept(s, Tok.Comma))) { break; }
+    }
+    if (first && s.opt.std < 23i64 && !s.opt.gnu) { drop warn(s, loc, TYP + 124i64, "there's nothing in these braces"); }
+    relay expect(s, Tok.RBrace, `"," or "}"`);
+    s.nest -= 1i64;
+    pass largest;
+};
+
+// --- all of it ----------------------------------------------------------------------------------------------------
+
+func:keep_items = int64(Session->:s, Fill->:f) never fails {
+    int64:first = 0i64;
+    int64:last = 0i64;
+    for (int64:i in 0i64...f.items.count) {
+        Item:it = f.items[i];
+        if (it.offset < 0i64) { continue; }
+        drop list_push(@s.items, it);
+        int64:n = s.items.count - 1i64;
+        if (first == 0i64) { first = n; } else { s.items[last].next = n; }
+        last = n;
+    }
+    pass first;
+};
+
+// What comes after the `=`, for a variable of type `ty`, whose length it can settle. The
+// answer is the first of its items, or 0 when there are none.
+pub func:initializer = int64(Session->:s, QT->:ty) {
+    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), jumped: false };
+    Spot:whole = Spot{ ty: <-ty, offset: 0i64, bit: 0i64, width: 0i64 };
+    TypeDesc:d = raw desc(s, whole.ty);
+    int64:count = 0i64;
+    if (raw at(s, Tok.LBrace)) { count = relay braced(s, @f, whole.ty, @whole); }
+    else {
+        ExprId:e = relay assignment(s);
+        if (raw is_bad_expr(s, e)) { count = 1i64; }
+        else if (d.kind == TKind.Array) {
+            if (raw string_for(s, whole.ty, e)) {
+                drop put_string(s, @f, @whole, e);
+                count = (raw desc(s, raw type_of(s, e))).len;
+            }
+            else if (s.exprs[e.i].op == EOp.Compound && raw is_array(s, raw type_of(s, e))) {      // GNU's
+                if (d.len == UNKNOWN_LEN) { <-ty = raw type_of(s, e); }
+                pass s.exprs[e.i].count;
+            }
+            else {
+                drop err(s, s.exprs[e.i].loc, TYP + 125i64, "an array starts with braces, or a string");
+                count = 1i64;
+            }
+        }
+        else {
+            ExprId:v = raw assign_to(s, raw value_of(s, e), whole.ty, "the first value");
+            drop put_item(s, @f, @whole, v);
+        }
+    }
+    if (d.kind == TKind.Array && d.len == UNKNOWN_LEN) { <-ty = raw array_of(s, d.elem, count); }
+    pass raw keep_items(s, @f);
+};
+
+// `(type){ ... }`. The parser is at the `{`.
+pub func:compound_literal = ExprId(Session->:s, QT:given, Loc:loc) {
+    QT:ty = given;
+    if (raw is_function(s, ty) || raw is_void(s, ty) || !(raw is_complete(s, ty)) && !(raw is_array(s, ty)) || raw is_variable(s, ty)) {
+        drop err(s, loc, TYP + 126i64, `there's no making a "&{raw type_text(s, ty)}" this way`);
+        drop advance(s);
+        drop skip_brackets(s);
+        pass raw bad_expr(s, loc);
+    }
+    int64:first = relay initializer(s, @ty);
+    DeclId:v = raw hidden_variable(s, ty, loc);
+    if (s.scope == 0i64) {
+        s.decls[v.i].lasting = true;
+        s.decls[v.i].linkage = Linkage.Internal;
+        SymId:name = raw unique_name(s, NO_SYM, ".literal.");
+        s.decls[v.i].link_name = name;
+        drop fill_static(s, v, first);
+        drop list_push(@s.globals, v);
+    }
+    Expr:e = raw node(EOp.Compound, ty, NO_EXPR, NO_EXPR, loc);
+    e.lval = true;
+    e.n = v.i;
+    e.count = first;
+    pass raw add_expr(s, e);
+};

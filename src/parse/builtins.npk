@@ -1,0 +1,564 @@
+// Built-in functions: what they take, and what they become.
+
+mod:builtins;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/operators.npk".*;
+use "../sema/softfloat.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./expression.npk".*;
+use "./scope.npk".*;
+use "./tokens.npk".*;
+
+func:name_it = NIL(Session->:s, string:name, Builtin:b) never fails {
+    SymId:sym = raw intern(s, "__builtin_" + name);
+    s.syms[sym.i].builtin = b;
+    pass NIL;
+};
+
+func:name_full = NIL(Session->:s, string:name, Builtin:b) never fails {
+    SymId:sym = raw intern(s, name);
+    s.syms[sym.i].builtin = b;
+    pass NIL;
+};
+
+// v nothing, i int, l long, z size_t, u unsigned, U unsigned long, p void *, P const void *,
+// s char *, S const char *, d double, f float, L long double, I int *, D double *, F float *, `.` the rest
+func:library = NIL(Session->:s, string:name, string:kinds) never fails {
+    drop name_it(s, name, Builtin.Library);
+    SymId:sym = raw intern(s, "__builtin_" + name);
+    drop list_push(@s.library, Library{ builtin: sym, name: name + "", kinds: kinds + "" });
+    pass NIL;
+};
+
+pub func:fill_builtins = NIL(Session->:s) never fails {
+    drop name_it(s, "va_start", Builtin.VaStart); drop name_it(s, "va_end", Builtin.VaEnd); drop name_it(s, "va_copy", Builtin.VaCopy);
+    drop name_it(s, "expect", Builtin.Expect); drop name_it(s, "expect_with_probability", Builtin.ExpectWithProbability);
+    drop name_it(s, "constant_p", Builtin.ConstantP); drop name_it(s, "unreachable", Builtin.Unreachable); drop name_it(s, "trap", Builtin.Trap);
+    drop name_it(s, "bswap16", Builtin.Bswap16); drop name_it(s, "bswap32", Builtin.Bswap32); drop name_it(s, "bswap64", Builtin.Bswap64);
+    drop name_it(s, "clz", Builtin.Clz); drop name_it(s, "clzl", Builtin.Clzl); drop name_it(s, "clzll", Builtin.Clzll);
+    drop name_it(s, "ctz", Builtin.Ctz); drop name_it(s, "ctzl", Builtin.Ctzl); drop name_it(s, "ctzll", Builtin.Ctzll);
+    drop name_it(s, "popcount", Builtin.Popcount); drop name_it(s, "popcountl", Builtin.Popcountl); drop name_it(s, "popcountll", Builtin.Popcountll);
+    drop name_it(s, "ffs", Builtin.Ffs); drop name_it(s, "ffsl", Builtin.Ffsl); drop name_it(s, "ffsll", Builtin.Ffsll);
+    drop name_it(s, "parity", Builtin.Parity); drop name_it(s, "parityl", Builtin.Parityl); drop name_it(s, "parityll", Builtin.Parityll);
+    drop name_it(s, "huge_val", Builtin.HugeVal); drop name_it(s, "huge_valf", Builtin.HugeValf); drop name_it(s, "huge_vall", Builtin.HugeVall);
+    drop name_it(s, "inf", Builtin.Inf); drop name_it(s, "inff", Builtin.Inff); drop name_it(s, "infl", Builtin.Infl);
+    drop name_it(s, "nan", Builtin.Nan); drop name_it(s, "nanf", Builtin.Nanf); drop name_it(s, "nanl", Builtin.Nanl);
+    drop name_it(s, "nans", Builtin.Nans); drop name_it(s, "nansf", Builtin.Nansf); drop name_it(s, "nansl", Builtin.Nansl);
+    drop name_it(s, "fabs", Builtin.Fabs); drop name_it(s, "fabsf", Builtin.Fabsf); drop name_it(s, "fabsl", Builtin.Fabsl);
+    drop name_it(s, "copysign", Builtin.Copysign); drop name_it(s, "copysignf", Builtin.Copysignf); drop name_it(s, "copysignl", Builtin.Copysignl);
+    drop name_it(s, "signbit", Builtin.Signbit); drop name_it(s, "signbitf", Builtin.Signbitf); drop name_it(s, "signbitl", Builtin.Signbitl);
+    drop name_it(s, "isgreater", Builtin.IsGreater); drop name_it(s, "isgreaterequal", Builtin.IsGreaterEqual); drop name_it(s, "isless", Builtin.IsLess);
+    drop name_it(s, "islessequal", Builtin.IsLessEqual); drop name_it(s, "islessgreater", Builtin.IsLessGreater);
+    drop name_it(s, "isunordered", Builtin.IsUnordered); drop name_it(s, "isnan", Builtin.IsNan); drop name_it(s, "isinf", Builtin.IsInf);
+    drop name_it(s, "isfinite", Builtin.IsFinite); drop name_it(s, "isnormal", Builtin.IsNormal); drop name_it(s, "isinf_sign", Builtin.IsInfSign);
+    drop name_it(s, "fpclassify", Builtin.FpClassify);
+    drop name_it(s, "add_overflow", Builtin.AddOverflow); drop name_it(s, "sub_overflow", Builtin.SubOverflow); drop name_it(s, "mul_overflow", Builtin.MulOverflow);
+    drop name_it(s, "alloca", Builtin.Alloca); drop name_it(s, "frame_address", Builtin.FrameAddress); drop name_it(s, "return_address", Builtin.ReturnAddress);
+    drop name_it(s, "object_size", Builtin.ObjectSize); drop name_it(s, "dynamic_object_size", Builtin.ObjectSize);
+    drop name_it(s, "prefetch", Builtin.Prefetch); drop name_it(s, "classify_type", Builtin.ClassifyType); drop name_it(s, "assume_aligned", Builtin.AssumeAligned);
+    drop name_full(s, "__sync_synchronize", Builtin.SyncSynchronize);
+    drop name_full(s, "__sync_fetch_and_add", Builtin.SyncFetchAdd); drop name_full(s, "__sync_fetch_and_sub", Builtin.SyncFetchSub);
+    drop name_full(s, "__sync_fetch_and_or", Builtin.SyncFetchOr); drop name_full(s, "__sync_fetch_and_and", Builtin.SyncFetchAnd);
+    drop name_full(s, "__sync_fetch_and_xor", Builtin.SyncFetchXor); drop name_full(s, "__sync_add_and_fetch", Builtin.SyncAddFetch);
+    drop name_full(s, "__sync_sub_and_fetch", Builtin.SyncSubFetch); drop name_full(s, "__sync_or_and_fetch", Builtin.SyncOrFetch);
+    drop name_full(s, "__sync_and_and_fetch", Builtin.SyncAndFetch); drop name_full(s, "__sync_xor_and_fetch", Builtin.SyncXorFetch);
+    drop name_full(s, "__sync_bool_compare_and_swap", Builtin.SyncBoolCas); drop name_full(s, "__sync_val_compare_and_swap", Builtin.SyncValCas);
+    drop name_full(s, "__sync_lock_test_and_set", Builtin.SyncLockTest); drop name_full(s, "__sync_lock_release", Builtin.SyncLockRelease);
+    drop name_full(s, "__atomic_load_n", Builtin.AtomicLoadN); drop name_full(s, "__atomic_store_n", Builtin.AtomicStoreN);
+    drop name_full(s, "__atomic_exchange_n", Builtin.AtomicExchangeN); drop name_full(s, "__atomic_compare_exchange_n", Builtin.AtomicCasN);
+    drop name_full(s, "__atomic_load", Builtin.AtomicLoad); drop name_full(s, "__atomic_store", Builtin.AtomicStore);
+    drop name_full(s, "__atomic_exchange", Builtin.AtomicExchange); drop name_full(s, "__atomic_compare_exchange", Builtin.AtomicCas);
+    drop name_full(s, "__atomic_fetch_add", Builtin.AtomicFetchAdd); drop name_full(s, "__atomic_fetch_sub", Builtin.AtomicFetchSub);
+    drop name_full(s, "__atomic_fetch_and", Builtin.AtomicFetchAnd); drop name_full(s, "__atomic_fetch_or", Builtin.AtomicFetchOr);
+    drop name_full(s, "__atomic_fetch_xor", Builtin.AtomicFetchXor); drop name_full(s, "__atomic_add_fetch", Builtin.AtomicAddFetch);
+    drop name_full(s, "__atomic_sub_fetch", Builtin.AtomicSubFetch); drop name_full(s, "__atomic_and_fetch", Builtin.AtomicAndFetch);
+    drop name_full(s, "__atomic_or_fetch", Builtin.AtomicOrFetch); drop name_full(s, "__atomic_xor_fetch", Builtin.AtomicXorFetch);
+    drop name_full(s, "__atomic_test_and_set", Builtin.AtomicTestSet); drop name_full(s, "__atomic_clear", Builtin.AtomicClear);
+    drop name_full(s, "__atomic_thread_fence", Builtin.AtomicThreadFence); drop name_full(s, "__atomic_signal_fence", Builtin.AtomicSignalFence);
+    drop name_full(s, "__atomic_always_lock_free", Builtin.AtomicLockFree); drop name_full(s, "__atomic_is_lock_free", Builtin.AtomicLockFree);
+
+    drop library(s, "memcpy", "ppPz"); drop library(s, "memmove", "ppPz"); drop library(s, "memset", "ppiz"); drop library(s, "memcmp", "iPPz");
+    drop library(s, "memchr", "pPiz"); drop library(s, "mempcpy", "ppPz"); drop library(s, "strlen", "zS"); drop library(s, "strcmp", "iSS");
+    drop library(s, "strncmp", "iSSz"); drop library(s, "strcpy", "ssS"); drop library(s, "strncpy", "ssSz"); drop library(s, "strcat", "ssS");
+    drop library(s, "strncat", "ssSz"); drop library(s, "strchr", "sSi"); drop library(s, "strrchr", "sSi"); drop library(s, "strstr", "sSS");
+    drop library(s, "strpbrk", "sSS"); drop library(s, "strspn", "zSS"); drop library(s, "strcspn", "zSS"); drop library(s, "strdup", "sS");
+    drop library(s, "stpcpy", "ssS"); drop library(s, "malloc", "pz"); drop library(s, "calloc", "pzz"); drop library(s, "realloc", "ppz");
+    drop library(s, "free", "vp"); drop library(s, "abort", "v"); drop library(s, "exit", "vi"); drop library(s, "_exit", "vi");
+    drop library(s, "printf", "iS."); drop library(s, "sprintf", "isS."); drop library(s, "snprintf", "iszS."); drop library(s, "puts", "iS");
+    drop library(s, "putchar", "ii"); drop library(s, "abs", "ii"); drop library(s, "labs", "ll"); drop library(s, "llabs", "ll");
+    drop library(s, "isdigit", "ii"); drop library(s, "isalpha", "ii"); drop library(s, "isprint", "ii"); drop library(s, "toupper", "ii"); drop library(s, "tolower", "ii");
+    string[19]:one = [ "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "log2", "log10", "floor", "ceil", "trunc", "round", "rint", "nearbyint", "cbrt", "exp2" ];
+    for (int64:i in 0i64...19i64) {
+        drop library(s, one[i] + "", "dd");
+        drop library(s, one[i] + "f", "ff");
+        drop library(s, one[i] + "l", "LL");
+    }
+    string[6]:two = [ "pow", "atan2", "fmod", "fmin", "fmax", "hypot" ];
+    for (int64:i in 0i64...6i64) {
+        drop library(s, two[i] + "", "ddd");
+        drop library(s, two[i] + "f", "fff");
+        drop library(s, two[i] + "l", "LLL");
+    }
+    drop library(s, "ldexp", "ddi"); drop library(s, "ldexpf", "ffi"); drop library(s, "ldexpl", "LLi");
+    drop library(s, "frexp", "ddI"); drop library(s, "modf", "ddD"); drop library(s, "fma", "dddd"); drop library(s, "fmaf", "ffff");
+    drop library(s, "lrint", "ld"); drop library(s, "lround", "ld"); drop library(s, "llrint", "ld"); drop library(s, "llround", "ld");
+    pass NIL;
+};
+
+// `__builtin_va_list`, and the types that GCC has without being asked.
+pub func:fill_named_types = NIL(Session->:s) never fails {
+    RecordId:r = raw new_record(s, raw intern(s, "__va_list_tag"), false, false, NO_LOC);
+    int64:first = s.members.count;
+    QT:p = raw pointer_to(s, raw plain(T_VOID));
+    drop list_push(@s.members, Member{ name: raw intern(s, "gp_offset"), ty: raw plain(T_UINT), offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64 });
+    drop list_push(@s.members, Member{ name: raw intern(s, "fp_offset"), ty: raw plain(T_UINT), offset: 4i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64 });
+    drop list_push(@s.members, Member{ name: raw intern(s, "overflow_arg_area"), ty: p, offset: 8i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64 });
+    drop list_push(@s.members, Member{ name: raw intern(s, "reg_save_area"), ty: p, offset: 16i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64 });
+    s.records[r.i].first = first;
+    s.records[r.i].count = 4i64;
+    s.records[r.i].complete = true;
+    s.va_tag = s.records[r.i].ty;
+    s.types[s.va_tag.i].size = 24i64;
+    s.types[s.va_tag.i].align = 8i64;
+    s.types[s.va_tag.i].complete = true;
+    drop typedef(s, "__builtin_va_list", raw array_of(s, raw plain(s.va_tag), 1i64));
+    drop typedef(s, "__int128_t", raw plain(T_INT128));
+    drop typedef(s, "__uint128_t", raw plain(T_UINT128));
+    pass NIL;
+};
+
+func:typedef = NIL(Session->:s, string:name, QT:ty) never fails {
+    Decl:d = BLANK_DECL;
+    d.kind = DKind.Typedef;
+    d.name = raw intern(s, name);
+    d.ty = ty;
+    discard(raw declare_here(s, d));
+    pass NIL;
+};
+
+// --- the library's ----------------------------------------------------------------------------------------
+
+func:type_for = QT(Session->:s, uint8:c) never fails {
+    pick (c) {
+        (118u8) { pass raw plain(T_VOID); }, (105u8) { pass raw plain(T_INT); }, (108u8) { pass raw plain(T_LONG); },
+        (122u8, 85u8) { pass raw plain(T_ULONG); }, (117u8) { pass raw plain(T_UINT); }, (100u8) { pass raw plain(T_DOUBLE); },
+        (102u8) { pass raw plain(T_FLOAT); }, (76u8) { pass raw plain(T_LDOUBLE); },
+        (112u8) { pass raw pointer_to(s, raw plain(T_VOID)); }, (80u8) { pass raw pointer_to(s, QT{ t: T_VOID, q: Q_CONST }); },
+        (115u8) { pass raw pointer_to(s, raw plain(T_CHAR)); }, (83u8) { pass raw pointer_to(s, QT{ t: T_CHAR, q: Q_CONST }); },
+        (73u8) { pass raw pointer_to(s, raw plain(T_INT)); }, (68u8) { pass raw pointer_to(s, raw plain(T_DOUBLE)); },
+        (*) { pass raw pointer_to(s, raw plain(T_FLOAT)); }
+    }
+};
+
+func:library_function = DeclId(Session->:s, SymId:builtin, Loc:loc) never fails {
+    for (int64:i in 0i64...s.library.count) {
+        if (s.library[i].builtin.i != builtin.i) { continue; }
+        string:kinds = s.library[i].kinds + "";
+        SymId:name = raw intern(s, s.library[i].name);
+        DeclId:was = s.syms[name.i].shared;
+        if (was.i != 0i64 && s.decls[was.i].kind == DKind.Func && (raw desc(s, s.decls[was.i].ty)).proto != Proto.Open) { pass was; }
+        List<QT>:params = raw list_init::<QT>(4i64);
+        Proto:proto = Proto.Fixed;
+        for (int64:k in 1i64...kinds.len) {
+            if (kinds.ptr[k] == 46u8) { proto = Proto.Variadic; } else { drop list_push(@params, raw type_for(s, kinds.ptr[k])); }
+        }
+        QT:ret = raw type_for(s, kinds.ptr[0i64]);
+        for (int64:k in 0i64...params.count) { drop list_push(@s.params, params[k]); }
+        Decl:d = BLANK_DECL;
+        d.kind = DKind.Func;
+        d.name = name;
+        d.ty = raw function_of(s, ret, proto, params.count);
+        d.loc = loc;
+        // The name itself still isn't known to the program.
+        DeclId:was_known = s.syms[name.i].decl;
+        DeclId:f = raw declare_shared(s, d);
+        s.syms[name.i].decl = was_known;
+        pass f;
+    }
+    pass NO_DECL;
+};
+
+// --- the rest ------------------------------------------------------------------------------------------------
+
+func:call_builtin = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, QT:ty, TypeId:of, Loc:loc) never fails {
+    Expr:e = raw node(EOp.BuiltinCall, ty, NO_EXPR, NO_EXPR, loc);
+    e.bi = b;
+    e.count = args.count;
+    e.n = raw keep_arguments(s, args);
+    e.ty2 = of;
+    int64:h = 1i64;
+    for (int64:i in 0i64...args.count) { if (s.exprs[(<-args)[i].i].height > h) { h = s.exprs[(<-args)[i].i].height; } }
+    ExprId:c = raw add_expr(s, e);
+    s.exprs[c.i].height = h + 1i64;
+    pass c;
+};
+
+func:count_args = NIL(Session->:s, List<ExprId>->:args, int64:least, int64:most, Loc:loc) {
+    for (int64:i in 0i64...args.count) { if (raw is_bad_expr(s, (<-args)[i])) { fail Syntax; } }
+    if (args.count >= least && args.count <= most) { pass NIL; }
+    drop err(s, loc, TYP + 160i64, `this takes &{least} arguments, and &{args.count} are given`);
+    fail BadArguments;
+};
+
+pub error:BadArguments;
+
+// What a `va_list` is once it's a value: a pointer to what's in it.
+func:check_va_list = ExprId(Session->:s, ExprId:e) never fails {
+    if (raw is_bad_expr(s, e)) { pass e; }
+    QT:ty = raw type_of(s, e);
+    if (raw is_pointer(s, ty) && (raw elem_of(s, ty)).t.i == s.va_tag.i) { pass e; }
+    drop err(s, s.exprs[e.i].loc, TYP + 161i64, `there should be a va_list here, and this is a "&{raw type_text(s, ty)}"`);
+    pass raw bad_expr(s, s.exprs[e.i].loc);
+};
+
+pub func:va_list_argument = ExprId(Session->:s) {
+    ExprId:e = raw value_of(s, relay assignment(s));
+    pass raw check_va_list(s, e);
+};
+
+func:converted = NIL(Session->:s, List<ExprId>->:args, int64:i, QT:to) never fails {
+    ExprId:e = raw assign_to(s, (<-args)[i], to, "an argument");
+    (<-args)[i] = e;
+    pass NIL;
+};
+
+// Bits of a constant: how many zeros it starts with, and so on.
+func:fold_bits = int64(Builtin:b, uint128:v, int64:bits) never fails {
+    int64:ones = 0i64;
+    int64:highest = -1i64;
+    int64:lowest = -1i64;
+    for (int64:i in 0i64...bits) {
+        if (((v >> (i =>! uint128)) & 1u128) == 1u128) {
+            ones += 1i64;
+            highest = i;
+            if (lowest < 0i64) { lowest = i; }
+        }
+    }
+    pick (b) {
+        (Builtin.Clz) { pass is (highest < 0i64) : -1i64 : bits - 1i64 - highest; },
+        (Builtin.Ctz) { pass lowest; },
+        (Builtin.Popcount) { pass ones; },
+        (Builtin.Parity) { pass ones & 1i64; },
+        (*) { pass lowest + 1i64; }             // Ffs
+    }
+};
+
+// One of the counting functions, on an integer of type `of`.
+func:count_bits = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, TypeId:of, Loc:loc) {
+    relay count_args(s, args, 1i64, 1i64, loc);
+    drop converted(s, args, 0i64, raw plain(of));
+    ExprId:a = (<-args)[0i64];
+    if (raw is_int(s, a)) {
+        int64:n = raw fold_bits(b, raw extended(s.exprs[a.i].v, raw bits_of(s, raw plain(of)), true), raw bits_of(s, raw plain(of)));
+        if (n >= 0i64) { pass raw int_of(s, n, T_INT, loc); }
+    }
+    pass raw call_builtin(s, b, args, raw plain(T_INT), of, loc);
+};
+
+func:swap_bytes = ExprId(Session->:s, List<ExprId>->:args, TypeId:of, Loc:loc) {
+    relay count_args(s, args, 1i64, 1i64, loc);
+    drop converted(s, args, 0i64, raw plain(of));
+    ExprId:a = (<-args)[0i64];
+    if (raw is_int(s, a)) {
+        uint128:v = s.exprs[a.i].v;
+        uint128:r = 0u128;
+        for (int64:i in 0i64...raw size_of(s, raw plain(of))) { r = (r << 8u128) | (v & 255u128); v = v >> 8u128; }
+        pass raw int_expr(s, r, raw plain(of), loc);
+    }
+    pass raw call_builtin(s, Builtin.Bswap64, args, raw plain(of), of, loc);
+};
+
+func:not_a_number = ExprId(Session->:s, List<ExprId>->:args, TypeId:ty, bool:quiet, Loc:loc) {
+    relay count_args(s, args, 1i64, 1i64, loc);
+    Expr:a = s.exprs[(<-args)[0i64].i];
+    Real:r = raw real_nan();
+    if (a.op == EOp.AddrOf && s.exprs[a.a.i].op == EOp.Str) {
+        // Its digits are the low bits.
+        StrLit:lit = s.strs[s.exprs[a.a.i].n];
+        uint128:v = 0u128;
+        uint128:base = 10u128;
+        for (int64:i in 0i64...lit.len - 1i64) {
+            uint8:c = s.bytes[lit.at + i];
+            if (i == 0i64 && c == 48u8) { base = 8u128; continue; }
+            if (i == 1i64 && (c | 32u8) == 120u8) { base = 16u128; continue; }
+            int64:d = is (c <= 57u8) : (c => int64) - 48i64 : ((c | 32u8) => int64) - 87i64;
+            if (d < 0i64 || d >= 16i64) { break; }
+            v = v *% base +% (d =>! uint128);
+        }
+        int64:p = is (ty.i == T_FLOAT.i) : 24i64 : (is (ty.i == T_DOUBLE.i) : 53i64 : 64i64);
+        v = v & ((1u128 << ((p - 2i64) =>! uint128)) - 1u128);
+        uint128:whole = 1u128 << 127u128;
+        if (quiet) { whole = whole | (1u128 << 126u128); }
+        else if (v == 0u128) { v = 1u128 << ((p - 3i64) =>! uint128); }
+        r.sig = whole | (v << ((128i64 - p) =>! uint128));
+    }
+    pass raw float_expr(s, r, raw plain(ty), loc);
+};
+
+// One that takes any kind of floating point.
+func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:count, Loc:loc) {
+    relay count_args(s, args, count, count, loc);
+    int64:first = is (b == Builtin.FpClassify) : 5i64 : 0i64;
+    for (int64:i in 0i64...first) { drop converted(s, args, i, raw plain(T_INT)); }
+    for (int64:i in first...count) {
+        if (!(raw is_number(s, raw type_of(s, (<-args)[i])))) {
+            drop err(s, loc, TYP + 162i64, `this is about floating point, and here's a "&{raw type_text(s, raw type_of(s, (<-args)[i]))}"`);
+            fail BadArguments;
+        }
+    }
+    QT:ty = raw type_of(s, (<-args)[first]);
+    if (count == 2i64) { ty = raw common_type(s, (<-args)[0i64], (<-args)[1i64]); }
+    if (!(raw is_float(s, ty))) { ty = raw plain(T_DOUBLE); }
+    for (int64:i in first...count) { drop converted(s, args, i, ty); }
+    // Of a constant the answer is one too: some of these are in static data.
+    ExprId:a = (<-args)[first];
+    if (s.exprs[a.i].op == EOp.Flt && count == 1i64) {
+        Real:r = raw real_of(s, a);
+        int64:v = -1i64;
+        pick (b) {
+            (Builtin.IsNan) { v = is (r.class == Class.Nan) : 1i64 : 0i64; },
+            (Builtin.IsInf) { v = is (r.class == Class.Infinite) : 1i64 : 0i64; },
+            (Builtin.IsFinite) { v = is (r.class == Class.Zero || r.class == Class.Finite) : 1i64 : 0i64; },
+            (Builtin.IsInfSign) { v = is (r.class == Class.Infinite) : (is (r.neg) : -2i64 : 1i64) : 0i64; },
+            (*) { }
+        }
+        if (v == -2i64) { pass raw int_of(s, -1i64, T_INT, loc); }
+        if (v >= 0i64) { pass raw int_of(s, v, T_INT, loc); }
+    }
+    pass raw call_builtin(s, b, args, raw plain(T_INT), ty.t, loc);
+};
+
+// `b` on floats of type `of`, which returns one.
+func:float_function = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:count, TypeId:of, Loc:loc) {
+    relay count_args(s, args, count, count, loc);
+    for (int64:i in 0i64...count) { drop converted(s, args, i, raw plain(of)); }
+    ExprId:x = (<-args)[0i64];
+    if (s.exprs[x.i].op == EOp.Flt && s.exprs[(<-args)[count - 1i64].i].op == EOp.Flt) {
+        Real:r = raw real_of(s, x);
+        r.neg = is (b == Builtin.Copysign) : (raw real_of(s, (<-args)[1i64])).neg : false;
+        pass raw float_expr(s, r, raw plain(of), loc);
+    }
+    pass raw call_builtin(s, b, args, raw plain(of), of, loc);
+};
+
+func:with_overflow = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, Loc:loc) {
+    relay count_args(s, args, 3i64, 3i64, loc);
+    QT:p = raw type_of(s, (<-args)[2i64]);
+    if (!(raw is_integer(s, raw type_of(s, (<-args)[0i64]))) || !(raw is_integer(s, raw type_of(s, (<-args)[1i64]))) || !(raw is_pointer(s, p)) || !(raw is_integer(s, raw elem_of(s, p)))) {
+        drop err(s, loc, TYP + 163i64, "this takes two integers, and a pointer to one");
+        fail BadArguments;
+    }
+    pass raw call_builtin(s, b, args, raw plain(T_BOOL), (raw elem_of(s, p)).t, loc);
+};
+
+// The atomic ones: the first argument is a pointer to what they're about.
+func:atomic_target = QT(Session->:s, List<ExprId>->:args, bool:any_type, Loc:loc) {
+    QT:p = raw type_of(s, (<-args)[0i64]);
+    if (!(raw is_pointer(s, p))) { drop err(s, loc, TYP + 164i64, "the first argument has to be a pointer"); fail BadArguments; }
+    QT:ty = raw unqual(raw elem_of(s, p));
+    int64:size = raw size_of(s, ty);
+    bool:fits = size == 1i64 || size == 2i64 || size == 4i64 || size == 8i64 || size == 16i64;
+    if (!fits || !(raw is_scalar(s, ty)) && !any_type || raw is_array(s, ty)) {
+        drop err(s, loc, TYP + 165i64, `ncc has no atomic work on a "&{raw type_text(s, ty)}"`);
+        fail BadArguments;
+    }
+    pass ty;
+};
+
+func:atomic_call = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:count, int64:values, QT:ret, Loc:loc) {
+    // `values` of the arguments after the first are of the type that's worked on.
+    relay count_args(s, args, count, 64i64, loc);
+    QT:ty = relay atomic_target(s, args, false, loc);
+    for (int64:i in 1i64..values) { drop converted(s, args, i, is (raw is_pointer(s, ty) && raw is_integer(s, raw type_of(s, (<-args)[i]))) : raw plain(T_LONG) : ty); }
+    for (int64:i in values + 1i64...count) { if (raw is_integer(s, raw type_of(s, (<-args)[i]))) { drop converted(s, args, i, raw plain(T_INT)); } }
+    pass raw call_builtin(s, b, args, is (ret.t.i == 0i64) : ty : ret, ty.t, loc);
+};
+
+func:classify = int64(Session->:s, QT:ty) never fails {
+    TKind:k = raw kind_of(s, ty);
+    if (k == TKind.Void) { pass 0i64; }
+    if (raw is_integer(s, ty)) { pass 1i64; }
+    if (raw is_float(s, ty)) { pass 8i64; }
+    if (k == TKind.Pointer) { pass 5i64; }
+    if (k == TKind.Record) { pass is (s.records[(raw desc(s, ty)).rec.i].is_union) : 13i64 : 12i64; }
+    pass -1i64;
+};
+
+// Does it have a value that's known now, as __builtin_constant_p means it?
+func:is_known = bool(Session->:s, ExprId:e) never fails {
+    if (raw is_constant(s, e)) { pass true; }
+    Expr:x = s.exprs[e.i];
+    pass x.op == EOp.AddrOf && s.exprs[x.a.i].op == EOp.Str;
+};
+
+func:infinite = ExprId(Session->:s, TypeId:ty, Loc:loc) never fails { pass raw float_expr(s, raw real_infinity(false), raw plain(ty), loc); };
+
+func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc:loc) {
+    QT:none = raw plain(T_VOID);
+    QT:p = raw pointer_to(s, none);
+    pick (b) {
+        (Builtin.VaStart) {
+            relay count_args(s, args, 1i64, 2i64, loc);
+            (<-args)[0i64] = raw check_va_list(s, (<-args)[0i64]);
+            if (s.fun.i == 0i64 || (raw desc(s, s.decls[s.fun.i].ty)).proto != Proto.Variadic) { drop err(s, loc, TYP + 166i64, `this function has no "..."`); }
+            drop list_truncate(args, 1i64);
+            pass raw call_builtin(s, b, args, none, T_VOID, loc);
+        },
+        (Builtin.VaEnd) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            (<-args)[0i64] = raw check_va_list(s, (<-args)[0i64]);
+            pass raw call_builtin(s, b, args, none, T_VOID, loc);
+        },
+        (Builtin.VaCopy) {
+            relay count_args(s, args, 2i64, 2i64, loc);
+            (<-args)[0i64] = raw check_va_list(s, (<-args)[0i64]);
+            (<-args)[1i64] = raw check_va_list(s, (<-args)[1i64]);
+            pass raw call_builtin(s, b, args, none, T_VOID, loc);
+        },
+        (Builtin.Expect, Builtin.ExpectWithProbability) {
+            relay count_args(s, args, 2i64, 3i64, loc);
+            drop converted(s, args, 0i64, raw plain(T_LONG));
+            pass (<-args)[0i64];
+        },
+        (Builtin.ConstantP) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            pass raw int_of(s, is (raw is_known(s, (<-args)[0i64])) : 1i64 : 0i64, T_INT, loc);
+        },
+        (Builtin.Unreachable, Builtin.Trap, Builtin.SyncSynchronize) {
+            pass raw call_builtin(s, b, args, none, T_VOID, loc);
+        },
+        (Builtin.Bswap16) { pass relay swap_bytes(s, args, T_USHORT, loc); },
+        (Builtin.Bswap32) { pass relay swap_bytes(s, args, T_UINT, loc); },
+        (Builtin.Bswap64) { pass relay swap_bytes(s, args, T_ULONG, loc); },
+        (Builtin.Clz) { pass relay count_bits(s, Builtin.Clz, args, T_UINT, loc); },
+        (Builtin.Clzl, Builtin.Clzll) { pass relay count_bits(s, Builtin.Clz, args, T_ULONG, loc); },
+        (Builtin.Ctz) { pass relay count_bits(s, Builtin.Ctz, args, T_UINT, loc); },
+        (Builtin.Ctzl, Builtin.Ctzll) { pass relay count_bits(s, Builtin.Ctz, args, T_ULONG, loc); },
+        (Builtin.Popcount) { pass relay count_bits(s, Builtin.Popcount, args, T_UINT, loc); },
+        (Builtin.Popcountl, Builtin.Popcountll) { pass relay count_bits(s, Builtin.Popcount, args, T_ULONG, loc); },
+        (Builtin.Ffs) { pass relay count_bits(s, Builtin.Ffs, args, T_UINT, loc); },
+        (Builtin.Ffsl, Builtin.Ffsll) { pass relay count_bits(s, Builtin.Ffs, args, T_ULONG, loc); },
+        (Builtin.Parity) { pass relay count_bits(s, Builtin.Parity, args, T_UINT, loc); },
+        (Builtin.Parityl, Builtin.Parityll) { pass relay count_bits(s, Builtin.Parity, args, T_ULONG, loc); },
+        (Builtin.HugeVal, Builtin.Inf) { pass raw infinite(s, T_DOUBLE, loc); },
+        (Builtin.HugeValf, Builtin.Inff) { pass raw infinite(s, T_FLOAT, loc); },
+        (Builtin.HugeVall, Builtin.Infl) { pass raw infinite(s, T_LDOUBLE, loc); },
+        (Builtin.Nan) { pass relay not_a_number(s, args, T_DOUBLE, true, loc); },
+        (Builtin.Nanf) { pass relay not_a_number(s, args, T_FLOAT, true, loc); },
+        (Builtin.Nanl) { pass relay not_a_number(s, args, T_LDOUBLE, true, loc); },
+        (Builtin.Nans) { pass relay not_a_number(s, args, T_DOUBLE, false, loc); },
+        (Builtin.Nansf) { pass relay not_a_number(s, args, T_FLOAT, false, loc); },
+        (Builtin.Nansl) { pass relay not_a_number(s, args, T_LDOUBLE, false, loc); },
+        (Builtin.Fabs) { pass relay float_function(s, Builtin.Fabs, args, 1i64, T_DOUBLE, loc); },
+        (Builtin.Fabsf) { pass relay float_function(s, Builtin.Fabs, args, 1i64, T_FLOAT, loc); },
+        (Builtin.Fabsl) { pass relay float_function(s, Builtin.Fabs, args, 1i64, T_LDOUBLE, loc); },
+        (Builtin.Copysign) { pass relay float_function(s, Builtin.Copysign, args, 2i64, T_DOUBLE, loc); },
+        (Builtin.Copysignf) { pass relay float_function(s, Builtin.Copysign, args, 2i64, T_FLOAT, loc); },
+        (Builtin.Copysignl) { pass relay float_function(s, Builtin.Copysign, args, 2i64, T_LDOUBLE, loc); },
+        (Builtin.Signbit, Builtin.Signbitf, Builtin.Signbitl) { pass relay about_floats(s, Builtin.Signbit, args, 1i64, loc); },
+        (Builtin.IsNan, Builtin.IsInf, Builtin.IsFinite, Builtin.IsNormal, Builtin.IsInfSign) { pass relay about_floats(s, b, args, 1i64, loc); },
+        (Builtin.IsGreater, Builtin.IsGreaterEqual, Builtin.IsLess, Builtin.IsLessEqual, Builtin.IsLessGreater, Builtin.IsUnordered) {
+            pass relay about_floats(s, b, args, 2i64, loc);
+        },
+        (Builtin.FpClassify) { pass relay about_floats(s, b, args, 6i64, loc); },
+        (Builtin.AddOverflow, Builtin.SubOverflow, Builtin.MulOverflow) { pass relay with_overflow(s, b, args, loc); },
+        (Builtin.Alloca) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            drop converted(s, args, 0i64, raw plain(T_ULONG));
+            pass raw call_builtin(s, b, args, p, T_VOID, loc);
+        },
+        (Builtin.FrameAddress, Builtin.ReturnAddress) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            if (!(raw is_int(s, (<-args)[0i64]))) { drop err(s, loc, CEV + 1i64, "how far up has to be an integer that's known now"); fail BadArguments; }
+            drop converted(s, args, 0i64, raw plain(T_INT));
+            pass raw call_builtin(s, b, args, p, T_VOID, loc);
+        },
+        (Builtin.ObjectSize) {
+            relay count_args(s, args, 2i64, 2i64, loc);
+            int64:which = raw small_value(s, (<-args)[1i64]);
+            pass raw int_of(s, is (which >= 2i64) : 0i64 : -1i64, T_ULONG, loc);
+        },
+        (Builtin.Prefetch) {
+            relay count_args(s, args, 1i64, 3i64, loc);
+            pass raw cast_to(s, (<-args)[0i64], none);
+        },
+        (Builtin.ClassifyType) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            pass raw int_of(s, raw classify(s, raw type_of(s, (<-args)[0i64])), T_INT, loc);
+        },
+        (Builtin.AssumeAligned) {
+            relay count_args(s, args, 2i64, 3i64, loc);
+            drop converted(s, args, 0i64, p);
+            pass (<-args)[0i64];
+        },
+        (Builtin.SyncFetchAdd, Builtin.SyncFetchSub, Builtin.SyncFetchOr, Builtin.SyncFetchAnd, Builtin.SyncFetchXor, Builtin.SyncAddFetch, Builtin.SyncSubFetch,
+         Builtin.SyncOrFetch, Builtin.SyncAndFetch, Builtin.SyncXorFetch, Builtin.SyncLockTest) { pass relay atomic_call(s, b, args, 2i64, 1i64, NO_QT, loc); },
+        (Builtin.SyncBoolCas) { pass relay atomic_call(s, b, args, 3i64, 2i64, raw plain(T_BOOL), loc); },
+        (Builtin.SyncValCas) { pass relay atomic_call(s, b, args, 3i64, 2i64, NO_QT, loc); },
+        (Builtin.SyncLockRelease) { pass relay atomic_call(s, b, args, 1i64, 0i64, none, loc); },
+        (Builtin.AtomicLoadN) { pass relay atomic_call(s, b, args, 2i64, 0i64, NO_QT, loc); },
+        (Builtin.AtomicStoreN) { pass relay atomic_call(s, b, args, 3i64, 1i64, none, loc); },
+        (Builtin.AtomicExchangeN, Builtin.AtomicFetchAdd, Builtin.AtomicFetchSub, Builtin.AtomicFetchAnd, Builtin.AtomicFetchOr, Builtin.AtomicFetchXor,
+         Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch, Builtin.AtomicXorFetch) {
+            pass relay atomic_call(s, b, args, 3i64, 1i64, NO_QT, loc);
+        },
+        (Builtin.AtomicCasN) {
+            // the target, what's expected, what's wanted, weak, and two orders
+            relay count_args(s, args, 6i64, 6i64, loc);
+            QT:ty = relay atomic_target(s, args, false, loc);
+            drop converted(s, args, 1i64, raw pointer_to(s, ty));
+            drop converted(s, args, 2i64, ty);
+            pass raw call_builtin(s, b, args, raw plain(T_BOOL), ty.t, loc);
+        },
+        (Builtin.AtomicLoad, Builtin.AtomicStore, Builtin.AtomicExchange, Builtin.AtomicCas) {
+            // the same with every value behind a pointer
+            relay count_args(s, args, 3i64, 6i64, loc);
+            QT:ty = relay atomic_target(s, args, true, loc);
+            int64:pointers = is (b == Builtin.AtomicLoad || b == Builtin.AtomicStore) : 1i64 : 2i64;
+            for (int64:i in 1i64..pointers) { drop converted(s, args, i, raw pointer_to(s, is (b == Builtin.AtomicLoad) : ty : QT{ t: ty.t, q: Q_CONST })); }
+            pass raw call_builtin(s, b, args, is (b == Builtin.AtomicCas) : raw plain(T_BOOL) : none, ty.t, loc);
+        },
+        (Builtin.AtomicTestSet, Builtin.AtomicClear) {
+            relay count_args(s, args, 2i64, 2i64, loc);
+            drop converted(s, args, 0i64, raw pointer_to(s, QT{ t: T_VOID, q: Q_VOLATILE }));
+            pass raw call_builtin(s, b, args, is (b == Builtin.AtomicClear) : none : raw plain(T_BOOL), T_UCHAR, loc);
+        },
+        (Builtin.AtomicThreadFence, Builtin.AtomicSignalFence) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            pass raw call_builtin(s, b, args, none, T_VOID, loc);
+        },
+        (Builtin.AtomicLockFree) {
+            relay count_args(s, args, 2i64, 2i64, loc);
+            int64:n = raw small_value(s, (<-args)[0i64]);
+            pass raw int_of(s, is (n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64) : 1i64 : 0i64, T_BOOL, loc);
+        },
+        (Builtin.Library) { pass raw call_with(s, raw function_node(s, raw library_function(s, name, loc), loc), args, loc); },
+        (Builtin.None) { fail Syntax; }
+    }
+    fail Syntax;
+};
+
+// A built-in function's name, which the parser has just gone past.
+pub func:builtin_name = ExprId(Session->:s, Token:t) {
+    Builtin:b = s.syms[t.sym.i].builtin;
+    if (!(raw at(s, Tok.LParen))) {
+        if (b == Builtin.Library) { pass raw function_node(s, raw library_function(s, t.sym, t.loc), t.loc); }
+        relay wrong(s, 34i64, `"&{raw name_of(s, t.sym)}" can only be called`);
+    }
+    drop advance(s);
+    List<ExprId>:args = raw list_init::<ExprId>(4i64);
+    relay arguments(s, @args);
+    Result<ExprId>:r = built(s, b, t.sym, @args, t.loc);
+    if (r.is_error) { pass raw bad_expr(s, t.loc); }
+    pass r ?! Syntax;
+};

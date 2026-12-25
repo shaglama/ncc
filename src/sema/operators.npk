@@ -1,0 +1,594 @@
+// C's operators: what each asks of its operands, and what it gives. C17 6.5.
+
+mod:operators;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./convert.npk".*;
+use "./softfloat.npk".*;
+use "./types.npk".*;
+
+func:op_text = string(EOp:op) never fails {
+    pick (op) {
+        (EOp.Mul) { pass "*"; }, (EOp.Div) { pass "/"; }, (EOp.Rem) { pass "%"; }, (EOp.Add) { pass "+"; }, (EOp.Sub) { pass "-"; },
+        (EOp.Shl) { pass "<<"; }, (EOp.Shr) { pass ">>"; }, (EOp.BitAnd) { pass "&"; }, (EOp.BitXor) { pass "^"; }, (EOp.BitOr) { pass "|"; },
+        (EOp.Eq) { pass "=="; }, (EOp.Ne) { pass "!="; }, (EOp.Lt) { pass "<"; }, (EOp.Le) { pass "<="; }, (EOp.Gt) { pass ">"; },
+        (EOp.Ge) { pass ">="; }, (EOp.LogAnd) { pass "&&"; }, (EOp.LogOr) { pass "||"; }, (*) { pass "?"; }
+    }
+};
+
+// --- constants --------------------------------------------------------------------------------------
+
+func:yes_no = ExprId(Session->:s, bool:v, Loc:loc) never fails { pass raw int_of(s, is (v) : 1i64 : 0i64, T_INT, loc); };
+
+// Two integers of the type `ty`. None when the result is undefined, so it's left for the program to meet.
+func:fold_integers = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
+    uint128:x = s.exprs[a.i].v;
+    uint128:y = s.exprs[b.i].v;
+    int128:sx = x =>! int128;
+    int128:sy = y =>! int128;
+    bool:uns = raw is_unsigned(s, ty);
+    int64:bits = raw bits_of(s, ty);
+    uint128:r = 0u128;
+    pick (op) {
+        (EOp.Add) { r = x +% y; },
+        (EOp.Sub) { r = x -% y; },
+        (EOp.Mul) { r = x *% y; },
+        (EOp.Div, EOp.Rem) {
+            if (y == 0u128) {
+                drop warn(s, loc, TYP + 10i64, "this divides by zero");
+                pass NO_EXPR;
+            }
+            if (uns) { r = is (op == EOp.Div) : x / y : x % y; }
+            else if (sy == -1i128) { r = is (op == EOp.Div) : 0u128 -% x : 0u128; }
+            else { r = (is (op == EOp.Div) : sx / sy : sx % sy) =>! uint128; }
+        },
+        (EOp.BitAnd) { r = x & y; },
+        (EOp.BitOr) { r = x | y; },
+        (EOp.BitXor) { r = x ^ y; },
+        (EOp.Shl, EOp.Shr) {
+            if (sy < 0i128 || y >= (bits =>! uint128)) {
+                drop warn(s, loc, TYP + 11i64, `this shifts by a number that isn't from 0 to &{bits - 1i64}`);
+                pass NO_EXPR;
+            }
+            if (op == EOp.Shl) { pass raw int_expr(s, x << y, ty, loc); }
+            r = is (uns) : x >> y : (sx >> sy) =>! uint128;
+        },
+        (EOp.Eq) { pass raw yes_no(s, x == y, loc); },
+        (EOp.Ne) { pass raw yes_no(s, x != y, loc); },
+        (EOp.Lt) { pass raw yes_no(s, is (uns) : x < y : sx < sy, loc); },
+        (EOp.Le) { pass raw yes_no(s, is (uns) : x <= y : sx <= sy, loc); },
+        (EOp.Gt) { pass raw yes_no(s, is (uns) : x > y : sx > sy, loc); },
+        (EOp.Ge) { pass raw yes_no(s, is (uns) : x >= y : sx >= sy, loc); },
+        (*) { pass NO_EXPR; }
+    }
+    // In 128 bits nothing up to 64 can overflow, so what doesn't fit went round.
+    if (!uns && bits <= 64i64 && raw extended(r, bits, false) != r) {
+        drop warn(s, loc, TYP + 12i64, `this is too large for "&{raw type_text(s, ty)}"`);
+    }
+    pass raw int_expr(s, r, ty, loc);
+};
+
+func:fold_floats = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
+    Real:x = raw real_of(s, a);
+    Real:y = raw real_of(s, b);
+    pick (op) {
+        (EOp.Add) { pass raw float_expr(s, raw real_add(x, y), ty, loc); },
+        (EOp.Sub) { pass raw float_expr(s, raw real_add(x, raw negated(y)), ty, loc); },
+        (EOp.Mul) { pass raw float_expr(s, raw real_mul(x, y), ty, loc); },
+        (EOp.Div) { pass raw float_expr(s, raw real_div(x, y), ty, loc); },
+        (*) { }
+    }
+    Compared:c = raw real_compare(x, y);
+    pick (op) {
+        (EOp.Eq) { pass raw yes_no(s, c == Compared.Same, loc); },
+        (EOp.Ne) { pass raw yes_no(s, c != Compared.Same, loc); },
+        (EOp.Lt) { pass raw yes_no(s, c == Compared.Less, loc); },
+        (EOp.Le) { pass raw yes_no(s, c == Compared.Less || c == Compared.Same, loc); },
+        (EOp.Gt) { pass raw yes_no(s, c == Compared.Greater, loc); },
+        (EOp.Ge) { pass raw yes_no(s, c == Compared.Greater || c == Compared.Same, loc); },
+        (*) { pass NO_EXPR; }
+    }
+};
+
+// `a` op `b`, which are both of the type that the work is done in.
+func:made = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
+    if (raw is_int(s, a) && raw is_int(s, b)) {
+        ExprId:c = raw fold_integers(s, op, a, b, raw type_of(s, a), loc);
+        if (c.i != 0i64) { pass c; }
+    }
+    if (s.exprs[a.i].op == EOp.Flt && s.exprs[b.i].op == EOp.Flt) {
+        ExprId:c = raw fold_floats(s, op, a, b, raw type_of(s, a), loc);
+        if (c.i != 0i64) { pass c; }
+    }
+    pass raw add_expr(s, raw node(op, ty, a, b, loc));
+};
+
+// --- sizes --------------------------------------------------------------------------------------------------
+
+pub func:variable = ExprId(Session->:s, DeclId:d, Loc:loc) never fails {
+    Expr:e = raw node(EOp.Var, s.decls[d.i].ty, NO_EXPR, NO_EXPR, loc);
+    e.lval = true;
+    e.n = d.i;
+    pass raw add_expr(s, e);
+};
+
+// How many bytes a `ty` has, as an `unsigned long`: a constant, unless there's a variable length in it.
+pub func:size_expr = ExprId(Session->:s, QT:ty, Loc:loc) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    if (!(raw is_variable(s, ty))) { pass raw int_of(s, raw size_of(s, ty), T_ULONG, loc); }
+    if (d.len == VLA_LEN) { pass raw value_of(s, raw variable(s, d.vla, loc)); }
+    ExprId:one = raw size_expr(s, d.elem, loc);
+    pass raw made(s, EOp.Mul, raw int_of(s, d.len, T_ULONG, loc), one, raw plain(T_ULONG), loc);
+};
+
+// Can a pointer to `ty` move, or be told apart from another? Says so when it can't.
+func:steps = bool(Session->:s, QT:ty, Loc:loc) never fails {
+    if (raw is_void(s, ty) || raw is_function(s, ty)) { pass true; }            // GNU's, with a size of 1
+    if (raw is_complete(s, ty)) { pass true; }
+    drop err(s, loc, TYP + 13i64, `the size of a "&{raw type_text(s, ty)}" isn't known, so there's no next one`);
+    pass false;
+};
+
+func:step_size = int64(Session->:s, QT:ty) never fails { pass is (raw is_void(s, ty)) : 1i64 : raw size_of(s, ty); };
+
+// `p` and `by` elements further.
+func:moved = ExprId(Session->:s, ExprId:p, ExprId:by, bool:back, Loc:loc) never fails {
+    QT:ty = raw type_of(s, p);
+    QT:to = raw elem_of(s, ty);
+    if (!(raw steps(s, to, loc))) { pass raw bad_expr(s, loc); }
+    ExprId:n = raw cast_to(s, by, raw plain(is (raw is_unsigned(s, raw type_of(s, by)) && raw size_of(s, raw type_of(s, by)) == 8i64) : T_ULONG : T_LONG));
+    n = raw cast_to(s, n, raw plain(T_LONG));
+    if (back) { n = raw negative(s, n, loc); }
+    Expr:e = raw node(EOp.PtrAdd, ty, p, n, loc);
+    e.n = raw step_size(s, to);
+    if (raw is_variable(s, to)) { e.c = raw cast_to(s, raw size_expr(s, to, loc), raw plain(T_LONG)); }
+    else if (raw is_int(s, n)) {
+        uint128:by_bytes = s.exprs[n.i].v *% (e.n =>! uint128);
+        if (raw is_int(s, p)) { pass raw int_expr(s, s.exprs[p.i].v +% by_bytes, ty, loc); }
+        if (by_bytes == 0u128) { pass p; }
+        // One constant step after another is one step.
+        Expr:q = s.exprs[p.i];
+        if (q.op == EOp.PtrAdd && raw is_int(s, q.b) && q.c.i == 0i64 && q.n == e.n) {
+            e.a = q.a;
+            e.b = raw int_expr(s, s.exprs[q.b.i].v +% s.exprs[n.i].v, raw plain(T_LONG), loc);
+        }
+    }
+    pass raw add_expr(s, e);
+};
+
+// --- one operand ----------------------------------------------------------------------------------------------
+
+pub func:negative = ExprId(Session->:s, ExprId:a, Loc:loc) never fails {
+    QT:ty = raw type_of(s, a);
+    if (raw is_int(s, a)) { pass raw made(s, EOp.Sub, raw int_expr(s, 0u128, ty, loc), a, ty, loc); }
+    if (s.exprs[a.i].op == EOp.Flt) { pass raw float_expr(s, raw negated(raw real_of(s, a)), ty, loc); }
+    pass raw add_expr(s, raw node(EOp.Neg, ty, a, NO_EXPR, loc));
+};
+
+func:wrong_operand = ExprId(Session->:s, string:op, ExprId:a, Loc:loc) never fails {
+    drop err(s, loc, TYP + 14i64, `"&{op}" can't take a "&{raw type_text(s, raw type_of(s, a))}"`);
+    pass raw bad_expr(s, loc);
+};
+
+pub func:minus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
+    ExprId:a = raw value_of(s, x);
+    if (raw is_bad_expr(s, a)) { pass a; }
+    if (!(raw is_number(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "-", a, loc); }
+    pass raw negative(s, raw promoted(s, a), loc);
+};
+
+pub func:plus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
+    ExprId:a = raw value_of(s, x);
+    if (raw is_bad_expr(s, a)) { pass a; }
+    if (!(raw is_number(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "+", a, loc); }
+    pass raw promoted(s, a);
+};
+
+pub func:inverted = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
+    ExprId:a = raw value_of(s, x);
+    if (raw is_bad_expr(s, a)) { pass a; }
+    if (!(raw is_integer(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "~", a, loc); }
+    a = raw promoted(s, a);
+    QT:ty = raw type_of(s, a);
+    if (raw is_int(s, a)) { pass raw int_expr(s, ~s.exprs[a.i].v, ty, loc); }
+    pass raw add_expr(s, raw node(EOp.BitNot, ty, a, NO_EXPR, loc));
+};
+
+// A value that an `if` can ask about.
+pub func:condition = ExprId(Session->:s, ExprId:x) never fails {
+    ExprId:a = raw value_of(s, x);
+    if (raw is_bad_expr(s, a) || raw is_scalar(s, raw type_of(s, a))) { pass a; }
+    drop err(s, s.exprs[a.i].loc, TYP + 15i64, `a "&{raw type_text(s, raw type_of(s, a))}" is neither true nor false`);
+    pass raw bad_expr(s, s.exprs[a.i].loc);
+};
+
+pub func:opposite = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
+    ExprId:a = raw condition(s, x);
+    if (raw is_bad_expr(s, a)) { pass a; }
+    Truth:t = raw truth_of(s, a);
+    if (t != Truth.Unknown) { pass raw yes_no(s, t == Truth.No, loc); }
+    pass raw add_expr(s, raw node(EOp.LogNot, raw plain(T_INT), a, NO_EXPR, loc));
+};
+
+pub func:target = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
+    ExprId:a = raw value_of(s, x);
+    if (raw is_bad_expr(s, a)) { pass a; }
+    if (!(raw is_pointer(s, raw type_of(s, a)))) {
+        drop err(s, loc, TYP + 16i64, `a "&{raw type_text(s, raw type_of(s, a))}" isn't a pointer, so there's nothing it points at`);
+        pass raw bad_expr(s, loc);
+    }
+    // *&x is x.
+    Expr:inner = s.exprs[a.i];
+    QT:ty = raw elem_of(s, inner.ty);
+    if (inner.op == EOp.AddrOf && raw same(s.exprs[inner.a.i].ty, ty)) { pass inner.a; }
+    Expr:e = raw node(EOp.Deref, ty, a, NO_EXPR, loc);
+    e.lval = !(raw is_function(s, ty));
+    pass raw add_expr(s, e);
+};
+
+pub func:address = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
+    Expr:e = s.exprs[x.i];
+    if (raw is_bad(e.ty)) { pass x; }
+    if (!e.lval && e.op != EOp.Fun && !(e.op == EOp.Deref)) {
+        // An array in a returned struct has an address in all but name.
+        drop err(s, loc, TYP + 17i64, "this is a value and not a thing, so it has no address");
+        pass raw bad_expr(s, loc);
+    }
+    if (raw is_bit_field(s, x)) {
+        drop err(s, loc, TYP + 18i64, "a bit-field has no address of its own");
+        pass raw bad_expr(s, loc);
+    }
+    if (e.op == EOp.Var && s.decls[e.n].is_register) {
+        drop err(s, loc, TYP + 19i64, `"&{raw name_of(s, s.decls[e.n].name)}" was declared "register", so it has no address`);
+    }
+    pass raw address_as(s, x, raw pointer_to(s, e.ty), loc);
+};
+
+// --- two operands ------------------------------------------------------------------------------------------------
+
+func:wrong_pair = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
+    drop err(s, loc, TYP + 20i64,
+        `"&{raw op_text(op)}" can't take a "&{raw type_text(s, raw type_of(s, a))}" and a "&{raw type_text(s, raw type_of(s, b))}"`);
+    pass raw bad_expr(s, loc);
+};
+
+func:difference = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
+    QT:p = raw elem_of(s, raw type_of(s, a));
+    QT:q = raw elem_of(s, raw type_of(s, b));
+    if (!(raw compatible(s, raw unqual(p), raw unqual(q)))) {
+        drop warn(s, loc, TYP + 21i64, `these point at different types: "&{raw type_text(s, p)}" and "&{raw type_text(s, q)}"`);
+    }
+    if (!(raw steps(s, p, loc))) { pass raw bad_expr(s, loc); }
+    Expr:e = raw node(EOp.PtrDiff, raw plain(T_LONG), a, b, loc);
+    e.n = raw step_size(s, p);
+    if (raw is_variable(s, p)) { e.c = raw cast_to(s, raw size_expr(s, p, loc), raw plain(T_LONG)); }
+    else if (e.n == 0i64) { e.n = 1i64; }
+    else if (raw is_int(s, a) && raw is_int(s, b)) {
+        int128:apart = ((s.exprs[a.i].v -% s.exprs[b.i].v) =>! int128) / (e.n => int128);
+        pass raw int_expr(s, apart =>! uint128, raw plain(T_LONG), loc);
+    }
+    pass raw add_expr(s, e);
+};
+
+func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never fails {
+    ExprId:a = x;
+    ExprId:b = y;
+    QT:p = raw type_of(s, a);
+    QT:q = raw type_of(s, b);
+    bool:pa = raw is_pointer(s, p);
+    bool:pb = raw is_pointer(s, q);
+    if (pa && pb) {
+        QT:u = raw elem_of(s, p);
+        QT:v = raw elem_of(s, q);
+        if (!(raw is_void(s, u)) && !(raw is_void(s, v)) && !(raw compatible(s, raw unqual(u), raw unqual(v)))) {
+            drop warn(s, loc, TYP + 21i64, `these point at different types: "&{raw type_text(s, u)}" and "&{raw type_text(s, v)}"`);
+        }
+        b = raw cast_to(s, b, p);
+    }
+    else if (pa && raw is_null(s, b)) { b = raw cast_to(s, b, p); }
+    else if (pb && raw is_null(s, a)) { a = raw cast_to(s, a, q); }
+    else if (raw is_null(s, a) && raw is_null(s, b)) {
+        a = raw cast_to(s, a, raw plain(T_ULONG));
+        b = raw cast_to(s, b, raw plain(T_ULONG));
+    }
+    else if (pa && raw is_integer(s, q)) {
+        drop warn(s, loc, TYP + 22i64, "this compares a pointer with a number");
+        b = raw cast_to(s, b, p);
+    }
+    else if (pb && raw is_integer(s, p)) {
+        drop warn(s, loc, TYP + 22i64, "this compares a pointer with a number");
+        a = raw cast_to(s, a, q);
+    }
+    else { pass raw wrong_pair(s, op, a, b, loc); }
+    pass raw made(s, op, a, b, raw plain(T_INT), loc);
+};
+
+// The type that `op` works in, for two numbers. None when it can't take them.
+func:number_type = QT(Session->:s, EOp:op, ExprId:a, ExprId:b) never fails {
+    if (!(raw is_number(s, raw type_of(s, a))) || !(raw is_number(s, raw type_of(s, b)))) { pass NO_QT; }
+    pick (op) {
+        (EOp.Rem, EOp.BitAnd, EOp.BitXor, EOp.BitOr, EOp.Shl, EOp.Shr) {
+            if (!(raw is_integer(s, raw type_of(s, a))) || !(raw is_integer(s, raw type_of(s, b)))) { pass NO_QT; }
+            if (op == EOp.Shl || op == EOp.Shr) { pass raw promoted_type(s, a); }
+        },
+        (*) { }
+    }
+    pass raw common_type(s, a, b);
+};
+
+pub func:is_compare = bool(EOp:op) pure never fails {
+    pass op == EOp.Eq || op == EOp.Ne || op == EOp.Lt || op == EOp.Le || op == EOp.Gt || op == EOp.Ge;
+};
+
+// Any operator but && and ||, whose operands can have places the others can't.
+pub func:binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never fails {
+    ExprId:a = raw value_of(s, x);
+    ExprId:b = raw value_of(s, y);
+    if (raw is_bad_expr(s, a) || raw is_bad_expr(s, b)) { pass raw bad_expr(s, loc); }
+    QT:p = raw type_of(s, a);
+    QT:q = raw type_of(s, b);
+    if (op == EOp.Add) {
+        if (raw is_pointer(s, p) && raw is_integer(s, q)) { pass raw moved(s, a, b, false, loc); }
+        if (raw is_pointer(s, q) && raw is_integer(s, p)) { pass raw moved(s, b, a, false, loc); }
+    }
+    if (op == EOp.Sub && raw is_pointer(s, p)) {
+        if (raw is_integer(s, q)) { pass raw moved(s, a, b, true, loc); }
+        if (raw is_pointer(s, q)) { pass raw difference(s, a, b, loc); }
+    }
+    bool:compares = raw is_compare(op);
+    if (compares && !(raw is_number(s, p) && raw is_number(s, q))) {
+        if (raw is_scalar(s, p) && raw is_scalar(s, q)) { pass raw pointers_compared(s, op, a, b, loc); }
+        pass raw wrong_pair(s, op, a, b, loc);
+    }
+    QT:ty = raw number_type(s, op, a, b);
+    if (ty.t.i == 0i64) { pass raw wrong_pair(s, op, a, b, loc); }
+    a = raw cast_to(s, a, ty);
+    b = is (op == EOp.Shl || op == EOp.Shr) : raw promoted(s, b) : raw cast_to(s, b, ty);
+    pass raw made(s, op, a, b, is (compares) : raw plain(T_INT) : ty, loc);
+};
+
+pub func:logical = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never fails {
+    ExprId:a = raw condition(s, x);
+    ExprId:b = raw condition(s, y);
+    if (raw is_bad_expr(s, a) || raw is_bad_expr(s, b)) { pass raw bad_expr(s, loc); }
+    Truth:t = raw truth_of(s, a);
+    Truth:settles = is (op == EOp.LogAnd) : Truth.No : Truth.Yes;
+    if (t == settles) { pass raw yes_no(s, op == EOp.LogOr, loc); }
+    if (t != Truth.Unknown && raw truth_of(s, b) != Truth.Unknown) { pass raw yes_no(s, raw truth_of(s, b) == Truth.Yes, loc); }
+    pass raw add_expr(s, raw node(op, raw plain(T_INT), a, b, loc));
+};
+
+pub func:comma = ExprId(Session->:s, ExprId:x, ExprId:y, Loc:loc) never fails {
+    ExprId:a = is (raw is_record(s, raw type_of(s, x))) : x : raw value_of(s, x);
+    ExprId:b = raw value_of(s, y);
+    if (raw is_bad_expr(s, b)) { pass b; }
+    pass raw add_expr(s, raw node(EOp.Comma, raw type_of(s, b), a, b, loc));
+};
+
+// --- c ? a : b ------------------------------------------------------------------------------------------------------
+
+func:pointer_choice = QT(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
+    QT:p = raw type_of(s, a);
+    QT:q = raw type_of(s, b);
+    bool:pa = raw is_pointer(s, p);
+    bool:pb = raw is_pointer(s, q);
+    if (pa && raw is_null(s, b)) { pass p; }
+    if (pb && raw is_null(s, a)) { pass q; }
+    if (pa && pb) {
+        QT:u = raw elem_of(s, p);
+        QT:v = raw elem_of(s, q);
+        int64:quals = u.q | v.q;
+        if (raw is_void(s, u) || raw is_void(s, v)) { pass raw pointer_to(s, QT{ t: T_VOID, q: quals }); }
+        if (raw compatible(s, raw unqual(u), raw unqual(v))) {
+            QT:one = raw composite(s, raw unqual(u), raw unqual(v));
+            pass raw pointer_to(s, raw qualified(s, one, quals));
+        }
+        drop warn(s, loc, TYP + 21i64, `these point at different types: "&{raw type_text(s, u)}" and "&{raw type_text(s, v)}"`);
+        pass raw pointer_to(s, QT{ t: T_VOID, q: quals });
+    }
+    if (pa && raw is_integer(s, q) || pb && raw is_integer(s, p)) {
+        drop warn(s, loc, TYP + 23i64, "one of these is a pointer, and the other a number");
+        pass is (pa) : p : q;
+    }
+    pass NO_QT;
+};
+
+// `y` is none for GNU's `c ?: b`.
+pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) never fails {
+    ExprId:c = raw condition(s, x);
+    ExprId:a = NO_EXPR;
+    if (y.i == 0i64) {
+        if (raw is_constant(s, c)) { a = c; }
+        else {
+            Expr:held = raw node(EOp.Held, raw type_of(s, c), NO_EXPR, NO_EXPR, s.exprs[c.i].loc);
+            a = raw add_expr(s, held);
+        }
+    }
+    else { a = raw value_of(s, y); }
+    ExprId:b = raw value_of(s, z);
+    if (raw is_bad_expr(s, a) || raw is_bad_expr(s, b) || raw is_bad_expr(s, c)) { pass raw bad_expr(s, loc); }
+    QT:p = raw type_of(s, a);
+    QT:q = raw type_of(s, b);
+    QT:ty = NO_QT;
+    if (raw is_number(s, p) && raw is_number(s, q)) { ty = raw common_type(s, a, b); }
+    else if (raw is_void(s, p) || raw is_void(s, q)) { ty = raw plain(T_VOID); }
+    else if (raw is_record(s, p) && p.t.i == q.t.i) { ty = raw unqual(p); }
+    else if (raw kind_of(s, p) == TKind.Nullptr && raw kind_of(s, q) == TKind.Nullptr) { ty = p; }
+    else { ty = raw pointer_choice(s, a, b, loc); }
+    if (ty.t.i == 0i64) {
+        drop err(s, loc, TYP + 24i64, `the two sides of this are a "&{raw type_text(s, p)}" and a "&{raw type_text(s, q)}", which have no type in common`);
+        pass raw bad_expr(s, loc);
+    }
+    a = raw cast_to(s, a, ty);
+    b = raw cast_to(s, b, ty);
+    Truth:t = raw truth_of(s, c);
+    if (t != Truth.Unknown) {
+        ExprId:taken = is (t == Truth.Yes) : a : b;
+        if (raw is_constant(s, taken)) {
+            // The same constant, but no longer what it was written as: `1 ? 0 : p` is no null of its own.
+            Expr:e = s.exprs[taken.i];
+            e.loc = loc;
+            pass raw add_expr(s, e);
+        }
+    }
+    Expr:e = raw node(EOp.Cond, ty, c, a, loc);
+    e.b = a;
+    e.c = b;
+    pass raw add_expr(s, e);
+};
+
+// --- assignment -------------------------------------------------------------------------------------------------------
+
+func:has_const = bool(Session->:s, QT:ty) never fails {
+    if (raw has_q(ty, Q_CONST)) { pass true; }
+    TypeDesc:d = raw desc(s, ty);
+    if (d.kind == TKind.Array) { pass raw has_const(s, d.elem); }
+    if (d.kind != TKind.Record) { pass false; }
+    Record:r = s.records[d.rec.i];
+    for (int64:i in 0i64...r.count) { if (raw has_const(s, s.members[r.first + i].ty)) { pass true; } }
+    pass false;
+};
+
+// Can it be assigned to? Says so when it can't.
+func:can_change = bool(Session->:s, ExprId:a, Loc:loc) never fails {
+    Expr:e = s.exprs[a.i];
+    if (raw is_bad(e.ty)) { pass false; }
+    if (!e.lval) { drop err(s, loc, TYP + 25i64, "this is a value and not a thing, so nothing can be assigned to it"); pass false; }
+    if (raw is_array(s, e.ty)) { drop err(s, loc, TYP + 26i64, "an array can't be assigned to: only its elements can"); pass false; }
+    if (!(raw is_complete(s, e.ty))) {
+        drop err(s, loc, TYP + 1i64, `this is a "&{raw type_text(s, e.ty)}", and what's in one isn't known yet`);
+        pass false;
+    }
+    if (raw has_const(s, e.ty)) { drop err(s, loc, TYP + 27i64, "this is const, so nothing can be assigned to it"); pass false; }
+    pass true;
+};
+
+pub func:assign = ExprId(Session->:s, ExprId:a, ExprId:y, Loc:loc) never fails {
+    ExprId:b = raw value_of(s, y);
+    if (!(raw can_change(s, a, loc)) || raw is_bad_expr(s, b)) { pass raw bad_expr(s, loc); }
+    QT:ty = raw unqual(raw type_of(s, a));
+    b = raw assign_to(s, b, ty, "what's assigned");
+    if (raw is_bad_expr(s, b)) { pass b; }
+    pass raw add_expr(s, raw node(EOp.Assign, ty, a, b, loc));
+};
+
+// `a` op= `b`; and ++ and --, whose value can be the old one.
+pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc:loc) never fails {
+    ExprId:b = raw value_of(s, y);
+    if (!(raw can_change(s, a, loc)) || raw is_bad_expr(s, b)) { pass raw bad_expr(s, loc); }
+    QT:ty = raw unqual(raw type_of(s, a));
+    Expr:e = raw node(is (post) : EOp.PostOp : EOp.AssignOp, ty, a, b, loc);
+    e.op2 = op;
+    if (raw is_pointer(s, ty) && (op == EOp.Add || op == EOp.Sub) && raw is_integer(s, raw type_of(s, b))) {
+        QT:to = raw elem_of(s, ty);
+        if (!(raw steps(s, to, loc))) { pass raw bad_expr(s, loc); }
+        e.op2 = EOp.PtrAdd;
+        e.ty2 = ty.t;
+        e.b = raw cast_to(s, b, raw plain(T_LONG));
+        if (op == EOp.Sub) { e.b = raw negative(s, e.b, loc); }
+        e.n = raw step_size(s, to);
+        if (raw is_variable(s, to)) { e.c = raw cast_to(s, raw size_expr(s, to, loc), raw plain(T_LONG)); }
+        pass raw add_expr(s, e);
+    }
+    // The left side's type once it's a value is what counts.
+    ExprId:was = raw value_of(s, a);
+    QT:work = raw number_type(s, op, was, b);
+    if (work.t.i == 0i64) { pass raw wrong_pair(s, op, was, b, loc); }
+    e.ty2 = work.t;
+    e.b = is (op == EOp.Shl || op == EOp.Shr) : raw promoted(s, b) : raw cast_to(s, b, work);
+    pass raw add_expr(s, e);
+};
+
+// --- members --------------------------------------------------------------------------------------------------------------
+
+pub func:member_node = ExprId(Session->:s, ExprId:of, MemberId:m, Loc:loc) never fails {
+    Expr:r = s.exprs[of.i];
+    QT:ty = raw qualified(s, s.members[m.i].ty, r.ty.q & ~Q_ATOMIC);
+    Expr:e = raw node(EOp.Member, ty, of, NO_EXPR, loc);
+    e.n = m.i;
+    e.lval = r.lval;
+    pass raw add_expr(s, e);
+};
+
+// The member called `name`, which can be inside others that have no name. None if there isn't one.
+pub func:find_member = ExprId(Session->:s, ExprId:of, SymId:name, Loc:loc) never fails {
+    Record:r = s.records[(raw desc(s, raw type_of(s, of))).rec.i];
+    for (int64:i in 0i64...r.count) {
+        Member:m = s.members[r.first + i];
+        if (m.name.i == name.i) { pass raw member_node(s, of, MemberId{ i: r.first + i }, loc); }
+        if (m.name.i == 0i64 && raw is_record(s, m.ty) && raw has_member(s, m.ty, name)) {
+            pass raw find_member(s, raw member_node(s, of, MemberId{ i: r.first + i }, loc), name, loc);
+        }
+    }
+    pass NO_EXPR;
+};
+
+pub func:has_member = bool(Session->:s, QT:ty, SymId:name) never fails {
+    Record:r = s.records[(raw desc(s, ty)).rec.i];
+    for (int64:i in 0i64...r.count) {
+        Member:m = s.members[r.first + i];
+        if (m.name.i == name.i) { pass true; }
+        if (m.name.i == 0i64 && raw is_record(s, m.ty) && raw has_member(s, m.ty, name)) { pass true; }
+    }
+    pass false;
+};
+
+pub func:member = ExprId(Session->:s, ExprId:x, SymId:name, bool:arrow, Loc:loc) never fails {
+    ExprId:of = x;
+    if (arrow) {
+        ExprId:p = raw value_of(s, x);
+        if (raw is_bad_expr(s, p)) { pass p; }
+        if (!(raw is_pointer(s, raw type_of(s, p)))) {
+            drop err(s, loc, TYP + 28i64, `"->" is for a pointer, and this is a "&{raw type_text(s, raw type_of(s, p))}"`);
+            pass raw bad_expr(s, loc);
+        }
+        of = raw target(s, p, loc);
+    }
+    QT:ty = raw type_of(s, of);
+    if (raw is_bad(ty)) { pass of; }
+    if (!(raw is_record(s, ty))) {
+        drop err(s, loc, TYP + 29i64, `a "&{raw type_text(s, ty)}" has no members`);
+        pass raw bad_expr(s, loc);
+    }
+    if (!(raw is_complete(s, ty))) {
+        drop err(s, loc, TYP + 1i64, `this is a "&{raw type_text(s, ty)}", and what's in one isn't known yet`);
+        pass raw bad_expr(s, loc);
+    }
+    ExprId:m = raw find_member(s, of, name, loc);
+    if (m.i == 0i64) {
+        drop err(s, loc, TYP + 30i64, `a "&{raw type_text(s, ty)}" has no member called "&{raw name_of(s, name)}"`);
+        pass raw bad_expr(s, loc);
+    }
+    pass m;
+};
+
+// --- a cast that's written: C17 6.5.4 -------------------------------------------------------------------------------------------
+
+pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fails {
+    QT:ty = raw unqual(want);
+    if (raw is_bad(ty)) { pass raw bad_expr(s, loc); }
+    ExprId:a = raw value_of(s, x);
+    if (raw is_bad_expr(s, a)) { pass a; }
+    QT:from = raw type_of(s, a);
+    if (raw is_void(s, ty)) { pass raw add_expr(s, raw node(EOp.Cast, ty, a, NO_EXPR, loc)); }
+    if (raw is_record(s, ty) && ty.t.i == from.t.i) { pass a; }        // GNU's
+    if (!(raw is_scalar(s, ty)) || !(raw is_scalar(s, from)) || raw is_pointer(s, ty) && raw is_float(s, from) || raw is_pointer(s, from) && raw is_float(s, ty)) {
+        drop err(s, loc, TYP + 31i64, `there's no cast &{raw both(s, from, ty)}`);
+        pass raw bad_expr(s, loc);
+    }
+    ExprId:e = raw cast_to(s, a, ty);
+    if (e.i == a.i) {
+        // Still an expression of its own: `(int)x` is no longer x.
+        Expr:same_value = s.exprs[a.i];
+        same_value.loc = loc;
+        pass raw add_expr(s, same_value);
+    }
+    pass e;
+};

@@ -1,0 +1,181 @@
+// Names and what they stand for: scopes, and declaring one thing more than once.
+// C17 6.2.1 to 6.2.4 and 6.7.
+
+mod:scope;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+
+// The answer is for close_scope.
+pub func:open_scope = int64(Session->:s) never fails {
+    s.scope += 1i64;
+    pass s.bindings.count;
+};
+
+pub func:close_scope = NIL(Session->:s, int64:mark) never fails { pass raw back_to_scope(s, mark, s.scope - 1i64); };
+
+// After a mistake: back to scope `depth`, when there were `mark` bindings.
+pub func:back_to_scope = NIL(Session->:s, int64:mark, int64:depth) never fails {
+    while (s.bindings.count > mark) decreases s.bindings.count {
+        Binding:b = s.bindings[s.bindings.count - 1i64];
+        drop list_truncate(@s.bindings, s.bindings.count - 1i64);
+        if (b.is_tag) { s.syms[b.sym.i].tag = RecordId{ i: b.was }; }
+        else { s.syms[b.sym.i].decl = DeclId{ i: b.was }; }
+    }
+    s.scope = depth;
+    pass NIL;
+};
+
+pub func:bind = NIL(Session->:s, SymId:name, DeclId:d) never fails {
+    if (name.i == 0i64) { pass NIL; }
+    if (s.scope > 0i64) { drop list_push(@s.bindings, Binding{ sym: name, is_tag: false, was: s.syms[name.i].decl.i }); }
+    s.syms[name.i].decl = d;
+    pass NIL;
+};
+
+pub func:bind_tag = NIL(Session->:s, SymId:name, RecordId:r) never fails {
+    if (name.i == 0i64) { pass NIL; }
+    if (s.scope > 0i64) { drop list_push(@s.bindings, Binding{ sym: name, is_tag: true, was: s.syms[name.i].tag.i }); }
+    s.syms[name.i].tag = r;
+    pass NIL;
+};
+
+pub func:add_decl = DeclId(Session->:s, Decl:d) never fails {
+    drop list_push(@s.decls, d);
+    pass DeclId{ i: s.decls.count - 1i64 };
+};
+
+// A variable that no name in the program stands for.
+pub func:hidden_variable = DeclId(Session->:s, QT:ty, Loc:loc) never fails {
+    Decl:d = BLANK_DECL;
+    d.kind = DKind.Var;
+    d.ty = ty;
+    d.loc = loc;
+    d.depth = s.scope;
+    d.defined = true;
+    pass raw add_decl(s, d);
+};
+
+// The declaration that `name` has in this very scope, or none.
+pub func:here_already = DeclId(Session->:s, SymId:name) never fails {
+    DeclId:d = s.syms[name.i].decl;
+    if (d.i == 0i64 || s.decls[d.i].depth != s.scope) { pass NO_DECL; }
+    pass d;
+};
+
+pub func:note_first = NIL(Session->:s, DeclId:d) never fails {
+    if (s.decls[d.i].loc.v != 0i64) { drop note(s, s.decls[d.i].loc, "it was first declared here"); }
+    pass NIL;
+};
+
+// A typedef, an enum constant, or a variable that only this scope knows.
+pub func:declare_here = DeclId(Session->:s, Decl:new) never fails {
+    DeclId:was = raw here_already(s, new.name);
+    if (was.i != 0i64) {
+        Decl:o = s.decls[was.i];
+        if (o.kind == DKind.Typedef && new.kind == DKind.Typedef) {
+            if (raw same(o.ty, new.ty) && !(raw is_modified(s, o.ty))) { pass was; }
+            drop err(s, new.loc, TYP + 40i64,
+                `"&{raw name_of(s, new.name)}" is already another type: "&{raw type_text(s, o.ty)}", and not "&{raw type_text(s, new.ty)}"`);
+        }
+        else { drop err(s, new.loc, TYP + 41i64, `"&{raw name_of(s, new.name)}" is declared twice`); }
+        drop note_first(s, was);
+    }
+    Decl:d = new;
+    d.depth = s.scope;
+    DeclId:id = raw add_decl(s, d);
+    drop bind(s, new.name, id);
+    pass id;
+};
+
+func:keep = NIL(Decl->:to, Decl:from) never fails {
+    to.is_inline = to.is_inline || from.is_inline;
+    to.is_extern = to.is_extern || from.is_extern;
+    to.only_inline = to.only_inline && from.only_inline;
+    to.gnu_inline = to.gnu_inline || from.gnu_inline;
+    to.noreturn = to.noreturn || from.noreturn;
+    to.inline_always = to.inline_always || from.inline_always;
+    to.inline_never = to.inline_never || from.inline_never;
+    to.used = to.used || from.used;
+    to.unused = to.unused || from.unused;
+    to.weak = to.weak || from.weak;
+    to.returns_twice = to.returns_twice || from.returns_twice;
+    to.nocommon = to.nocommon || from.nocommon;
+    if (from.ctor != 0i64) { to.ctor = from.ctor; }
+    if (from.dtor != 0i64) { to.dtor = from.dtor; }
+    if (from.visibility != Visibility.Default) { to.visibility = from.visibility; }
+    if (from.align > to.align) { to.align = from.align; }
+    if (from.section.i != 0i64) { to.section = from.section; }
+    if (from.alias.i != 0i64) { to.alias = from.alias; }
+    pass NIL;
+};
+
+// A function, or a variable that has linkage: every declaration of it is about the same
+// thing, wherever it stands. `new.linkage` is what this one says, and None when it says
+// neither `static` nor anything that settles it.
+pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
+    string:name = raw name_of(s, new.name);
+    DeclId:clash = raw here_already(s, new.name);
+    DeclId:was = s.syms[new.name.i].shared;
+    if (clash.i != 0i64 && clash.i != was.i) {
+        drop err(s, new.loc, TYP + 41i64, `"&{name}" is declared twice`);
+        drop note_first(s, clash);
+    }
+    if (was.i == 0i64) {
+        Decl:d = new;
+        d.depth = 0i64;
+        if (d.linkage == Linkage.None) { d.linkage = Linkage.External; }
+        if (d.link_name.i == 0i64) { d.link_name = d.name; }
+        DeclId:id = raw add_decl(s, d);
+        s.syms[new.name.i].shared = id;
+        drop list_push(@s.globals, id);
+        drop bind(s, new.name, id);
+        pass id;
+    }
+    Decl:o = s.decls[was.i];
+    if (o.kind != new.kind) {
+        drop err(s, new.loc, TYP + 42i64, `"&{name}" was declared as another kind of thing`);
+        drop note_first(s, was);
+        pass was;
+    }
+    if (raw is_bad(new.ty) || raw is_bad(o.ty)) { pass was; }
+    if (!(raw compatible(s, o.ty, new.ty))) {
+        drop err(s, new.loc, TYP + 43i64, `"&{name}" was a "&{raw type_text(s, o.ty)}", and here it's a "&{raw type_text(s, new.ty)}"`);
+        drop note_first(s, was);
+        // What's written last is what the rest is likely to mean.
+        s.decls[was.i].ty = new.ty;
+    }
+    else {
+        QT:one = raw composite(s, o.ty, new.ty);
+        s.decls[was.i].ty = one;
+    }
+    if (new.linkage == Linkage.Internal && o.linkage != Linkage.Internal) {
+        drop err(s, new.loc, TYP + 44i64, `"&{name}" is "static" here, and wasn't before`);
+        drop note_first(s, was);
+    }
+    if (new.linkage == Linkage.External && o.linkage == Linkage.Internal) {
+        drop err(s, new.loc, TYP + 45i64, `"&{name}" was "static" before, and isn't here`);
+        drop note_first(s, was);
+    }
+    if (new.tls != o.tls) {
+        drop err(s, new.loc, TYP + 46i64, `"&{name}" belongs to each thread in one of its declarations, and not in the other`);
+    }
+    drop keep(@s.decls[was.i], new);
+    if (new.link_name.i != 0i64) { s.decls[was.i].link_name = new.link_name; }
+    if (new.tentative) { s.decls[was.i].tentative = true; }
+    if (s.syms[new.name.i].decl.i != was.i) { drop bind(s, new.name, was); }
+    pass was;
+};
+
+// A name that nothing else has: for a variable in a function that lasts, and the like.
+pub func:unique_name = SymId(Session->:s, SymId:base, string:middle) never fails {
+    s.unnamed += 1i64;
+    pass raw intern(s, `&{raw name_of(s, base)}&{middle}&{s.unnamed}`);
+};

@@ -1,0 +1,110 @@
+// String literals: "a" "b" is one, and its elements are as wide as its prefix says.
+
+mod:strings;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../lex/literals.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./tokens.npk".*;
+
+func:put = NIL(Session->:s, int64:v, int64:width) never fails {
+    int64:left = v;
+    for (int64:i in 0i64...width) { drop list_push(@s.bytes, (left & 255i64) =>! uint8); left = left >> 8i64; }
+    pass NIL;
+};
+
+func:put_character = NIL(Session->:s, int64:c, int64:width) never fails {
+    if (width == 4i64) { pass raw put(s, c, 4i64); }
+    if (width == 2i64) {
+        if (c < 65536i64) { pass raw put(s, c, 2i64); }
+        drop put(s, 55296i64 + ((c - 65536i64) >> 10i64), 2i64);
+        pass raw put(s, 56320i64 + ((c - 65536i64) & 1023i64), 2i64);
+    }
+    if (c < 128i64) { pass raw put(s, c, 1i64); }
+    if (c < 2048i64) { drop put(s, 192i64 | (c >> 6i64), 1i64); }
+    else {
+        if (c < 65536i64) { drop put(s, 224i64 | (c >> 12i64), 1i64); }
+        else {
+            drop put(s, 240i64 | (c >> 18i64), 1i64);
+            drop put(s, 128i64 | ((c >> 12i64) & 63i64), 1i64);
+        }
+        drop put(s, 128i64 | ((c >> 6i64) & 63i64), 1i64);
+    }
+    pass raw put(s, 128i64 | (c & 63i64), 1i64);
+};
+
+// The bytes of the strings that the parser is at, with a zero element at the end.
+func:read_strings = StrLit(Session->:s, Prefix->:which) never fails {
+    // They're read after all are known, because one prefix is for all of them.
+    List<Token>:parts = raw list_init::<Token>(4i64);
+    Prefix:prefix = Prefix.None;
+    while (raw at(s, Tok.Str)) unbounded {      // the file ends
+        Prefix:p = raw prefix_of(s, s.tok);
+        if (p != Prefix.None) {
+            if (prefix != Prefix.None && p != prefix) { drop err(s, s.tok.loc, LEX + 30i64, "these strings have different prefixes, so they can't be one"); }
+            prefix = p;
+        }
+        drop list_push(@parts, s.tok);
+        drop advance(s);
+    }
+    int64:width = raw prefix_width(prefix);
+    while (s.bytes.count % width != 0i64) unbounded { drop list_push(@s.bytes, 0u8); }         // three times at most
+    int64:at = s.bytes.count;
+    for (int64:i in 0i64...parts.count) {
+        Token:t = parts[i];
+        int64:p = t.at + raw prefix_length(raw prefix_of(s, t)) + 1i64;
+        int64:stop = t.at + t.len - 1i64;
+        while (p < stop) decreases stop - p {
+            Unit:u = raw unit_at(s, p, width, t.loc);
+            if (u.code_point) { drop put_character(s, u.value, width); } else { drop put(s, u.value, width); }
+            p = u.next;
+        }
+    }
+    drop put(s, 0i64, width);
+    <-which = prefix;
+    pass StrLit{ at: at, len: s.bytes.count - at, width: width, used: false };
+};
+
+pub func:string_expr = ExprId(Session->:s, StrLit:lit, QT:elem, Loc:loc) never fails {
+    drop list_push(@s.strs, lit);
+    Expr:e = raw node(EOp.Str, raw array_of(s, elem, lit.len / lit.width), NO_EXPR, NO_EXPR, loc);
+    e.lval = true;
+    e.n = s.strs.count - 1i64;
+    pass raw add_expr(s, e);
+};
+
+pub func:string_literal = ExprId(Session->:s) never fails {
+    Loc:loc = s.tok.loc;
+    Prefix:prefix = Prefix.None;
+    StrLit:lit = raw read_strings(s, @prefix);
+    TypeId:elem = T_CHAR;
+    pick (prefix) {
+        (Prefix.None) { },
+        (Prefix.Utf8) { if (s.opt.std >= 23i64) { elem = T_UCHAR; } },
+        (Prefix.Utf16) { elem = T_USHORT; },
+        (Prefix.Utf32) { elem = T_UINT; },
+        (Prefix.Wide) { elem = T_INT; }
+    }
+    pass raw string_expr(s, lit, raw plain(elem), loc);
+};
+
+// A string that's an argument of an attribute, as a name. An `_Static_assert`'s message too.
+pub func:string_name = SymId(Session->:s) {
+    if (!(raw at(s, Tok.Str))) { relay wrong(s, 4i64, `there should be a string here, and not "&{raw spelling(s, s.tok)}"`); }
+    int64:before = s.bytes.count;
+    Prefix:prefix = Prefix.None;
+    StrLit:lit = raw read_strings(s, @prefix);
+    int64:at = s.text.count;
+    for (int64:i in 0i64...lit.len - lit.width) { drop list_push(@s.text, s.bytes[lit.at + i]); }
+    drop list_truncate(@s.bytes, before);
+    SymId:name = raw intern_at(s, at, lit.len - lit.width);
+    pass name;
+};

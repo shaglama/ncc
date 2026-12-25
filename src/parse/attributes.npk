@@ -1,0 +1,208 @@
+// __attribute__((...)), [[...]] and __asm__("name"): what a declaration says of itself
+// beyond its type.
+
+mod:attributes;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/words.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./expression.npk".*;
+use "./strings.npk".*;
+use "./tokens.npk".*;
+
+// What was said. Most of it is what a Decl keeps, so it's in one.
+pub struct:Attrs = {
+    Decl:d;
+    bool:packed;
+    bool:transparent;
+    int64:mode;         // the bytes that mode(QI) and its like ask for, or 0
+    bool:pointer_mode;
+    int64:vector;       // the bytes of a vector_size, or 0
+    SymId:cleanup;
+    Loc:loc;
+};
+
+pub func:no_attrs = Attrs() never fails {
+    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, loc: NO_LOC };
+};
+
+// `( "text" )`, whose bytes become a name.
+func:string_argument = SymId(Session->:s) {
+    relay expect(s, Tok.LParen, `"("`);
+    SymId:name = relay string_name(s);
+    relay expect(s, Tok.RParen, `")"`);
+    pass name;
+};
+
+// `( number )`, if there's one. Otherwise `otherwise`.
+func:number_argument = int64(Session->:s, int64:otherwise) {
+    if (!(raw accept(s, Tok.LParen))) { pass otherwise; }
+    int64:v = relay constant_value(s, "an attribute's argument");
+    relay expect(s, Tok.RParen, `")"`);
+    pass v;
+};
+
+pub func:check_align = int64(Session->:s, int64:v, Loc:loc) never fails {
+    if (v == 0i64) { pass 0i64; }
+    if (v < 0i64 || v > 268435456i64 || (v & (v - 1i64)) != 0i64) {
+        drop err(s, loc, TYP + 50i64, "an alignment is a power of 2, and at most 2 to the 28th");
+        pass 0i64;
+    }
+    pass v;
+};
+
+func:mode_size = NIL(Session->:s, Attrs->:a, SymId:name) never fails {
+    string:t = raw name_of(s, name);
+    a.mode = 0i64;
+    if (raw sym_reads(s, name, "QI") || raw sym_reads(s, name, "__QI__") || raw sym_reads(s, name, "byte") || raw sym_reads(s, name, "__byte__")) { a.mode = 1i64; }
+    if (raw sym_reads(s, name, "HI") || raw sym_reads(s, name, "__HI__")) { a.mode = 2i64; }
+    if (raw sym_reads(s, name, "SI") || raw sym_reads(s, name, "__SI__") || raw sym_reads(s, name, "SF") || raw sym_reads(s, name, "__SF__")) { a.mode = 4i64; }
+    if (raw sym_reads(s, name, "DI") || raw sym_reads(s, name, "__DI__") || raw sym_reads(s, name, "DF") || raw sym_reads(s, name, "__DF__") || raw sym_reads(s, name, "word") || raw sym_reads(s, name, "__word__") || raw sym_reads(s, name, "pointer") || raw sym_reads(s, name, "__pointer__")) { a.mode = 8i64; }
+    if (raw sym_reads(s, name, "TI") || raw sym_reads(s, name, "__TI__") || raw sym_reads(s, name, "XF") || raw sym_reads(s, name, "__XF__")) { a.mode = 16i64; }
+    if (a.mode == 0i64) { drop warn(s, s.tok.loc, TYP + 51i64, `ncc doesn't know the mode "&{t}"`); }
+    pass NIL;
+};
+
+// One attribute. The parser is after its name.
+func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
+    Word:w = s.syms[name.sym.i].word;
+    // C23's words mean what they say only where C23 puts them.
+    pick (w) {
+        (Word.Packed) { a.packed = true; },
+        (Word.Aligned) {
+            Loc:loc = s.tok.loc;
+            int64:v = relay number_argument(s, 16i64);
+            v = raw check_align(s, v, loc);
+            if (v > a.d.align) { a.d.align = v; }
+            pass NIL;
+        },
+        (Word.Noreturn) { a.d.noreturn = true; },
+        (Word.Unused, Word.MaybeUnused) { a.d.unused = true; },
+        (Word.Used) { a.d.used = true; },
+        (Word.Section) { a.d.section = relay string_argument(s); pass NIL; },
+        (Word.Alias) { a.d.alias = relay string_argument(s); pass NIL; },
+        (Word.Weak, Word.WeakImport) { a.d.weak = true; },
+        (Word.Visibility) {
+            SymId:v = relay string_argument(s);
+            if (raw sym_reads(s, v, "hidden")) { a.d.visibility = Visibility.Hidden; }
+            if (raw sym_reads(s, v, "internal")) { a.d.visibility = Visibility.Internal; }
+            if (raw sym_reads(s, v, "protected")) { a.d.visibility = Visibility.Protected; }
+            pass NIL;
+        },
+        (Word.Constructor) { a.d.ctor = relay number_argument(s, 65535i64); pass NIL; },
+        (Word.Destructor) { a.d.dtor = relay number_argument(s, 65535i64); pass NIL; },
+        (Word.ReturnsTwice) { a.d.returns_twice = true; },
+        (Word.AlwaysInline) { a.d.inline_always = true; },
+        (Word.NoInline) { a.d.inline_never = true; },
+        (Word.GnuInline) { a.d.gnu_inline = true; },
+        (Word.NoCommon) { a.d.nocommon = true; },
+        (Word.TransparentUnion) { a.transparent = true; },
+        (Word.Cleanup) {
+            relay expect(s, Tok.LParen, `"("`);
+            a.cleanup = relay expect_name(s, "the name of a function");
+            pass relay expect(s, Tok.RParen, `")"`);
+        },
+        (Word.Mode) {
+            relay expect(s, Tok.LParen, `"("`);
+            SymId:mode = relay expect_name(s, "a mode");
+            drop mode_size(s, a, mode);
+            pass relay expect(s, Tok.RParen, `")"`);
+        },
+        (Word.VectorSize) { a.vector = relay number_argument(s, 0i64); pass NIL; },
+        (Word.Common, Word.MayAlias, Word.TlsModel, Word.Const, Word.Fallthrough, Word.Deprecated, Word.Nodiscard, Word.Artificial, Word.KnownAttribute) { },
+        (*) {
+            if (name.kind != Tok.KwConst && name.kind != Tok.KwInline) {
+                drop warn(s, name.loc, TYP + 52i64, `ncc doesn't know the attribute "&{raw name_of(s, name.sym)}", and does nothing with it`);
+            }
+        }
+    }
+    // Whatever it was given that isn't wanted here.
+    if (raw at(s, Tok.LParen)) { drop advance(s); drop skip_brackets(s); }
+    pass NIL;
+};
+
+// __attribute__((a, b(1))), as many as there are.
+pub func:attributes = NIL(Session->:s, Attrs->:a) {
+    while (true) unbounded {                    // each turn reads one, and the file ends
+        if (raw at(s, Tok.KwAttribute)) {
+            drop advance(s);
+            relay expect(s, Tok.LParen, `"(("`);
+            relay expect(s, Tok.LParen, `"(("`);
+            while (!(raw at(s, Tok.RParen))) unbounded {
+                if (raw accept(s, Tok.Comma)) { continue; }
+                Token:name = s.tok;
+                if (name.sym.i == 0i64) { relay wrong(s, 3i64, `"&{raw spelling(s, name)}" is no attribute`); }
+                drop advance(s);
+                relay one_attribute(s, a, name, false);
+                if (!(raw at(s, Tok.RParen))) { relay expect(s, Tok.Comma, `"," or ")"`); }
+            }
+            relay expect(s, Tok.RParen, `"))"`);
+            relay expect(s, Tok.RParen, `"))"`);
+            continue;
+        }
+        if (raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) {
+            drop advance(s);
+            drop advance(s);
+            while (!(raw at(s, Tok.RBracket))) unbounded {
+                if (raw accept(s, Tok.Comma)) { continue; }
+                Token:name = s.tok;
+                if (name.sym.i == 0i64) { relay wrong(s, 3i64, `"&{raw spelling(s, name)}" is no attribute`); }
+                drop advance(s);
+                bool:standard = true;
+                if (raw accept(s, Tok.ColonColon)) {        // gnu::packed
+                    name = s.tok;
+                    standard = false;
+                    if (name.sym.i == 0i64) { relay wrong(s, 3i64, `"&{raw spelling(s, name)}" is no attribute`); }
+                    drop advance(s);
+                }
+                relay one_attribute(s, a, name, standard);
+            }
+            relay expect(s, Tok.RBracket, `"]]"`);
+            relay expect(s, Tok.RBracket, `"]]"`);
+            continue;
+        }
+        break;
+    }
+    pass NIL;
+};
+
+// `__asm__("name")` after a declarator: what the linker calls it.
+pub func:asm_name = NIL(Session->:s, Attrs->:a) {
+    if (!(raw at(s, Tok.KwAsm))) { pass NIL; }
+    drop advance(s);
+    a.d.link_name = relay string_argument(s);
+    pass NIL;
+};
+
+pub func:merge_attrs = NIL(Attrs->:to, Attrs->:from) never fails {
+    if (from.d.align > to.d.align) { to.d.align = from.d.align; }
+    to.d.noreturn = to.d.noreturn || from.d.noreturn;
+    to.d.unused = to.d.unused || from.d.unused;
+    to.d.used = to.d.used || from.d.used;
+    to.d.weak = to.d.weak || from.d.weak;
+    to.d.returns_twice = to.d.returns_twice || from.d.returns_twice;
+    to.d.inline_always = to.d.inline_always || from.d.inline_always;
+    to.d.inline_never = to.d.inline_never || from.d.inline_never;
+    to.d.gnu_inline = to.d.gnu_inline || from.d.gnu_inline;
+    to.d.nocommon = to.d.nocommon || from.d.nocommon;
+    if (from.d.section.i != 0i64) { to.d.section = from.d.section; }
+    if (from.d.alias.i != 0i64) { to.d.alias = from.d.alias; }
+    if (from.d.link_name.i != 0i64) { to.d.link_name = from.d.link_name; }
+    if (from.d.ctor != 0i64) { to.d.ctor = from.d.ctor; }
+    if (from.d.dtor != 0i64) { to.d.dtor = from.d.dtor; }
+    if (from.d.visibility != Visibility.Default) { to.d.visibility = from.d.visibility; }
+    to.packed = to.packed || from.packed;
+    to.transparent = to.transparent || from.transparent;
+    if (from.mode != 0i64) { to.mode = from.mode; }
+    if (from.vector != 0i64) { to.vector = from.vector; }
+    if (from.cleanup.i != 0i64) { to.cleanup = from.cleanup; }
+    pass NIL;
+};

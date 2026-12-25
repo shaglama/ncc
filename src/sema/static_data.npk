@@ -1,0 +1,189 @@
+// What's in a variable before the program starts: C17 6.7.9p4 and 6.6p7 to p9.
+//
+// Every number has been worked out by now, so what's left is to put bytes where they go,
+// and to see that an address is of something that lasts.
+
+mod:static_data;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./convert.npk".*;
+use "./types.npk".*;
+
+// An address that's known but for where the linker puts things: `base` and `add` bytes.
+#[derive(Copy)]
+pub struct:Fixed = { bool:fine; Base:base; int64:n; int64:add; int64:minus; };
+
+fixed Fixed:NOT_FIXED = Fixed{ fine: false, base: Base.Nothing, n: 0i64, add: 0i64, minus: 0i64 };
+
+func:standing_on = Fixed(Base:b, int64:n) pure never fails { pass Fixed{ fine: true, base: b, n: n, add: 0i64, minus: 0i64 }; };
+
+func:further = Fixed(Fixed:f, int64:by) pure never fails {
+    Fixed:r = f;
+    r.add = f.add +% by;
+    pass r;
+};
+
+// Where the thing `e` is.
+func:place = Fixed(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    pick (x.op) {
+        (EOp.Var, EOp.Compound) {
+            Decl:d = s.decls[x.n];
+            if (!d.lasting || d.tls) { pass NOT_FIXED; }
+            pass raw standing_on(Base.Decl, x.n);
+        },
+        (EOp.Fun) { pass raw standing_on(Base.Decl, x.n); },
+        (EOp.Str) { pass raw standing_on(Base.Str, x.n); },
+        (EOp.Member) { pass raw further(raw place(s, x.a), s.members[x.n].offset); },
+        (EOp.Deref) { pass raw fixed_value(s, x.a); },
+        (*) { pass NOT_FIXED; }
+    }
+};
+
+// A pointer, or a number that's as wide.
+pub func:fixed_value = Fixed(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    pick (x.op) {
+        (EOp.Int) { pass raw further(raw standing_on(Base.Nothing, 0i64), x.v =>! int64); },
+        (EOp.AddrOf) { pass raw place(s, x.a); },
+        (EOp.LabelAddr) { pass raw standing_on(Base.Label, x.n); },
+        (EOp.Cast) {
+            Fixed:f = raw fixed_value(s, x.a);
+            if (raw size_of(s, x.ty) == 8i64 && !(raw is_float(s, x.ty)) || f.fine && f.minus != 0i64) { pass f; }
+            pass NOT_FIXED;
+        },
+        (EOp.PtrAdd) {
+            if (x.c.i != 0i64 || !(raw is_int(s, x.b))) { pass NOT_FIXED; }
+            pass raw further(raw fixed_value(s, x.a), (s.exprs[x.b.i].v =>! int64) *% x.n);
+        },
+        (EOp.Add, EOp.Sub, EOp.PtrDiff) {
+            Fixed:a = raw fixed_value(s, x.a);
+            Fixed:b = raw fixed_value(s, x.b);
+            if (!a.fine || !b.fine || a.minus != 0i64 || b.minus != 0i64) { pass NOT_FIXED; }
+            if (x.op == EOp.Add) {
+                if (a.base == Base.Nothing) { pass raw further(b, a.add); }
+                if (b.base == Base.Nothing) { pass raw further(a, b.add); }
+                pass NOT_FIXED;
+            }
+            if (b.base == Base.Nothing && x.op == EOp.Sub) { pass raw further(a, 0i64 -% b.add); }
+            if (a.base == b.base && a.n == b.n) {
+                int64:apart = a.add -% b.add;
+                if (x.op == EOp.PtrDiff) { apart = apart / x.n; }
+                pass raw further(raw standing_on(Base.Nothing, 0i64), apart);
+            }
+            if (a.base == Base.Label && b.base == Base.Label && (x.op == EOp.Sub || x.n == 1i64)) {
+                Fixed:r = a;
+                r.minus = b.n;
+                pass r;
+            }
+            pass NOT_FIXED;
+        },
+        (EOp.Cond) {
+            Truth:t = raw truth_of(s, x.a);
+            if (t == Truth.Unknown) { pass NOT_FIXED; }
+            pass raw fixed_value(s, is (t == Truth.Yes) : x.b : x.c);
+        },
+        (*) { pass NOT_FIXED; }
+    }
+};
+
+// --- bytes ---------------------------------------------------------------------------------------------
+
+func:room_for = NIL(List<uint8>->:b, int64:len) never fails {
+    while (b.count < len) decreases len - b.count { drop list_push(b, 0u8); }
+    pass NIL;
+};
+
+func:put_bytes = NIL(List<uint8>->:b, int64:at, uint128:v, int64:size) never fails {
+    drop room_for(b, at + size);
+    uint128:left = v;
+    for (int64:i in 0i64...size) { (<-b)[at + i] = (left & 255u128) =>! uint8; left = left >> 8u128; }
+    pass NIL;
+};
+
+func:put_bits = NIL(List<uint8>->:b, int64:at, int64:bit, int64:width, uint128:v) never fails {
+    drop room_for(b, at + (bit + width + 7i64) / 8i64);
+    for (int64:i in 0i64...width) {
+        int64:k = bit + i;
+        uint8:mask = 1u8 << ((k % 8i64) =>! uint8);
+        uint8:was = (<-b)[at + k / 8i64] & ~mask;
+        (<-b)[at + k / 8i64] = is (((v >> (i =>! uint128)) & 1u128) == 1u128) : was | mask : was;
+    }
+    pass NIL;
+};
+
+func:not_constant = NIL(Session->:s, ExprId:e) never fails {
+    pass raw err(s, s.exprs[e.i].loc, CEV + 3i64, "this has to be known before the program starts, and it isn't");
+};
+
+// The items from `first`, moved by `offset`.
+func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first, int64:offset) never fails {
+    int64:i = first;
+    while (i != 0i64 && !s.stopped) unbounded {             // the chain ends
+        Item:it = s.items[i];
+        i = it.next;
+        int64:at = offset + it.offset;
+        Expr:e = s.exprs[it.e.i];
+        if (raw is_bad(e.ty)) { continue; }
+        if (raw is_void(s, it.ty)) { drop not_constant(s, it.e); continue; }        // one that something else took the place of
+        if (e.op == EOp.Str) {
+            // As much of it as the array has room for.
+            StrLit:lit = s.strs[e.n];
+            int64:n = lit.len;
+            if (raw is_complete(s, it.ty) && raw size_of(s, it.ty) < n) { n = raw size_of(s, it.ty); }
+            drop room_for(b, at + n);
+            for (int64:k in 0i64...n) { (<-b)[at + k] = s.bytes[lit.at + k]; }
+            continue;
+        }
+        if (raw is_record(s, it.ty)) {
+            // A compound literal of the same type is as good as what's in it.
+            Expr:from = is (e.op == EOp.Load) : s.exprs[e.a.i] : e;
+            if (from.op == EOp.Compound) { drop put_items(s, b, r, from.count, at); }
+            else { drop not_constant(s, it.e); }
+            continue;
+        }
+        if (it.width > 0i64) {
+            if (e.op != EOp.Int) { drop not_constant(s, it.e); continue; }
+            drop put_bits(b, at, it.bit, it.width, e.v);
+            continue;
+        }
+        int64:size = raw size_of(s, it.ty);
+        if (e.op == EOp.Int || e.op == EOp.Flt) { drop put_bytes(b, at, e.v, size); continue; }
+        Fixed:f = raw fixed_value(s, it.e);
+        if (!f.fine) { drop not_constant(s, it.e); continue; }
+        if (f.base == Base.Nothing) { drop put_bytes(b, at, (f.add =>! uint64) => uint128, size); continue; }
+        drop room_for(b, at + size);
+        drop list_push(r, Reloc{ offset: at, size: size, base: f.base, n: f.n, add: f.add, minus: f.minus, fun: s.fun });
+    }
+    pass NIL;
+};
+
+// Puts the items from `first` in the variable `d`.
+pub func:fill_static = NIL(Session->:s, DeclId:d, int64:first) never fails {
+    List<uint8>:b = raw list_init::<uint8>(64i64);
+    List<Reloc>:r = raw list_init::<Reloc>(4i64);
+    drop put_items(s, @b, @r, first, 0i64);
+    Init:in_it = Init{ at: s.bytes.count, len: 0i64, first: s.relocs.count, count: r.count };
+    int64:len = b.count;
+    while (len > 0i64 && b[len - 1i64] == 0u8) decreases len { len -= 1i64; }       // zeros at the end needn't be kept
+    for (int64:i in 0i64...len) { drop list_push(@s.bytes, b[i]); }
+    in_it.len = len;
+    // In the order they stand in: most are already.
+    for (int64:i in 1i64...r.count) {
+        Reloc:x = r[i];
+        int64:k = i;
+        while (k > 0i64 && r[k - 1i64].offset > x.offset) decreases k { Reloc:up = r[k - 1i64]; r[k] = up; k -= 1i64; }
+        r[k] = x;
+    }
+    for (int64:i in 0i64...r.count) { drop list_push(@s.relocs, r[i]); }
+    drop list_push(@s.inits, in_it);
+    s.decls[d.i].init = s.inits.count - 1i64;
+    pass NIL;
+};

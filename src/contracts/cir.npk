@@ -1,0 +1,215 @@
+// CIR: a function as simple steps, between the tree and LLVM's text.
+//
+// Every step makes one value or none, and its place in the list is the value's name.
+// Values have machine types: whole numbers of some bits, four kinds of floating point,
+// and `ptr`. There are no struct types: an address and a number of bytes say it all,
+// so the layout is ncc's own and never LLVM's.
+//
+// A variable, and a value that two paths leave, has a slot: memory that's set aside at
+// the start of the function. LLVM turns those into registers where it can.
+
+mod:cir;
+
+use "./c_tokens.npk".*;
+
+// --- machine types ----------------------------------------------------------------------------
+//
+// A whole number's is how many bits it has.
+
+pub fixed int64:M_NONE = 0i64;
+pub fixed int64:M_I1   = 1i64;
+pub fixed int64:M_I8   = 8i64;
+pub fixed int64:M_I16  = 16i64;
+pub fixed int64:M_I32  = 32i64;
+pub fixed int64:M_I64  = 64i64;
+pub fixed int64:M_I128 = 128i64;
+pub fixed int64:M_F32  = 1032i64;
+pub fixed int64:M_F64  = 1064i64;
+pub fixed int64:M_F80  = 1080i64;
+pub fixed int64:M_F128 = 1128i64;
+pub fixed int64:M_PTR  = 2000i64;
+
+pub func:is_int_m = bool(int64:m) pure never fails { pass m > 0i64 && m < 1000i64; };
+pub func:is_float_m = bool(int64:m) pure never fails { pass m > 1000i64 && m < 2000i64; };
+
+// How many bytes it takes in memory.
+pub func:m_bytes = int64(int64:m) pure never fails {
+    if (m == M_PTR) { pass 8i64; }
+    if (m == M_F80) { pass 16i64; }
+    if (m > 1000i64) { pass (m - 1000i64) / 8i64; }
+    pass (m + 7i64) / 8i64;
+};
+
+// --- steps ----------------------------------------------------------------------------------------
+
+#[derive(Copy)]
+pub enum:IOp = {
+    None;
+    // values that need no step
+    Const;              // `v`: its bits, a float's too
+    Null;
+    Global;             // the address of the declaration `n`
+    StrAddr;            // of the string `n`
+    SlotAddr;           // of the slot `n`
+    Param;              // the machine parameter `n`
+    LabelAddr;          // of the block `n`
+    // memory
+    Load;               // from `a`; `n` is the alignment
+    Store;              // `b` to `a`
+    Copy;               // `n` bytes from `b` to `a`; `m` is the alignment of both
+    Clear;              // `n` bytes at `a`; `m` is the alignment
+    Alloca;             // `a` bytes; `n` is the alignment
+    StackSave; StackRestore;        // `a`
+    // arithmetic
+    Add; Sub; Mul; SDiv; UDiv; SRem; URem; And; Or; Xor; Shl; LShr; AShr;
+    FAdd; FSub; FMul; FDiv; FNeg;
+    ICmp; FCmp;         // `test`
+    // conversions
+    Trunc; ZExt; SExt; FTrunc; FExt; SToF; UToF; FToS; FToU; PToI; IToP;
+    // addresses
+    Offset;             // `a` and `n` bytes
+    Index;              // `a` and `b` times `n` bytes
+    Choose;             // `a` ? `b` : `c`
+    Call;               // `a`, with `count` arguments from `n` in `cir.args`
+    Intrinsic;          // `which`, the same way
+    Extract;            // the `n`th value of a pair
+    Overflow;           // `which` on `a` and `b`: a pair
+    // threads
+    Rmw;                // `which` of `a` with `b`
+    Cas;                // at `a`: `b` if it was, `c` then: a pair
+    Fence;
+    Asm;                // `n` is a place in `cir.texts`, arguments from `m`
+    // ends of blocks
+    Br;                 // to the block `n`
+    CondBr;             // `a`: `n`, or `m`
+    Switch;             // `a`: `count` pairs from `n` in `cir.arms`, or the block `m`
+    IndirectBr;         // `a`: to one of the blocks whose address was taken
+    Ret;                // `a`, and `b` when it's two
+    Unreachable;
+};
+
+#[derive(Copy)]
+pub enum:Test = {
+    None;
+    Eq; Ne; Slt; Sle; Sgt; Sge; Ult; Ule; Ugt; Uge;
+    Oeq; Une; Olt; Ole; Ogt; Oge; Uno; One;
+    Ord;
+};
+
+#[derive(Copy)]
+pub enum:Order = { None; Relaxed; Consume; Acquire; Release; AcqRel; SeqCst; };
+
+#[derive(Copy)]
+pub enum:Intrin = {
+    None;
+    VaStart; VaEnd; VaCopy; Trap; DebugTrap; Bswap; Ctpop; Ctlz; Cttz; Fabs; Copysign; Expect; ReturnAddress; FrameAddress; Prefetch;
+    SAddO; UAddO; SSubO; USubO; SMulO; UMulO;
+    // what a Rmw does
+    Xchg; FetchAdd; FetchSub; FetchAnd; FetchOr; FetchXor; FetchNand;
+};
+
+#[derive(Copy)]
+pub struct:Ins = {
+    IOp:op;
+    int64:ty;           // the machine type of what it makes, or M_NONE
+    int64:ty2;          // the second half's, of a call that returns two
+    int64:a;
+    int64:b;
+    int64:c;
+    int64:n;
+    int64:m;
+    int64:count;
+    uint128:v;
+    Test:test;
+    Intrin:which;
+    Order:order;
+    bool:is_volatile;
+    bool:wraps;         // signed arithmetic that may go round
+    Sig:sig;            // of a call
+    Loc:loc;
+};
+
+// What LLVM has to be told of the function that a call calls.
+#[derive(Copy)]
+pub struct:Sig = {
+    bool:variadic;
+    int64:fixed_count;  // how many of the arguments come before the `...`
+    int64:ext;          // a narrow result: 1 when it was zero-extended, 2 when sign-extended
+    bool:noreturn;
+    bool:returns_twice;
+};
+
+pub fixed Sig:NO_SIG = Sig{ variadic: false, fixed_count: 0i64, ext: 0i64, noreturn: false, returns_twice: false };
+
+pub fixed Ins:BLANK_INS = Ins{
+    op: IOp.None, ty: 0i64, ty2: 0i64, a: 0i64, b: 0i64, c: 0i64, n: 0i64, m: 0i64, count: 0i64, v: 0u128, test: Test.None,
+    which: Intrin.None, order: Order.None, is_volatile: false, wraps: false, sig: NO_SIG, loc: NO_LOC
+};
+
+// An argument of a call, or a parameter.
+#[derive(Copy)]
+pub struct:Pass = {
+    int64:val;          // for a call
+    int64:ty;
+    int64:ext;          // 1 zeroext, 2 signext
+    int64:byval;        // a copy of so many bytes on the stack, or 0
+    int64:sret;         // where so many bytes are returned, or 0
+    int64:align;        // for either
+};
+
+#[derive(Copy)]
+pub struct:Slot = {
+    int64:size;
+    int64:align;
+    int64:ty;           // a machine type, or 0 for bytes
+    int64:decl;         // the variable it's for, or 0
+};
+
+// A block is the steps from `first` to `stop`.
+#[derive(Copy)]
+pub struct:Block = {
+    int64:first;
+    int64:stop;
+    bool:placed;
+    bool:reached;       // there's a way to it from the first
+    bool:taken;         // its address is
+};
+
+#[derive(Copy)]
+pub struct:Arm = { uint128:low; uint128:high; int64:block; };
+
+// The function that's being made.
+pub struct:Cir = {
+    List<Ins>:ins;
+    List<Block>:blocks;
+    List<Slot>:slots;
+    List<Pass>:args;
+    List<Pass>:params;
+    List<Arm>:arms;
+    List<string>:texts;
+    int64:now;          // the block that steps go to, or 0 after one that ends it
+};
+
+// What a function's text names: a declaration, or a string.
+#[derive(Copy)]
+pub struct:Ref = { bool:is_str; int64:n; };
+
+// A function's text, waiting for something to need it.
+#[derive(Copy)]
+pub struct:Body = {
+    int64:at;           // in the session's `code`
+    int64:len;
+    int64:first;        // what it refers to: in `refs`
+    int64:count;
+    int64:decl;
+};
+
+pub fixed Body:BLANK_BODY = Body{ at: 0i64, len: 0i64, first: 0i64, count: 0i64, decl: 0i64 };
+
+pub func:new_cir = Cir() never fails {
+    pass Cir{
+        ins: raw list_init::<Ins>(1024i64), blocks: raw list_init::<Block>(128i64), slots: raw list_init::<Slot>(64i64),
+        args: raw list_init::<Pass>(64i64), params: raw list_init::<Pass>(16i64), arms: raw list_init::<Arm>(16i64),
+        texts: raw list_init::<string>(4i64), now: 0i64
+    };
+};

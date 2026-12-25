@@ -1,0 +1,4 @@
+mod:functions;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+pub func:lower_function = NIL(Session->:_~s, DeclId:_~f, StmtId:_~body) never fails { pass NIL; };

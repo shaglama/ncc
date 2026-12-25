@@ -1,0 +1,322 @@
+// Making expressions, and the conversions between types: C17 6.3.
+
+mod:convert;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "./softfloat.npk".*;
+use "./types.npk".*;
+
+pub fixed int64:MAX_HEIGHT = 4000i64;
+
+pub func:expr = Expr(Session->:s, ExprId:e) never fails { pass s.exprs[e.i]; };
+pub func:type_of = QT(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].ty; };
+
+pub func:add_expr = ExprId(Session->:s, Expr:e) never fails {
+    Expr:x = e;
+    int64:h = s.exprs[e.a.i].height;
+    if (s.exprs[e.b.i].height > h) { h = s.exprs[e.b.i].height; }
+    if (s.exprs[e.c.i].height > h) { h = s.exprs[e.c.i].height; }
+    x.height = h + 1i64;
+    if (h == MAX_HEIGHT) { drop fatal(s, e.loc, SYN + 90i64, `an expression is more than &{MAX_HEIGHT} operators deep`); }
+    drop list_push(@s.exprs, x);
+    pass ExprId{ i: s.exprs.count - 1i64 };
+};
+
+pub func:bad_expr = ExprId(Session->:s, Loc:loc) never fails {
+    Expr:e = BLANK_EXPR;
+    e.loc = loc;
+    pass raw add_expr(s, e);
+};
+
+pub func:is_bad_expr = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].ty.t.i == T_BAD.i; };
+
+pub func:node = Expr(EOp:op, QT:ty, ExprId:a, ExprId:b, Loc:loc) never fails {
+    Expr:e = BLANK_EXPR;
+    e.op = op;
+    e.ty = ty;
+    e.a = a;
+    e.b = b;
+    e.loc = loc;
+    pass e;
+};
+
+// --- whole numbers as their types have them ---------------------------------------------------------
+
+// The low `bits` of `v`, extended to 128.
+pub func:extended = uint128(uint128:v, int64:bits, bool:uns) pure never fails {
+    if (bits >= 128i64 || bits <= 0i64) { pass v; }
+    uint128:up = (128i64 - bits) =>! uint128;
+    if (uns) { pass (v << up) >> up; }
+    pass (((v << up) =>! int128) >> (up =>! int128)) =>! uint128;
+};
+
+pub func:fitted = uint128(Session->:s, uint128:v, QT:ty) never fails {
+    if (raw number_kind(s, ty) == TKind.Bool) { pass is (v != 0u128) : 1u128 : 0u128; }
+    if (raw is_integer(s, ty)) { pass raw extended(v, raw bits_of(s, ty), raw is_unsigned(s, ty)); }
+    pass raw extended(v, 64i64, true);          // a pointer
+};
+
+pub func:int_expr = ExprId(Session->:s, uint128:v, QT:ty, Loc:loc) never fails {
+    Expr:e = raw node(EOp.Int, ty, NO_EXPR, NO_EXPR, loc);
+    e.v = raw fitted(s, v, ty);
+    pass raw add_expr(s, e);
+};
+
+pub func:int_of = ExprId(Session->:s, int64:v, TypeId:ty, Loc:loc) never fails {
+    pass raw int_expr(s, ((v => int128) =>! uint128), raw plain(ty), loc);
+};
+
+pub func:is_int = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Int; };
+pub func:is_constant = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Int || s.exprs[e.i].op == EOp.Flt; };
+
+// An integer constant's value, for a count or an index. Past what an int64 holds, it's the nearest that it does.
+pub func:small_value = int64(Session->:s, ExprId:e) never fails {
+    uint128:v = s.exprs[e.i].v;
+    int128:x = v =>! int128;
+    int128:most = 9223372036854775807i64 => int128;
+    if (x < 0i128 && raw is_unsigned(s, s.exprs[e.i].ty) || x > most) { pass 9223372036854775807i64; }
+    if (x < 0i128 - most) { pass 0i64 - 9223372036854775807i64; }
+    pass x =>! int64;
+};
+
+pub func:float_kind = FKind(Session->:s, QT:ty) never fails {
+    pick (raw kind_of(s, ty)) {
+        (TKind.Float) { pass FKind.Single; },
+        (TKind.LDouble) { pass FKind.Extended; },
+        (*) { pass FKind.Double; }
+    }
+};
+
+pub func:float_expr = ExprId(Session->:s, Real:r, QT:ty, Loc:loc) never fails {
+    Expr:e = raw node(EOp.Flt, ty, NO_EXPR, NO_EXPR, loc);
+    e.v = raw pack(r, raw float_kind(s, ty));
+    pass raw add_expr(s, e);
+};
+
+pub func:real_of = Real(Session->:s, ExprId:e) never fails { pass raw unpack(s.exprs[e.i].v, raw float_kind(s, s.exprs[e.i].ty)); };
+
+// Is it a constant that's not zero, or one that is?
+#[derive(Copy)]
+pub enum:Truth = { Unknown; No; Yes; };
+
+pub func:truth_of = Truth(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Int) { pass is (x.v != 0u128) : Truth.Yes : Truth.No; }
+    if (x.op == EOp.Flt) { pass is ((raw real_of(s, e)).class == Class.Zero) : Truth.No : Truth.Yes; }
+    pass Truth.Unknown;
+};
+
+// C17 6.3.2.3: 0, or that as a `void *`.
+pub func:is_null = bool(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (raw kind_of(s, x.ty) == TKind.Nullptr) { pass true; }
+    if (x.op != EOp.Int || x.v != 0u128) { pass false; }
+    if (raw is_integer(s, x.ty)) { pass true; }
+    pass raw is_pointer(s, x.ty) && raw is_void(s, raw elem_of(s, x.ty)) && (raw elem_of(s, x.ty)).q == 0i64;
+};
+
+// --- casts --------------------------------------------------------------------------------------------------
+
+func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
+    Expr:x = s.exprs[e.i];
+    bool:to_float = raw is_float(s, ty);
+    if (x.op == EOp.Int) {
+        if (!to_float) { pass raw int_expr(s, x.v, ty, x.loc); }
+        bool:neg = !(raw is_unsigned(s, x.ty)) && (x.v =>! int128) < 0i128;
+        pass raw float_expr(s, raw from_integer(is (neg) : 0u128 -% x.v : x.v, neg), ty, x.loc);
+    }
+    Real:r = raw real_of(s, e);
+    if (to_float) { pass raw float_expr(s, r, ty, x.loc); }
+    if (raw number_kind(s, ty) == TKind.Bool) { pass raw int_expr(s, is (r.class == Class.Zero) : 0u128 : 1u128, ty, x.loc); }
+    // One that doesn't fit is undefined, so nothing is worked out here.
+    Whole:w = raw to_integer(r);
+    if (!w.fits || raw fitted(s, w.value, ty) != w.value) { pass NO_EXPR; }
+    if (raw is_unsigned(s, ty) && r.neg && w.value != 0u128) { pass NO_EXPR; }
+    pass raw int_expr(s, w.value, ty, x.loc);
+};
+
+// `e`, which is a value, as a `ty`. Whether C allows that has been seen to.
+pub func:cast_to = ExprId(Session->:s, ExprId:e, QT:want) never fails {
+    Expr:x = s.exprs[e.i];
+    QT:ty = raw unqual(want);
+    if (raw is_bad(x.ty) || raw is_bad(ty) || raw same(x.ty, ty)) { pass e; }
+    if (x.op == EOp.Int || x.op == EOp.Flt) {
+        if (!(raw is_void(s, ty)) && !(raw is_record(s, ty))) {
+            ExprId:c = raw cast_constant(s, e, ty);
+            if (c.i != 0i64) { pass c; }
+        }
+    }
+    // From pointer to pointer, only the last cast counts.
+    ExprId:from = e;
+    if (x.op == EOp.Cast && raw is_pointer(s, ty) && raw is_pointer(s, x.ty) && raw is_pointer(s, s.exprs[x.a.i].ty)) { from = x.a; }
+    pass raw add_expr(s, raw node(EOp.Cast, ty, from, NO_EXPR, x.loc));
+};
+
+// --- from a thing to its value: C17 6.3.2.1 -------------------------------------------------------------------
+
+// The address of `e`, as a `ty`.
+pub func:address_as = ExprId(Session->:s, ExprId:e, QT:ty, Loc:loc) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Deref) { pass raw cast_to(s, x.a, ty); }
+    if (x.op == EOp.Member && !s.members[x.n].is_bits) {
+        // A member of a thing at a fixed address is at a fixed address: this is what offsetof used to be made of.
+        ExprId:base = x.a;
+        int64:offset = s.members[x.n].offset;
+        while (s.exprs[base.i].op == EOp.Member) unbounded {        // the tree has an end
+            offset += s.members[s.exprs[base.i].n].offset;
+            base = s.exprs[base.i].a;
+        }
+        if (s.exprs[base.i].op == EOp.Deref && s.exprs[s.exprs[base.i].a.i].op == EOp.Int) {
+            pass raw int_expr(s, s.exprs[s.exprs[base.i].a.i].v +% (offset =>! uint128), ty, loc);
+        }
+    }
+    pass raw add_expr(s, raw node(EOp.AddrOf, ty, e, NO_EXPR, loc));
+};
+
+// What an expression is worth where a value is wanted.
+pub func:value_of = ExprId(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    pick (raw kind_of(s, x.ty)) {
+        (TKind.Array) { pass raw address_as(s, e, raw pointer_to(s, raw elem_of(s, x.ty)), x.loc); },
+        (TKind.Function) { pass raw address_as(s, e, raw pointer_to(s, x.ty), x.loc); },
+        (*) { }
+    }
+    if (!x.lval) { pass e; }
+    if (x.op == EOp.Var && s.decls[x.n].known) {
+        Expr:c = raw node(is (raw is_float(s, x.ty)) : EOp.Flt : EOp.Int, raw unqual(x.ty), NO_EXPR, NO_EXPR, x.loc);
+        c.v = s.decls[x.n].v;
+        pass raw add_expr(s, c);
+    }
+    if (!(raw is_complete(s, x.ty)) && !(raw is_bad(x.ty))) {
+        if (raw is_void(s, x.ty)) { pass e; }
+        drop err(s, x.loc, TYP + 1i64, `this is a "&{raw type_text(s, x.ty)}", and what's in one isn't known yet`);
+        pass raw bad_expr(s, x.loc);
+    }
+    pass raw add_expr(s, raw node(EOp.Load, raw unqual(x.ty), e, NO_EXPR, x.loc));
+};
+
+pub func:is_bit_field = bool(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Load) { pass raw is_bit_field(s, x.a); }
+    pass x.op == EOp.Member && s.members[x.n].is_bits;
+};
+
+// --- arithmetic: C17 6.3.1 -------------------------------------------------------------------------------------
+
+pub func:promoted_type = QT(Session->:s, ExprId:e) never fails {
+    QT:ty = s.exprs[e.i].ty;
+    TKind:k = raw number_kind(s, ty);
+    if (!(raw is_integer_kind(k))) { pass ty; }
+    if (raw is_bit_field(s, e)) {
+        Expr:x = s.exprs[e.i];
+        if (x.op == EOp.Load) { x = s.exprs[x.a.i]; }
+        int64:width = s.members[x.n].width;
+        if (width < 32i64 || width == 32i64 && !(raw is_unsigned(s, ty))) { pass raw plain(T_INT); }
+        if (width == 32i64) { pass raw plain(T_UINT); }
+    }
+    if (k == TKind.BitInt) { pass raw unqual(ty); }
+    if (raw kind_rank(k) < raw kind_rank(TKind.Int)) { pass raw plain(T_INT); }
+    if (raw kind_of(s, ty) == TKind.Enum) { pass raw unqual(raw elem_of(s, ty)); }
+    pass raw unqual(ty);
+};
+
+pub func:promoted = ExprId(Session->:s, ExprId:e) never fails { pass raw cast_to(s, e, raw promoted_type(s, e)); };
+
+func:unsigned_of = TypeId(TKind:k) pure never fails {
+    pick (k) {
+        (TKind.Int) { pass T_UINT; },
+        (TKind.Long) { pass T_ULONG; },
+        (TKind.LLong) { pass T_ULLONG; },
+        (*) { pass T_UINT128; }
+    }
+};
+
+// The type that two numbers are brought to: C17 6.3.1.8.
+pub func:common_type = QT(Session->:s, ExprId:a, ExprId:b) never fails {
+    TKind:x = raw kind_of(s, s.exprs[a.i].ty);
+    TKind:y = raw kind_of(s, s.exprs[b.i].ty);
+    if (x == TKind.LDouble || y == TKind.LDouble) { pass raw plain(T_LDOUBLE); }
+    if (x == TKind.Double || y == TKind.Double) { pass raw plain(T_DOUBLE); }
+    if (x == TKind.Float || y == TKind.Float) { pass raw plain(T_FLOAT); }
+    QT:p = raw promoted_type(s, a);
+    QT:q = raw promoted_type(s, b);
+    if (p.t.i == q.t.i) { pass p; }
+    TypeDesc:d = raw desc(s, p);
+    TypeDesc:e = raw desc(s, q);
+    // A _BitInt ranks by its width, below a standard type that's as wide.
+    int64:rp = is (d.kind == TKind.BitInt) : d.len * 10i64 : d.size * 80i64 + raw kind_rank(d.kind) / 10i64;
+    int64:rq = is (e.kind == TKind.BitInt) : e.len * 10i64 : e.size * 80i64 + raw kind_rank(e.kind) / 10i64;
+    if (d.uns == e.uns) { pass is (rp > rq) : p : q; }
+    QT:u = is (d.uns) : p : q;
+    QT:i = is (d.uns) : q : p;
+    if ((is (d.uns) : rp : rq) >= (is (d.uns) : rq : rp)) { pass u; }
+    if (raw bits_of(s, i) > raw bits_of(s, u)) { pass i; }
+    if (raw kind_of(s, i) == TKind.BitInt) { pass raw bit_int(s, raw bits_of(s, i), true); }
+    pass raw plain(raw unsigned_of(raw kind_of(s, i)));
+};
+
+// --- as if by assignment: C17 6.5.16.1 ----------------------------------------------------------------------------
+
+pub func:both = string(Session->:s, QT:from, QT:to) never fails {
+    pass `from "&{raw type_text(s, from)}" to "&{raw type_text(s, to)}"`;
+};
+
+// The value `e` as a `to`, which it's being given to. `what` says where, for a message: "an argument".
+pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never fails {
+    QT:to = raw unqual(want);
+    Expr:x = s.exprs[e.i];
+    if (raw is_bad(x.ty) || raw is_bad(to)) { pass e; }
+    TKind:t = raw kind_of(s, to);
+    if (raw is_number(s, x.ty) && raw is_number(s, to)) { pass raw cast_to(s, e, to); }
+    if (t == TKind.Record) {
+        if (raw kind_of(s, x.ty) == TKind.Record && (raw desc(s, x.ty)).rec.i == (raw desc(s, to)).rec.i) { pass e; }
+        drop err(s, x.loc, TYP + 2i64, `&{what} can't go &{raw both(s, x.ty, to)}`);
+        pass raw bad_expr(s, x.loc);
+    }
+    bool:from_pointer = raw is_pointer(s, x.ty);
+    if (t == TKind.Bool && (from_pointer || raw kind_of(s, x.ty) == TKind.Nullptr)) { pass raw cast_to(s, e, to); }
+    if (t == TKind.Pointer || t == TKind.Nullptr) {
+        if (raw is_null(s, e)) { pass raw cast_to(s, e, to); }
+        if (t == TKind.Pointer && from_pointer) {
+            QT:p = raw elem_of(s, to);
+            QT:q = raw elem_of(s, x.ty);
+            if ((q.q & ~p.q) != 0i64 && !(raw is_function(s, q))) {
+                drop warn(s, x.loc, TYP + 3i64, `&{what} goes &{raw both(s, x.ty, to)}, which loses a qualifier`);
+            }
+            else if (!(raw is_void(s, p)) && !(raw is_void(s, q)) && !(raw compatible(s, raw unqual(p), raw unqual(q))) && !(raw differ_in_sign(s, p, q))) {
+                drop warn(s, x.loc, TYP + 4i64, `&{what} goes &{raw both(s, x.ty, to)}, and those point at different types`);
+            }
+            pass raw cast_to(s, e, to);
+        }
+        if (t == TKind.Pointer && raw is_integer(s, x.ty)) {
+            drop warn(s, x.loc, TYP + 5i64, `&{what} goes &{raw both(s, x.ty, to)}: it makes a pointer of a number`);
+            pass raw cast_to(s, e, to);
+        }
+    }
+    if (from_pointer && raw is_integer(s, to)) {
+        drop warn(s, x.loc, TYP + 6i64, `&{what} goes &{raw both(s, x.ty, to)}: it makes a number of a pointer`);
+        pass raw cast_to(s, e, to);
+    }
+    drop err(s, x.loc, TYP + 2i64, `&{what} can't go &{raw both(s, x.ty, to)}`);
+    pass raw bad_expr(s, x.loc);
+};
+
+// `char *` and `unsigned char *`, say: compilers only speak of these when they're asked to.
+func:differ_in_sign = bool(Session->:s, QT:a, QT:b) never fails {
+    pass raw is_integer(s, a) && raw is_integer(s, b) && raw size_of(s, a) == raw size_of(s, b)
+        && raw number_kind(s, a) != TKind.Bool && raw number_kind(s, b) != TKind.Bool;
+};
+
+// What an argument becomes when no parameter says what it should be.
+pub func:argument_promoted = ExprId(Session->:s, ExprId:e) never fails {
+    QT:ty = s.exprs[e.i].ty;
+    if (raw kind_of(s, ty) == TKind.Float) { pass raw cast_to(s, e, raw plain(T_DOUBLE)); }
+    if (raw is_integer(s, ty)) { pass raw promoted(s, e); }
+    pass e;
+};

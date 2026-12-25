@@ -1,0 +1,320 @@
+// Declarators, which say from the name outwards what a thing is: `*(*f)(int)[3]`.
+// C17 6.7.6 and 6.7.7.
+//
+// Each step outwards is put on a list as it's read. The type is then made from the other
+// end: what comes last in the list is done first. Whoever asked for a declarator inside
+// another takes its steps off again, so the outer one's stay together.
+
+mod:declarator;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/operators.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./attributes.npk".*;
+use "./expression.npk".*;
+use "./scope.npk".*;
+use "./specifiers.npk".*;
+use "./tokens.npk".*;
+
+#[derive(Copy)]
+pub struct:Declared = {
+    SymId:name;
+    QT:ty;
+    Loc:loc;
+    int64:first_op;     // its steps, in the session's `dops`: the first is the one next to the name
+    int64:op_count;
+};
+
+func:pointer_words = int64(Session->:s) {
+    int64:q = 0i64;
+    Attrs:a = raw no_attrs();
+    while (true) unbounded {                    // each turn reads a word
+        if (raw at(s, Tok.KwConst)) { q = q | Q_CONST; }
+        else if (raw at(s, Tok.KwVolatile)) { q = q | Q_VOLATILE; }
+        else if (raw at(s, Tok.KwRestrict)) { q = q | Q_RESTRICT; }
+        else if (raw at(s, Tok.KwAtomic)) { q = q | Q_ATOMIC; }
+        else if (raw at(s, Tok.KwAttribute)) { relay attributes(s, @a); continue; }
+        else { break; }
+        drop advance(s);
+    }
+    pass q;
+};
+
+func:new_op = DOp(DOpKind:k, Loc:loc) never fails {
+    pass DOp{
+        kind: k, q: 0i64, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: 0i64, count: 0i64, names_only: false, sizes: 0i64,
+        size_count: 0i64, loc: loc };
+};
+
+pub fixed int64:MAX_SIZE = 140737488355328i64;      // 2 to the 47th: what a program's addresses have room for
+
+func:array_suffix = NIL(Session->:s) {
+    DOp:op = raw new_op(DOpKind.Array, s.tok.loc);
+    drop advance(s);
+    while (true) unbounded {                    // each turn reads a word
+        if (raw accept(s, Tok.KwStatic)) { continue; }
+        int64:q = relay pointer_words(s);
+        if (q == 0i64) { break; }
+        op.q = op.q | q;
+    }
+    if (raw at(s, Tok.Star) && (raw peek(s)).kind == Tok.RBracket) { drop advance(s); }         // [*], in a prototype
+    else if (!(raw at(s, Tok.RBracket))) {
+        ExprId:e = raw value_of(s, relay assignment(s));
+        Loc:loc = s.exprs[e.i].loc;
+        if (raw is_bad_expr(s, e)) { op.len = 1i64; }
+        else if (!(raw is_integer(s, raw type_of(s, e)))) {
+            drop err(s, loc, TYP + 80i64, `an array's length is an integer, and this is a "&{raw type_text(s, raw type_of(s, e))}"`);
+            op.len = 1i64;
+        }
+        else if (raw is_int(s, e)) {
+            op.len = raw small_value(s, e);
+            if (op.len < 0i64) {
+                drop err(s, loc, TYP + 81i64, "an array can't have fewer elements than none");
+                op.len = 1i64;
+            }
+            else if (op.len > MAX_SIZE) {
+                drop err(s, loc, TYP + 82i64, "this array is larger than any program can be");
+                op.len = 1i64;
+            }
+        }
+        else { op.len = VLA_LEN; op.e = e; }
+    }
+    relay expect(s, Tok.RBracket, `"]"`);
+    drop list_push(@s.dops, op);
+    pass NIL;
+};
+
+// What a parameter's type turns into: C17 6.7.6.3p7 and p8.
+pub func:adjusted = QT(Session->:s, QT:ty, int64:q) never fails {
+    if (raw is_array(s, ty)) {
+        QT:p = raw pointer_to(s, raw elem_of(s, ty));
+        pass QT{ t: p.t, q: q };
+    }
+    if (raw is_function(s, ty)) { pass raw pointer_to(s, ty); }
+    pass ty;
+};
+
+func:parameter = DeclId(Session->:s) {
+    Spec:p = relay specifiers(s, true);
+    if (p.storage != Storage.None && p.storage != Storage.Register) { drop err(s, p.loc, SYN + 20i64, `a parameter can be "register", and nothing else of that sort`); }
+    int64:first = s.dops.count;
+    Declared:d = relay declarator(s, p.ty, false);
+    Attrs:a = raw no_attrs();
+    relay attributes(s, @a);
+    int64:q = 0i64;
+    if (d.op_count > 0i64 && s.dops[first].kind == DOpKind.Array) { q = s.dops[first].q; }
+    drop list_truncate(@s.dops, first);
+    Decl:v = BLANK_DECL;
+    v.kind = DKind.Var;
+    v.name = d.name;
+    v.ty = raw adjusted(s, d.ty, q);
+    v.loc = d.loc;
+    v.param = true;
+    v.defined = true;
+    v.is_register = p.storage == Storage.Register;
+    v.unused = a.d.unused || p.at.d.unused;
+    if (raw is_void(s, v.ty) && d.name.i != 0i64) {
+        drop err(s, d.loc, TYP + 83i64, `a parameter can't be "void"`);
+        v.ty = raw plain(T_INT);
+    }
+    if (d.name.i == 0i64) {
+        v.depth = s.scope;
+        pass raw add_decl(s, v);
+    }
+    pass raw declare_here(s, v);
+};
+
+func:function_suffix = NIL(Session->:s) {
+    DOp:op = raw new_op(DOpKind.Function, s.tok.loc);
+    drop advance(s);
+    op.first = s.pdecls.count;
+    // The parameters are read into a list of their own, since any of them can have some too.
+    List<DeclId>:mine = raw list_init::<DeclId>(8i64);
+    int64:sizes = s.sizes.count;
+    int64:mark = raw open_scope(s);
+    Result<NIL>:r = parameter_list(s, @op, @mine);
+    drop close_scope(s, mark);
+    if (r.is_error) { fail Syntax; }
+    op.first = s.pdecls.count;
+    op.count = mine.count;
+    for (int64:i in 0i64...mine.count) { drop list_push(@s.pdecls, mine[i]); }
+    // Lengths that depend on the call are worked out when the function starts.
+    op.sizes = s.param_sizes.count;
+    op.size_count = s.sizes.count - sizes;
+    for (int64:i in sizes...s.sizes.count) { drop list_push(@s.param_sizes, s.sizes[i]); }
+    drop list_truncate(@s.sizes, sizes);
+    drop list_push(@s.dops, op);
+    pass NIL;
+};
+
+func:parameter_list = NIL(Session->:s, DOp->:op, List<DeclId>->:mine) {
+    if (raw accept(s, Tok.RParen)) {
+        op.proto = is (s.opt.std >= 23i64) : Proto.Fixed : Proto.Open;
+        pass NIL;
+    }
+    if (raw at(s, Tok.KwVoid) && (raw peek(s)).kind == Tok.RParen) {
+        drop advance(s);
+        drop advance(s);
+        pass NIL;
+    }
+    if (raw at(s, Tok.Ident) && !(raw is_type_name(s, s.tok))) {
+        // Only names: what they are is said after the `)`.
+        op.proto = Proto.Open;
+        op.names_only = true;
+        while (true) unbounded {                // each turn reads a name
+            Decl:v = BLANK_DECL;
+            v.kind = DKind.Var;
+            v.loc = s.tok.loc;
+            v.name = relay expect_name(s, "the name of a parameter");
+            v.param = true;
+            v.defined = true;
+            drop list_push(mine, raw add_decl(s, v));
+            if (!(raw accept(s, Tok.Comma))) { break; }
+        }
+        pass relay expect(s, Tok.RParen, `"," or ")"`);
+    }
+    while (true) unbounded {                    // each turn reads a parameter
+        if (raw at(s, Tok.Ellipsis)) {
+            if (mine.count == 0i64 && s.opt.std < 23i64) { drop err(s, s.tok.loc, SYN + 44i64, `C17 wants a parameter before "..."`); }
+            drop advance(s);
+            op.proto = Proto.Variadic;
+            break;
+        }
+        drop list_push(mine, relay parameter(s));
+        if (!(raw accept(s, Tok.Comma))) { break; }
+    }
+    pass relay expect(s, Tok.RParen, `"," or ")"`);
+};
+
+// The steps of a declarator, onto the list. `named` is whether it has to have a name.
+func:steps_of = NIL(Session->:s, Declared->:d, bool:named) {
+    relay deeper(s);
+    // Pointers are the furthest from the name, but they come first: they wait here.
+    List<DOp>:stars = raw list_init::<DOp>(4i64);
+    Attrs:a = raw no_attrs();
+    relay attributes(s, @a);
+    while (raw at(s, Tok.Star) || raw at(s, Tok.Caret)) unbounded {
+        if (raw at(s, Tok.Caret)) { relay wrong(s, 21i64, "ncc has no blocks"); }
+        DOp:op = raw new_op(DOpKind.Pointer, s.tok.loc);
+        drop advance(s);
+        op.q = relay pointer_words(s);
+        drop list_push(@stars, op);
+    }
+    if (raw at(s, Tok.Ident)) {
+        d.name = s.tok.sym;
+        d.loc = s.tok.loc;
+        drop advance(s);
+    }
+    else if (raw at(s, Tok.LParen)) {
+        // With no name in it, `(` can open a list of parameters: `int (int)`.
+        Token:t = raw peek(s);
+        if (named || !(t.kind == Tok.RParen || raw starts_declaration(s, t) && t.kind != Tok.KwAttribute)) {
+            drop advance(s);
+            relay steps_of(s, d, named);
+            relay expect(s, Tok.RParen, `")"`);
+        }
+    }
+    else if (named) { relay wrong(s, 2i64, `there should be a name here, and not "&{raw spelling(s, s.tok)}"`); }
+    relay attributes(s, @a);
+    while (true) unbounded {                    // each turn reads a suffix
+        if (raw at(s, Tok.LBracket) && (raw peek(s)).kind != Tok.LBracket) { relay array_suffix(s); }
+        else if (raw at(s, Tok.LParen)) { relay function_suffix(s); }
+        else { break; }
+    }
+    // The star nearest the name is the last that was read.
+    int64:i = stars.count;
+    while (i > 0i64) decreases i { i -= 1i64; drop list_push(@s.dops, stars[i]); }
+    s.nest -= 1i64;
+    pass NIL;
+};
+
+// The size of an array whose length isn't constant is kept in a variable that nothing names.
+func:variable_array = QT(Session->:s, QT:elem, ExprId:length, Loc:loc) never fails {
+    if (s.scope == 0i64) {
+        drop err(s, loc, TYP + 84i64, "an array outside of any function has to have a constant length");
+        pass raw array_of(s, elem, 1i64);
+    }
+    DeclId:keeper = raw hidden_variable(s, raw plain(T_ULONG), loc);
+    ExprId:n = raw cast_to(s, length, raw plain(T_ULONG));
+    Stmt:st = BLANK_STMT;
+    st.op = SOp.VlaSize;
+    st.n = keeper.i;
+    st.a = raw binary(s, EOp.Mul, n, raw size_expr(s, elem, loc), loc);
+    st.loc = loc;
+    drop list_push(@s.stmts, st);
+    drop list_push(@s.sizes, StmtId{ i: s.stmts.count - 1i64 });
+    pass raw make_array(s, elem, VLA_LEN, keeper);
+};
+
+func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
+    QT:ty = base;
+    int64:i = from + count;
+    while (i > from) decreases i {
+        i -= 1i64;
+        DOp:op = s.dops[i];
+        pick (op.kind) {
+            (DOpKind.Pointer) {
+                QT:p = raw pointer_to(s, ty);
+                ty = QT{ t: p.t, q: op.q };
+            },
+            (DOpKind.Array) {
+                if (raw is_function(s, ty) || raw is_void(s, ty)) {
+                    drop err(s, op.loc, TYP + 85i64, `there's no array of "&{raw type_text(s, ty)}"`);
+                    ty = raw plain(T_INT);
+                }
+                else if (!(raw is_complete(s, ty)) && !(raw is_bad(ty))) {
+                    drop err(s, op.loc, TYP + 86i64, `an array can't have elements of type "&{raw type_text(s, ty)}", whose size isn't known`);
+                    ty = raw plain(T_INT);
+                }
+                if (op.len == VLA_LEN) { ty = raw variable_array(s, ty, op.e, op.loc); }
+                else {
+                    int64:size = is (raw is_variable(s, ty)) : 1i64 : raw size_of(s, ty);
+                    if (op.len > 0i64 && size > 0i64 && op.len > MAX_SIZE / size) {
+                        drop err(s, op.loc, TYP + 82i64, "this array is larger than any program can be");
+                        op.len = 1i64;
+                    }
+                    ty = raw array_of(s, ty, op.len);
+                }
+            },
+            (DOpKind.Function) {
+                if (raw is_function(s, ty) || raw is_array(s, ty)) {
+                    drop err(s, op.loc, TYP + 87i64, `a function can't return a "&{raw type_text(s, ty)}"`);
+                    ty = raw plain(T_INT);
+                }
+                if (op.names_only) { ty = raw function_of(s, raw unqual(ty), Proto.Open, 0i64); }
+                else {
+                    for (int64:k in 0i64...op.count) { drop list_push(@s.params, raw unqual(s.decls[s.pdecls[op.first + k].i].ty)); }
+                    ty = raw function_of(s, raw unqual(ty), op.proto, op.count);
+                }
+            }
+        }
+    }
+    pass ty;
+};
+
+// A declarator on `base`. `named` is whether it has to have a name.
+pub func:declarator = Declared(Session->:s, QT:base, bool:named) {
+    Declared:d = Declared{ name: NO_SYM, ty: base, loc: s.tok.loc, first_op: s.dops.count, op_count: 0i64 };
+    relay steps_of(s, @d, named);
+    d.op_count = s.dops.count - d.first_op;
+    d.ty = raw apply(s, base, d.first_op, d.op_count);
+    pass d;
+};
+
+// `unsigned (*)[3]`, in a cast or a sizeof.
+pub func:type_name = QT(Session->:s) {
+    Spec:p = relay specifiers(s, false);
+    if (p.infer) { relay wrong(s, 15i64, "there's no type here"); }
+    Declared:d = relay declarator(s, p.ty, false);
+    drop list_truncate(@s.dops, d.first_op);
+    if (d.name.i != 0i64) { drop err(s, d.loc, SYN + 22i64, "a type alone has no name in it"); }
+    pass d.ty;
+};

@@ -1,0 +1,81 @@
+// Where the members of a struct or union go: the System V ABI for x86-64, and what GCC
+// and Clang do where it's silent.
+
+mod:layout;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "./types.npk".*;
+
+// A member as it was written.
+#[derive(Copy)]
+pub struct:Field = {
+    Member:m;
+    int64:asked;        // the alignment that an attribute or _Alignas asks for, or 0
+    bool:packed;
+    Loc:loc;
+};
+
+// The most that `#pragma pack` lets a member have, or no limit.
+func:capped = int64(int64:align, int64:pack) pure never fails { pass is (pack > 0i64 && align > pack) : pack : align; };
+
+func:up_to = int64(int64:v, int64:step) pure never fails { pass is (step <= 1i64) : v : (v + step - 1i64) / step * step; };
+
+// Gives each of `fields` its place, and the record its size. `bits` is how far it has come.
+pub func:lay_out = NIL(Session->:s, RecordId:r, List<Field>->:fields, bool:packed, int64:asked, int64:pack) never fails {
+    bool:is_union = s.records[r.i].is_union;
+    int64:first = s.members.count;
+    int64:bits = 0i64;
+    int64:largest = 0i64;               // of a union's members, in bits
+    int64:align = 1i64;                 // the record's
+    for (int64:i in 0i64...fields.count) {
+        Field:f = (<-fields)[i];
+        Member:m = f.m;
+        if (is_union) { bits = 0i64; }
+        int64:own = raw align_of(s, m.ty);
+        bool:tight = packed || f.packed;
+        if (m.is_bits) {
+            int64:box = raw size_of(s, m.ty) * 8i64;
+            int64:a = is (tight && m.width > 0i64) : 1i64 : own * 8i64;
+            if (f.asked * 8i64 > a) { a = f.asked * 8i64; }
+            if (pack > 0i64 && m.width > 0i64 && a > pack * 8i64) { a = pack * 8i64; }
+            if (m.width == 0i64) { bits = raw up_to(bits, a); }
+            else if (pack == 0i64 && bits % a + m.width > box) { bits = raw up_to(bits, a); }
+            else if (f.asked > 0i64) { bits = raw up_to(bits, raw capped(f.asked, pack) * 8i64); }
+            m.offset = bits / 8i64;
+            m.bit = bits % 8i64;
+            bits += m.width;
+            // One with no name says nothing of the record's alignment.
+            if (m.name.i != 0i64) {
+                int64:whole = is (a < 8i64) : 1i64 : a / 8i64;
+                if (whole > align) { align = whole; }
+            }
+        }
+        else {
+            int64:a = is (tight) : 1i64 : own;
+            if (f.asked > a) { a = f.asked; }
+            a = raw capped(a, pack);
+            if (a > align) { align = a; }
+            bits = raw up_to(raw up_to(bits, 8i64), a * 8i64);
+            m.offset = bits / 8i64;
+            m.align = a;
+            bits += raw size_of(s, m.ty) * 8i64;
+            if (raw is_array(s, m.ty) && !(raw is_complete(s, m.ty))) { s.records[r.i].flexible = true; }
+        }
+        if (bits > largest) { largest = bits; }
+        drop list_push(@s.members, m);
+    }
+    if (asked > align) { align = asked; }
+    int64:size = raw up_to(raw up_to(is (is_union) : largest : bits, 8i64) / 8i64, align);
+    s.records[r.i].first = first;
+    s.records[r.i].count = fields.count;
+    s.records[r.i].complete = true;
+    s.records[r.i].packed = packed;
+    int64:t = s.records[r.i].ty.i;
+    s.types[t].size = size;
+    s.types[t].align = align;
+    s.types[t].complete = true;
+    pass NIL;
+};

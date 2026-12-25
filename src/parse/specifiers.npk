@@ -1,0 +1,512 @@
+// Declaration specifiers: `static const unsigned long`, and struct, union and enum.
+// C17 6.7.1 to 6.7.5.
+
+mod:specifiers;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/layout.npk".*;
+use "../sema/operators.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./attributes.npk".*;
+use "./declarator.npk".*;
+use "./expression.npk".*;
+use "./scope.npk".*;
+use "./tokens.npk".*;
+
+#[derive(Copy)]
+pub enum:Storage = { None; Typedef; Extern; Static; Auto; Register; };
+
+pub struct:Spec = {
+    QT:ty;
+    Storage:storage;
+    bool:tls;
+    bool:is_inline;
+    bool:is_constexpr;
+    bool:infer;         // __auto_type, or C23's `auto` with no type
+    Attrs:at;
+    Loc:loc;
+};
+
+func:no_spec = Spec(Loc:loc) never fails {
+    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_constexpr: false, infer: false, at: raw no_attrs(), loc: loc };
+};
+
+func:set_storage = NIL(Session->:s, Spec->:p, Storage:which) never fails {
+    if (p.storage != Storage.None && p.storage != which) {
+        drop err(s, s.tok.loc, SYN + 10i64, "a declaration can only say one of typedef, extern, static, auto and register");
+    }
+    p.storage = which;
+    pass NIL;
+};
+
+// --- struct and union ----------------------------------------------------------------------------------
+
+func:check_member = NIL(Session->:s, Field->:f, bool:is_last) never fails {
+    QT:ty = f.m.ty;
+    if (raw is_function(s, ty)) {
+        drop err(s, f.loc, TYP + 60i64, "a function can't be a member, though a pointer to one can");
+        f.m.ty = raw plain(T_BAD);
+    }
+    else if (raw is_modified(s, ty)) {
+        drop err(s, f.loc, TYP + 61i64, "a member's type can't have a length that isn't constant");
+        f.m.ty = raw plain(T_BAD);
+    }
+    else if (!(raw is_complete(s, ty)) && !(raw is_bad(ty)) && !(raw is_array(s, ty) && raw is_complete(s, raw elem_of(s, ty)))) {
+        drop err(s, f.loc, TYP + 62i64, `a member can't be a "&{raw type_text(s, ty)}", whose size isn't known`);
+        f.m.ty = raw plain(T_BAD);
+    }
+    pass NIL;
+};
+
+func:bit_width = NIL(Session->:s, Field->:f) {
+    Loc:loc = s.tok.loc;
+    int64:width = relay constant_value(s, "a bit-field's width");
+    f.m.is_bits = true;
+    f.m.width = width;
+    if (raw is_bad(f.m.ty)) { f.m.width = 1i64; pass NIL; }
+    if (!(raw is_integer(s, f.m.ty))) {
+        drop err(s, loc, TYP + 63i64, `a bit-field is an integer, and this is a "&{raw type_text(s, f.m.ty)}"`);
+        f.m.ty = raw plain(T_INT);
+        f.m.width = 1i64;
+        pass NIL;
+    }
+    int64:most = raw bits_of(s, f.m.ty);
+    if (width < 0i64 || width > most) {
+        drop err(s, loc, TYP + 64i64, `this bit-field can have from 0 to &{most} bits`);
+        f.m.width = most;
+    }
+    if (width == 0i64 && f.m.name.i != 0i64) {
+        drop err(s, loc, TYP + 65i64, "a bit-field with no bits can't have a name");
+        f.m.width = 1i64;
+    }
+    pass NIL;
+};
+
+func:has_name_in = bool(Session->:s, List<Field>->:fields, SymId:name) never fails {
+    for (int64:i in 0i64...fields.count) {
+        Member:m = (<-fields)[i].m;
+        if (m.name.i == name.i) { pass true; }
+        if (m.name.i == 0i64 && raw is_record(s, m.ty) && raw has_member(s, m.ty, name)) { pass true; }
+    }
+    pass false;
+};
+
+// Do any of an unnamed member's own members have a name that's here already?
+func:clashes = bool(Session->:s, List<Field>->:fields, QT:ty) never fails {
+    Record:r = s.records[(raw desc(s, ty)).rec.i];
+    for (int64:i in 0i64...r.count) {
+        Member:m = s.members[r.first + i];
+        if (m.name.i != 0i64) { if (raw has_name_in(s, fields, m.name)) { pass true; } }
+        else if (raw is_record(s, m.ty) && raw clashes(s, fields, m.ty)) { pass true; }
+    }
+    pass false;
+};
+
+func:member_line = NIL(Session->:s, List<Field>->:fields) {
+    if (raw accept(s, Tok.Semi)) { pass NIL; }
+    if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
+    Spec:p = relay specifiers(s, false);
+    if (raw at(s, Tok.Semi)) {
+        // A struct or union with no name: its members are this one's.
+        if (raw is_record(s, p.ty)) {
+            Field:f = Field{
+                m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64 },
+                asked: p.at.d.align, packed: p.at.packed, loc: p.loc };
+            drop check_member(s, @f, false);
+            if (raw is_record(s, f.m.ty) && raw clashes(s, fields, f.m.ty)) { drop err(s, p.loc, TYP + 66i64, "one of these members has a name that's here already"); }
+            drop list_push(fields, f);
+        }
+        else { drop warn(s, p.loc, TYP + 67i64, "this declares no member"); }
+        drop advance(s);
+        pass NIL;
+    }
+    while (true) unbounded {                    // each turn reads a member
+        Loc:loc = s.tok.loc;
+        Attrs:a = raw no_attrs();
+        Declared:d = Declared{ name: NO_SYM, ty: p.ty, loc: loc, first_op: 0i64, op_count: 0i64 };
+        if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, true); drop list_truncate(@s.dops, d.first_op); }
+        Field:f = Field{
+            m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64 },
+            asked: 0i64, packed: false, loc: d.loc };
+        if (raw accept(s, Tok.Colon)) { relay bit_width(s, @f); }
+        relay attributes(s, @a);
+        drop merge_attrs(@a, @p.at);
+        f.asked = a.d.align;
+        f.packed = a.packed;
+        drop check_member(s, @f, false);
+        if (a.mode != 0i64) { f.m.ty = raw of_mode(s, f.m.ty, a.mode); }
+        if (d.name.i != 0i64 && raw has_name_in(s, fields, d.name)) {
+            drop err(s, d.loc, TYP + 68i64, `there's a member called "&{raw name_of(s, d.name)}" already`);
+        }
+        drop list_push(fields, f);
+        if (!(raw accept(s, Tok.Comma))) { break; }
+    }
+    pass relay expect(s, Tok.Semi, `";"`);
+};
+
+func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
+    List<Field>:fields = raw list_init::<Field>(16i64);
+    relay deeper(s);
+    while (!(raw at(s, Tok.RBrace))) unbounded {            // each turn reads a line, and the file ends
+        if (raw at(s, Tok.Eof)) { relay wrong(s, 1i64, `there should be "}" before the end of the file`); }
+        Result<NIL>:line = member_line(s, @fields);
+        if (line.is_error) { drop skip_statement(s); }
+    }
+    s.nest -= 1i64;
+    int64:pack = s.pack;                // before the next token, which can be a #pragma's
+    drop advance(s);
+    relay attributes(s, a);
+    // An array of no length can only be at the end of a struct that has something else.
+    for (int64:i in 0i64...fields.count) {
+        QT:ty = fields[i].m.ty;
+        if (raw is_array(s, ty) && !(raw is_complete(s, ty)) && i + 1i64 < fields.count && !(s.records[r.i].is_union)) {
+            drop err(s, fields[i].loc, TYP + 69i64, "only a struct's last member can be an array of no stated length");
+            fields[i].m.ty = raw plain(T_BAD);
+        }
+    }
+    drop lay_out(s, r, @fields, a.packed, a.d.align, pack);
+    s.records[r.i].transparent = a.transparent;
+    pass NIL;
+};
+
+// The record that a tag stands for here, which is made if it has to be.
+func:tagged = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_enum, bool:new_here, Loc:loc) never fails {
+    if (tag.i != 0i64) {
+        RecordId:was = s.syms[tag.i].tag;
+        if (was.i != 0i64 && (!new_here || s.records[was.i].depth == s.scope)) {
+            Record:r = s.records[was.i];
+            if (r.is_union == is_union && r.is_enum == is_enum) { pass was; }
+            drop err(s, loc, TYP + 70i64, `"&{raw name_of(s, tag)}" is the tag of another kind of type`);
+        }
+    }
+    RecordId:made = raw new_record(s, tag, is_union, is_enum, loc);
+    drop bind_tag(s, tag, made);
+    pass made;
+};
+
+func:record_specifier = QT(Session->:s, Attrs->:_~outer) {
+    bool:is_union = raw at(s, Tok.KwUnion);
+    drop advance(s);
+    Attrs:a = raw no_attrs();
+    relay attributes(s, @a);
+    Loc:loc = s.tok.loc;
+    SymId:tag = NO_SYM;
+    if (raw at(s, Tok.Ident)) { tag = s.tok.sym; drop advance(s); }
+    bool:has_body = raw at(s, Tok.LBrace);
+    if (!has_body && tag.i == 0i64) { relay wrong(s, 5i64, `there should be a tag or "{" here, and not "&{raw spelling(s, s.tok)}"`); }
+    RecordId:r = raw tagged(s, tag, is_union, false, has_body || raw at(s, Tok.Semi), loc);
+    if (has_body) {
+        if (s.records[r.i].complete) {
+            drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has its members already`);
+            r = raw new_record(s, tag, is_union, false, loc);
+        }
+        drop advance(s);
+        relay members(s, r, @a);
+    }
+    pass raw plain(s.records[r.i].ty);
+};
+
+// --- enum ------------------------------------------------------------------------------------------------
+
+func:enum_specifier = QT(Session->:s) {
+    drop advance(s);
+    Attrs:a = raw no_attrs();
+    relay attributes(s, @a);
+    Loc:loc = s.tok.loc;
+    SymId:tag = NO_SYM;
+    if (raw at(s, Tok.Ident)) { tag = s.tok.sym; drop advance(s); }
+    QT:stated = NO_QT;
+    if (raw at(s, Tok.Colon) && (s.opt.std >= 23i64 || raw starts_type(s, raw peek(s)))) {
+        drop advance(s);
+        Spec:p = relay specifiers(s, false);
+        stated = raw unqual(p.ty);
+        if (!(raw is_integer(s, stated)) || raw kind_of(s, stated) == TKind.Enum) {
+            drop err(s, loc, TYP + 72i64, `an enum is stored as an integer, and not as a "&{raw type_text(s, stated)}"`);
+            stated = raw plain(T_INT);
+        }
+    }
+    bool:has_body = raw at(s, Tok.LBrace);
+    if (!has_body && tag.i == 0i64) { relay wrong(s, 5i64, `there should be a tag or "{" here, and not "&{raw spelling(s, s.tok)}"`); }
+    RecordId:r = raw tagged(s, tag, false, true, has_body, loc);
+    int64:t = s.records[r.i].ty.i;
+    if (stated.t.i != 0i64) { drop complete_enum(s, t, stated); }
+    if (!has_body) {
+        // GNU lets one be named before it's written out. It's an int until then.
+        if (!s.types[t].complete) { drop complete_enum(s, t, raw plain(T_UINT)); }
+        pass raw plain(TypeId{ i: t });
+    }
+    if (s.records[r.i].complete) {
+        drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has its constants already`);
+        r = raw new_record(s, tag, false, true, loc);
+        t = s.records[r.i].ty.i;
+    }
+    drop advance(s);
+    uint128:next = 0u128;
+    bool:negative_one = false;          // some constant is below 0
+    uint128:largest = 0u128;
+    uint128:lowest = 0u128;
+    QT:last = is (stated.t.i != 0i64) : stated : raw plain(T_INT);
+    while (!(raw at(s, Tok.RBrace))) unbounded {            // each turn reads a constant
+        Loc:at_name = s.tok.loc;
+        SymId:name = relay expect_name(s, "the name of a constant");
+        Attrs:mine = raw no_attrs();
+        relay attributes(s, @mine);
+        bool:neg = (next =>! int128) < 0i128;
+        if (raw accept(s, Tok.Eq)) {
+            ExprId:e = relay constant(s, "an enum's value");
+            next = s.exprs[e.i].v;
+            neg = !(raw is_unsigned(s, raw type_of(s, e))) && (next =>! int128) < 0i128;
+            last = is (stated.t.i != 0i64) : stated : raw plain(T_INT);
+        }
+        // `int` when it fits there; otherwise the first that it does fit in.
+        QT:ty = stated;
+        if (stated.t.i == 0i64) {
+            int64:order = 0i64;
+            ty = raw plain(T_INT);
+            while (raw fitted(s, next, ty) != next && order < 3i64) decreases 3i64 - order {
+                order += 1i64;
+                ty = raw plain(is (order == 1i64) : T_UINT : (is (order == 2i64) : T_LONG : T_ULONG));
+                if (neg) { ty = raw plain(T_LONG); }
+            }
+        }
+        else if (raw fitted(s, next, stated) != next) { drop err(s, at_name, TYP + 73i64, `this value doesn't fit in "&{raw type_text(s, stated)}"`); }
+        if (neg) { negative_one = true; if (!negative_one || (next =>! int128) < (lowest =>! int128)) { lowest = next; } }
+        else if (next > largest) { largest = next; }
+        Decl:d = BLANK_DECL;
+        d.kind = DKind.EnumConst;
+        d.name = name;
+        d.ty = ty;
+        d.loc = at_name;
+        d.v = next;
+        discard(raw declare_here(s, d));
+        next = next +% 1u128;
+        if (!(raw accept(s, Tok.Comma))) { break; }
+    }
+    relay expect(s, Tok.RBrace, `"," or "}"`);
+    relay attributes(s, @a);
+    if (stated.t.i == 0i64) {
+        QT:ty = raw plain(is (negative_one) : T_INT : T_UINT);
+        if (a.packed) { ty = raw plain(is (negative_one) : T_SCHAR : T_UCHAR); }
+        if (raw fitted(s, largest, ty) != largest || raw fitted(s, lowest, ty) != lowest && negative_one) {
+            if (a.packed) {
+                ty = raw plain(is (negative_one) : T_SHORT : T_USHORT);
+                if (raw fitted(s, largest, ty) != largest || raw fitted(s, lowest, ty) != lowest && negative_one) { ty = raw plain(is (negative_one) : T_INT : T_UINT); }
+            }
+            if (raw fitted(s, largest, ty) != largest || raw fitted(s, lowest, ty) != lowest && negative_one) { ty = raw plain(is (negative_one) : T_LONG : T_ULONG); }
+        }
+        drop complete_enum(s, t, ty);
+    }
+    s.records[r.i].complete = true;
+    pass raw plain(TypeId{ i: t });
+};
+
+func:complete_enum = NIL(Session->:s, int64:t, QT:as_type) never fails {
+    TypeDesc:d = raw desc(s, as_type);
+    s.types[t].elem = as_type;
+    s.types[t].size = d.size;
+    s.types[t].align = d.align;
+    s.types[t].uns = d.uns;
+    s.types[t].complete = true;
+    pass NIL;
+};
+
+// --- all of them ----------------------------------------------------------------------------------------------
+
+// The type with the size that a mode asks for, of the same sort.
+pub func:of_mode = QT(Session->:s, QT:ty, int64:bytes) never fails {
+    if (raw is_float(s, ty)) { pass raw plain(is (bytes == 4i64) : T_FLOAT : (is (bytes == 8i64) : T_DOUBLE : T_LDOUBLE)); }
+    if (!(raw is_integer(s, ty))) { pass ty; }
+    bool:uns = raw is_unsigned(s, ty);
+    TypeId:t = T_INT;
+    if (bytes == 1i64) { t = is (uns) : T_UCHAR : T_SCHAR; }
+    else if (bytes == 2i64) { t = is (uns) : T_USHORT : T_SHORT; }
+    else if (bytes == 4i64) { t = is (uns) : T_UINT : T_INT; }
+    else if (bytes == 8i64) { t = is (uns) : T_ULONG : T_LONG; }
+    else { t = is (uns) : T_UINT128 : T_INT128; }
+    pass QT{ t: t, q: ty.q };
+};
+
+struct:Words = {
+    TypeId:base;        // void, char, int, float, double, _Bool, __int128 or none
+    int64:longs;
+    bool:short_one;
+    bool:signed_one;
+    bool:unsigned_one;
+    int64:bits;         // a _BitInt's, or 0
+};
+
+// The type that the words come to.
+func:from_words = QT(Session->:s, Words->:w, Loc:loc) never fails {
+    bool:u = w.unsigned_one;
+    TypeId:b = w.base;
+    if (u && w.signed_one || w.short_one && w.longs > 0i64 || w.longs > 2i64) {
+        drop err(s, loc, SYN + 11i64, "these words don't make a type together");
+        pass raw plain(T_INT);
+    }
+    if (w.bits > 0i64) { pass raw bit_int(s, w.bits, u); }
+    bool:sized = w.short_one || w.longs > 0i64;
+    bool:fine = true;
+    TypeId:t = b;
+    if (b.i == T_CHAR.i) {
+        fine = !sized;
+        if (u) { t = T_UCHAR; } else if (w.signed_one) { t = T_SCHAR; }
+    }
+    else if (b.i == T_INT.i || b.i == 0i64) {
+        t = is (u) : T_UINT : T_INT;
+        if (w.short_one) { t = is (u) : T_USHORT : T_SHORT; }
+        if (w.longs == 1i64) { t = is (u) : T_ULONG : T_LONG; }
+        if (w.longs == 2i64) { t = is (u) : T_ULLONG : T_LLONG; }
+    }
+    else if (b.i == T_INT128.i) { fine = !sized; if (u) { t = T_UINT128; } }
+    else if (b.i == T_DOUBLE.i) {
+        fine = !u && !w.signed_one && !w.short_one && w.longs < 2i64;
+        if (w.longs == 1i64) { t = T_LDOUBLE; }
+    }
+    else { fine = !u && !w.signed_one && !sized; }          // void, float, _Bool
+    if (!fine) { drop err(s, loc, SYN + 11i64, "these words don't make a type together"); }
+    pass raw plain(t);
+};
+
+pub func:specifiers = Spec(Session->:s, bool:storage) {
+    Spec:p = raw no_spec(s.tok.loc);
+    Words:w = Words{ base: NO_TYPE, longs: 0i64, short_one: false, signed_one: false, unsigned_one: false, bits: 0i64 };
+    bool:worded = false;                // a word that's part of a type has come
+    int64:q = 0i64;
+    words: while (true) unbounded {             // each turn reads a word
+        Token:t = s.tok;
+        TypeId:base = NO_TYPE;
+        pick (t.kind) {
+            (Tok.KwTypedef) { drop set_storage(s, @p, Storage.Typedef); },
+            (Tok.KwExtern) { drop set_storage(s, @p, Storage.Extern); },
+            (Tok.KwStatic) { drop set_storage(s, @p, Storage.Static); },
+            (Tok.KwAuto) { drop set_storage(s, @p, Storage.Auto); },
+            (Tok.KwRegister) { drop set_storage(s, @p, Storage.Register); },
+            (Tok.KwThreadLocal) { p.tls = true; },
+            (Tok.KwInline) { p.is_inline = true; },
+            (Tok.KwNoreturn) { p.at.d.noreturn = true; },
+            (Tok.KwConstexpr) { p.is_constexpr = true; q = q | Q_CONST; },
+            (Tok.KwExtension) { },
+            (Tok.KwConst) { q = q | Q_CONST; },
+            (Tok.KwVolatile) { q = q | Q_VOLATILE; },
+            (Tok.KwRestrict) { q = q | Q_RESTRICT; },
+            (Tok.KwAttribute) { relay attributes(s, @p.at); continue; },
+            (Tok.LBracket) {
+                if ((raw peek(s)).kind != Tok.LBracket) { break words; }
+                relay attributes(s, @p.at);
+                continue;
+            },
+            (Tok.KwAlignas) {
+                drop advance(s);
+                relay expect(s, Tok.LParen, `"("`);
+                Loc:loc = s.tok.loc;
+                int64:v = 0i64;
+                if (raw starts_type(s, s.tok)) { v = raw align_of(s, relay type_name(s)); }
+                else { v = relay constant_value(s, "an alignment"); }
+                v = raw check_align(s, v, loc);
+                if (v > p.at.d.align) { p.at.d.align = v; }
+                relay expect(s, Tok.RParen, `")"`);
+                continue;
+            },
+            (Tok.KwAtomic) {
+                drop advance(s);
+                if (raw accept(s, Tok.LParen)) {
+                    if (worded || p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
+                    p.ty = relay type_name(s);
+                    relay expect(s, Tok.RParen, `")"`);
+                }
+                q = q | Q_ATOMIC;
+                continue;
+            },
+            (Tok.KwSigned) { w.signed_one = true; worded = true; },
+            (Tok.KwUnsigned) { w.unsigned_one = true; worded = true; },
+            (Tok.KwShort) { w.short_one = true; worded = true; },
+            (Tok.KwLong) { w.longs += 1i64; worded = true; },
+            (Tok.KwVoid) { base = T_VOID; },
+            (Tok.KwChar) { base = T_CHAR; },
+            (Tok.KwInt) { base = T_INT; },
+            (Tok.KwFloat) { base = T_FLOAT; },
+            (Tok.KwDouble) { base = T_DOUBLE; },
+            (Tok.KwBool) { base = T_BOOL; },
+            (Tok.KwInt128) { base = T_INT128; },
+            (Tok.KwBitInt) {
+                drop advance(s);
+                relay expect(s, Tok.LParen, `"("`);
+                Loc:loc = s.tok.loc;
+                w.bits = relay constant_value(s, "a _BitInt's width");
+                if (w.bits < 1i64 || w.bits > 64i64) {
+                    drop err(s, loc, SYN + 12i64, "ncc's _BitInt has from 1 to 64 bits");
+                    w.bits = 32i64;
+                }
+                relay expect(s, Tok.RParen, `")"`);
+                worded = true;
+                continue;
+            },
+            (Tok.KwComplex, Tok.KwImaginary) { relay wrong(s, 13i64, "ncc has no complex numbers"); },
+            (Tok.KwFloat128) { relay wrong(s, 14i64, "ncc has no __float128"); },
+            (Tok.KwStruct, Tok.KwUnion, Tok.KwEnum, Tok.KwTypeof, Tok.KwTypeofUnqual, Tok.KwAutoType) {
+                if (worded || p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
+                if (t.kind == Tok.KwAutoType) { p.infer = true; drop advance(s); worded = true; continue; }
+                if (t.kind == Tok.KwEnum) { p.ty = relay enum_specifier(s); }
+                else if (t.kind == Tok.KwStruct || t.kind == Tok.KwUnion) { p.ty = relay record_specifier(s, @p.at); }
+                else { p.ty = relay typeof_specifier(s); }
+                continue;
+            },
+            (Tok.Ident) {
+                // Only the first can be a typedef's: in `T T;` the second is a new name.
+                if (worded || p.ty.t.i != 0i64 || p.infer || !(raw is_type_name(s, t))) { break words; }
+                Decl:d = s.decls[s.syms[t.sym.i].decl.i];
+                p.ty = d.ty;
+                if (d.align > p.at.d.align) { p.at.d.align = d.align; }
+            },
+            (*) { break words; }
+        }
+        if (base.i != 0i64) {
+            if (w.base.i != 0i64 || p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
+            w.base = base;
+            worded = true;
+        }
+        if (worded && p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
+        drop advance(s);
+    }
+    if (p.infer) { p.ty = QT{ t: NO_TYPE, q: q }; pass p; }
+    if (worded) { p.ty = raw from_words(s, @w, p.loc); }
+    if (p.ty.t.i == 0i64) {
+        if (p.storage == Storage.Auto && s.opt.std >= 23i64 || p.is_constexpr && raw at(s, Tok.Ident)) {
+            p.infer = true;
+            p.ty = QT{ t: NO_TYPE, q: q };
+            pass p;
+        }
+        if (s.opt.std >= 23i64) { drop err(s, p.loc, SYN + 15i64, "there's no type here"); }
+        else { drop warn(s, p.loc, SYN + 15i64, `there's no type here, so it's "int"`); }
+        p.ty = raw plain(T_INT);
+    }
+    if (p.at.mode != 0i64) { p.ty = raw of_mode(s, p.ty, p.at.mode); }
+    if (p.at.vector != 0i64) { drop err(s, p.loc, SYN + 16i64, "ncc has no vector types"); }
+    if (!storage && (p.storage != Storage.None || p.is_inline || p.tls)) {
+        drop err(s, p.loc, SYN + 17i64, "only a type belongs here");
+    }
+    p.ty = raw qualified(s, p.ty, q);
+    pass p;
+};
+
+func:typeof_specifier = QT(Session->:s) {
+    bool:bare = raw at(s, Tok.KwTypeofUnqual);
+    drop advance(s);
+    relay expect(s, Tok.LParen, `"("`);
+    QT:ty = NO_QT;
+    if (raw starts_type(s, s.tok)) { ty = relay type_name(s); }
+    else {
+        ExprId:e = relay expression(s);
+        ty = raw type_of(s, e);
+    }
+    relay expect(s, Tok.RParen, `")"`);
+    pass is (bare) : raw unqual(ty) : ty;
+};

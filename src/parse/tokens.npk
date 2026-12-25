@@ -1,0 +1,128 @@
+// The parser's view of the tokens: the one it's at, and as far ahead as it asks to look.
+//
+// A mistake in the grammar is reported where it's found, and then fails with Syntax. The
+// nearest statement or declaration catches that, skips to where the next one starts, and
+// goes on.
+
+mod:tokens;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../pp/macro_expand.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+
+pub error:Syntax;
+
+pub fixed int64:MAX_NEST = 400i64;
+
+func:fetch = Token(Session->:s) never fails {
+    Token:t = raw pp_next(s);
+    if (t.kind == Tok.Ident) { t.kind = s.syms[t.sym.i].tok; }
+    pass t;
+};
+
+pub func:advance = NIL(Session->:s) never fails {
+    if (s.ahead.count > 0i64) { s.tok = raw list_pop(@s.ahead); }
+    else { s.tok = raw fetch(s); }
+    // After a message that ends it all, there's nothing more.
+    if (s.stopped) { s.tok = NO_TOKEN; }
+    pass NIL;
+};
+
+// The token after this one.
+pub func:peek = Token(Session->:s) never fails {
+    if (s.ahead.count == 0i64) { drop list_push(@s.ahead, raw fetch(s)); }
+    pass s.ahead[s.ahead.count - 1i64];
+};
+
+pub func:at = bool(Session->:s, Tok:k) never fails { pass s.tok.kind == k; };
+
+pub func:accept = bool(Session->:s, Tok:k) never fails {
+    if (s.tok.kind != k) { pass false; }
+    drop advance(s);
+    pass true;
+};
+
+pub func:wrong = NIL(Session->:s, int64:code, string:message) {
+    drop err(s, s.tok.loc, SYN + code, message);
+    fail Syntax;
+};
+
+pub func:expect = NIL(Session->:s, Tok:k, string:what) {
+    if (s.tok.kind == k) { drop advance(s); pass NIL; }
+    pass relay wrong(s, 1i64, `there should be &{what} before "&{raw spelling(s, s.tok)}"`);
+};
+
+pub func:expect_name = SymId(Session->:s, string:what) {
+    if (s.tok.kind != Tok.Ident) { relay wrong(s, 2i64, `there should be &{what} here, and not "&{raw spelling(s, s.tok)}"`); }
+    SymId:name = s.tok.sym;
+    drop advance(s);
+    pass name;
+};
+
+// One level deeper. What nests has to end somewhere: the stack does.
+pub func:deeper = NIL(Session->:s) {
+    s.nest += 1i64;
+    if (s.nest > MAX_NEST) {
+        drop fatal(s, s.tok.loc, SYN + 91i64, `this is more than &{MAX_NEST} levels deep`);
+        fail Syntax;
+    }
+    pass NIL;
+};
+
+pub func:is_type_name = bool(Session->:s, Token:t) never fails {
+    if (t.kind != Tok.Ident) { pass false; }
+    pass s.decls[s.syms[t.sym.i].decl.i].kind == DKind.Typedef;
+};
+
+// Can a type start with this?
+pub func:starts_type = bool(Session->:s, Token:t) never fails {
+    pick (t.kind) {
+        (Tok.KwVoid, Tok.KwChar, Tok.KwShort, Tok.KwInt, Tok.KwLong, Tok.KwFloat, Tok.KwDouble, Tok.KwSigned, Tok.KwUnsigned, Tok.KwBool,
+         Tok.KwInt128, Tok.KwFloat128, Tok.KwBitInt, Tok.KwStruct, Tok.KwUnion, Tok.KwEnum, Tok.KwTypeof, Tok.KwTypeofUnqual, Tok.KwConst,
+         Tok.KwVolatile, Tok.KwRestrict, Tok.KwAtomic, Tok.KwComplex, Tok.KwImaginary, Tok.KwAttribute) { pass true; },
+        (Tok.Ident) { pass raw is_type_name(s, t); },
+        (*) { pass false; }
+    }
+};
+
+// Or a declaration?
+pub func:starts_declaration = bool(Session->:s, Token:t) never fails {
+    pick (t.kind) {
+        (Tok.KwTypedef, Tok.KwExtern, Tok.KwStatic, Tok.KwAuto, Tok.KwRegister, Tok.KwInline, Tok.KwNoreturn, Tok.KwAlignas, Tok.KwThreadLocal,
+         Tok.KwStaticAssert, Tok.KwConstexpr, Tok.KwAutoType) { pass true; },
+        (*) { pass raw starts_type(s, t); }
+    }
+};
+
+// After a mistake: past the next `;`, or up to a `}` that isn't one of those that open here.
+pub func:skip_statement = NIL(Session->:s) never fails {
+    int64:open = 0i64;
+    while (!(raw at(s, Tok.Eof))) unbounded {       // the file ends
+        if (raw at(s, Tok.LBrace)) { open += 1i64; }
+        if (raw at(s, Tok.RBrace)) {
+            if (open == 0i64) { pass NIL; }
+            open -= 1i64;
+            if (open == 0i64) { drop advance(s); pass NIL; }
+        }
+        if (raw at(s, Tok.Semi) && open == 0i64) { drop advance(s); pass NIL; }
+        drop advance(s);
+    }
+    pass NIL;
+};
+
+// Past everything up to the bracket that closes the one just read.
+pub func:skip_brackets = NIL(Session->:s) never fails {
+    int64:open = 1i64;
+    while (open > 0i64 && !(raw at(s, Tok.Eof))) unbounded {
+        if (raw at(s, Tok.LParen) || raw at(s, Tok.LBracket) || raw at(s, Tok.LBrace)) { open += 1i64; }
+        if (raw at(s, Tok.RParen) || raw at(s, Tok.RBracket) || raw at(s, Tok.RBrace)) { open -= 1i64; }
+        drop advance(s);
+    }
+    pass NIL;
+};

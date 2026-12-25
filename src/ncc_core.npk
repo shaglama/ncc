@@ -1,4 +1,4 @@
-// ncc-core: from a C file to LLVM IR.
+// ncc-core: from one C file to LLVM IR. The driver runs it, and what comes after it.
 
 mod:ncc_core;
 
@@ -8,40 +8,179 @@ use "./contracts/diag_catalog.npk".*;
 use "./contracts/handles.npk".*;
 use "./contracts/session.npk".*;
 use "./contracts/source.npk".*;
+use "./driver/predefined.npk".*;
+use "./parse/builtins.npk".*;
+use "./parse/declaration.npk".*;
+use "./parse/tokens.npk".*;
 use "./pp/directives.npk".*;
 use "./pp/emit_e.npk".*;
+use "./sema/types.npk".*;
 use "./source/diag.npk".*;
 use "./source/intern.npk".*;
 use "./source/source_map.npk".*;
 
 error:CannotWrite;
 
+fixed string:USAGE = "usage: ncc_core [-E | -fsyntax-only] [-o FILE] [-std=c17|gnu17|c23|gnu23] [-I DIR] [-iquote DIR] [-isystem DIR]\n                [-D NAME[=VALUE]] [-U NAME] [-include FILE] [-w] [-Werror] [-g] [-O] [-fwrapv] [-ffreestanding]\n                [-fno-builtin] [-fno-pic] [-fno-pie] [-trigraphs] FILE.c\nWrites LLVM IR for x86-64 Linux to FILE, or to standard output.";
+
+struct:Job = {
+    bool:only_pp;
+    bool:only_check;
+    bool:marks;                 // -E says where lines come from
+    string:input;
+    string:output;
+    string:setup;               // -D and -U, as directives
+    List<string>:before;        // -include
+};
+
+func:starts = bool(string:t, string:with_what) never fails {
+    if (t.len < with_what.len) { pass false; }
+    for (int64:i in 0i64...with_what.len) { if (t.ptr[i] != with_what.ptr[i]) { pass false; } }
+    pass true;
+};
+
+// Its bytes from `from` to `stop`, which are both in it.
+func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
+
+func:complain = NIL(Session->:s, string:what) never fails { pass raw fatal(s, NO_LOC, 1i64, what); };
+
+// -D NAME, NAME=VALUE or NAME(x)=VALUE
+func:definition = string(string:t) never fails {
+    int64:cut = 0i64;
+    while (cut < t.len && t.ptr[cut] != 61u8) decreases t.len - cut { cut += 1i64; }
+    if (cut == t.len) { pass `#define &{t} 1` + "\n"; }
+    pass `#define &{raw part(t, 0i64, cut)} &{raw part(t, cut + 1i64, t.len)}` + "\n";
+};
+
+func:set_standard = NIL(Session->:s, string:name) never fails {
+    s.opt.gnu = raw starts(name, "gnu");
+    s.opt.trigraphs = !s.opt.gnu;
+    if (raw name.eq("c23") || raw name.eq("c2x") || raw name.eq("gnu23") || raw name.eq("gnu2x")) { s.opt.std = 23i64; s.opt.trigraphs = false; }
+    else if (raw name.eq("c17") || raw name.eq("c18") || raw name.eq("gnu17") || raw name.eq("gnu18") || raw name.eq("iso9899:2017")) { s.opt.std = 17i64; }
+    else if (raw name.eq("c11") || raw name.eq("gnu11") || raw name.eq("iso9899:2011")) { s.opt.std = 11i64; }
+    else if (raw name.eq("c99") || raw name.eq("gnu99") || raw name.eq("iso9899:1999")) { s.opt.std = 9i64; }
+    // Older ones are read as C99 with GNU's additions: nothing they have is missing from it but `int` that isn't written.
+    else if (raw name.eq("c89") || raw name.eq("c90") || raw name.eq("gnu89") || raw name.eq("gnu90") || raw name.eq("ansi")) { s.opt.std = 9i64; }
+    else { drop complain(s, `ncc knows C17 and C23, and not "-std=&{name}"`); }
+    pass NIL;
+};
+
+func:add_root = NIL(Session->:s, string:path, RootKind:kind) never fails {
+    drop list_push(@s.roots, Root{ path: path + "", kind: kind });
+    pass NIL;
+};
+
+func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
+    // The folders are looked in by kind: every -iquote, then every -I, then every -isystem.
+    List<Root>:roots = raw list_init::<Root>(8i64);
+    int64:i = 1i64;
+    while (i < argv.len && !s.stopped) decreases argv.len - i {
+        string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
+        i += 1i64;
+        // Options with a value, which can be part of the word or the next one.
+        string[8]:valued = [ "-iquote", "-isystem", "-include", "-I", "-D", "-U", "-o", "-x" ];
+        int64:which = -1i64;
+        string:value = "";
+        for (int64:k in 0i64...8i64) {
+            if (which < 0i64 && raw starts(a, valued[k]) && (k > 2i64 || a.len == valued[k].len || true)) {
+                which = k;
+                value = raw part(a, valued[k].len, a.len);
+            }
+        }
+        if (which >= 0i64) {
+            if (value.len == 0i64) {
+                if (i >= argv.len) { drop complain(s, `"&{a}" needs something after it`); pass NIL; }
+                value = string_from_bytes(argv[i].ptr, argv[i].len) + "";
+                i += 1i64;
+            }
+            pick (which) {
+                (0i64) { drop list_push(@roots, Root{ path: move(value), kind: RootKind.Quote }); },
+                (1i64) { drop list_push(@roots, Root{ path: move(value), kind: RootKind.System }); },
+                (2i64) { drop list_push(@job.before, move(value)); },
+                (3i64) { drop list_push(@roots, Root{ path: move(value), kind: RootKind.Angle }); },
+                (4i64) { job.setup = job.setup + raw definition(value); },
+                (5i64) { job.setup = job.setup + `#undef &{value}` + "\n"; },
+                (6i64) { job.output = move(value); },
+                (*) { }             // -x c
+            }
+            continue;
+        }
+        if (raw a.eq("-E")) { job.only_pp = true; }
+        else if (raw a.eq("-P")) { job.marks = false; }
+        else if (raw a.eq("-fsyntax-only")) { job.only_check = true; }
+        else if (raw a.eq("-w")) { s.opt.quiet = true; }
+        else if (raw a.eq("-Werror")) { s.opt.strict = true; }
+        else if (raw a.eq("-g")) { s.opt.debug = true; }
+        else if (raw a.eq("-ansi")) { drop set_standard(s, "ansi"); }
+        else if (raw starts(a, "-std=")) { drop set_standard(s, raw part(a, 5i64, a.len)); }
+        else if (raw starts(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); }
+        else if (raw a.eq("-fwrapv")) { s.opt.wrapv = true; }
+        else if (raw a.eq("-ffreestanding")) { s.opt.freestanding = true; s.opt.no_builtin = true; }
+        else if (raw a.eq("-fno-builtin")) { s.opt.no_builtin = true; }
+        else if (raw a.eq("-fpic") || raw a.eq("-fPIC")) { s.opt.pic = true; s.opt.pie = false; }
+        else if (raw a.eq("-fpie") || raw a.eq("-fPIE")) { s.opt.pic = true; s.opt.pie = true; }
+        else if (raw a.eq("-fno-pic") || raw a.eq("-fno-PIC") || raw a.eq("-fno-pie") || raw a.eq("-fno-PIE")) { s.opt.pic = false; s.opt.pie = false; }
+        else if (raw a.eq("-trigraphs")) { s.opt.trigraphs = true; }
+        else if (raw starts(a, "-W") || raw starts(a, "-f") || raw starts(a, "-m") || raw a.eq("-pedantic") || raw a.eq("-pipe")) { }      // nothing ncc does depends on it
+        else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `ncc_core doesn't know the option "&{a}"`); }
+        else if (job.input.len > 0i64) { drop complain(s, `one file at a time: "&{job.input}", and not "&{a}" too`); }
+        else { job.input = move(a); }
+    }
+    RootKind[3]:order = [ RootKind.Quote, RootKind.Angle, RootKind.System ];
+    for (int64:k in 0i64...3i64) { for (int64:j in 0i64...roots.count) { if (roots[j].kind == order[k]) { drop add_root(s, roots[j].path, roots[j].kind); } } }
+    pass NIL;
+};
+
+func:start = NIL(Session->:s, Job->:job) never fails {
+    drop fill_types(s);
+    drop fill_words(s);
+    drop fill_builtins(s);
+    drop define_special(s, "__LINE__", Special.Line);
+    drop define_special(s, "__FILE__", Special.File);
+    drop define_special(s, "__FILE_NAME__", Special.FileName);
+    drop define_special(s, "__BASE_FILE__", Special.BaseFile);
+    drop define_special(s, "__COUNTER__", Special.Counter);
+    drop define_special(s, "__DATE__", Special.Date);
+    drop define_special(s, "__TIME__", Special.Time);
+    drop define_special(s, "__INCLUDE_LEVEL__", Special.IncludeLevel);
+    drop read_setup(s, "<built-in>", raw predefined(s));
+    drop read_setup(s, "<command line>", job.setup);
+    drop fill_keywords(s);
+    drop fill_named_types(s);
+    pass NIL;
+};
+
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    s.opt.keep_pragmas = true;
-    drop fill_words(@s);
-    drop fill_keywords(@s);
-    drop define_special(@s, "__LINE__", Special.Line);
-    drop define_special(@s, "__FILE__", Special.File);
-    drop define_special(@s, "__COUNTER__", Special.Counter);
-    if (argv.len < 2i64) { exit EXIT_USAGE; }
-    string:path = string_from_bytes(argv[1i64].ptr, argv[1i64].len);
-    drop list_push(@s.roots, Root{ path: "/usr/lib/gcc/x86_64-linux-gnu/13/include", kind: RootKind.System });
-    drop list_push(@s.roots, Root{ path: "/usr/include/x86_64-linux-gnu", kind: RootKind.System });
-    drop list_push(@s.roots, Root{ path: "/usr/include", kind: RootKind.System });
-    FoundFile:f = raw find_header(@s, path, true, false);
-    if (!f.found) { drop fatal(@s, NO_LOC, SRC + 2i64, `"&{path}" can't be read`); }
-    else {
-        if (argv.len > 2i64) {
-            FoundFile:g = raw find_header(@s, string_from_bytes(argv[2i64].ptr, argv[2i64].len), true, false);
-            drop read_setup(@s, "<built-in>", g.content);
-        }
-        SymId:name = raw intern(@s, path);
-        drop start_main(@s, raw add_file(@s, name, name, f.content, -1i64, false, NO_LOC));
-        NioW:out = raw nio_stdout();
-        emit_preprocessed(@s, @out, false) ?! CannotWrite;
-        nio_end(@out) ?! CannotWrite;
+    Job:job = Job{ only_pp: false, only_check: false, marks: true, input: "", output: "", setup: "", before: raw list_init::<string>(2i64) };
+    drop read_options(@s, @job, argv);
+    if (!s.stopped && job.input.len == 0i64) {
+        nio_line(@s.err, USAGE) ?! CannotWrite;
+        nio_end(@s.err) ?! CannotWrite;
+        exit EXIT_USAGE;
     }
+    if (s.stopped) { nio_end(@s.err) ?! CannotWrite; exit EXIT_USAGE; }
+    drop start(@s, @job);
+    FoundFile:f = raw find_header(@s, job.input, true, false);
+    if (!f.found) {
+        drop fatal(@s, NO_LOC, SRC + 2i64, `"&{job.input}" can't be read`);
+        nio_end(@s.err) ?! CannotWrite;
+        exit EXIT_USAGE;
+    }
+    string:content = move(f.content);
+    if (job.before.count > 0i64) {
+        string:lines = "";
+        for (int64:i in 0i64...job.before.count) { lines = lines + `#include "&{job.before[i]}"` + "\n"; }
+        // They come first, and the file still starts at line 1.
+        content = lines + "#line 1\n" + content;
+    }
+    SymId:name = raw intern(@s, job.input);
+    s.opt.keep_pragmas = job.only_pp;
+    drop start_main(@s, raw add_file(@s, name, name, content, -1i64, false, NO_LOC));
+    NioW:out = raw nio_stdout();
+    if (job.only_pp) { emit_preprocessed(@s, @out, job.marks) ?! CannotWrite; }
+    else { drop translation_unit(@s); }
+    nio_end(@out) ?! CannotWrite;
     nio_end(@s.err) ?! CannotWrite;
     exit is (s.errors > 0i64) : EXIT_SOURCE : EXIT_OK;
 };
@@ -49,8 +188,8 @@ func:main = int32(cstring[]:argv) {
 func:failsafe = int32(Error:e) {
     pick (e) {
         (CannotWrite)        { exit EXIT_USAGE; },
-        // These two are dealt with where they come up.
-        (directives.NoFile, if_eval.BadCondition) { exit EXIT_DEFECT; },
+        // These are dealt with where they come up.
+        (directives.NoFile, if_eval.BadCondition, tokens.Syntax, builtins.BadArguments) { exit EXIT_DEFECT; },
         (IntOverflow)        { exit 3i32; },
         (OutOfBounds)        { exit 3i32; },
         (ShiftRange)         { exit 3i32; },

@@ -14,6 +14,9 @@ use "./c_tokens.npk".*;
 use "./source.npk".*;
 use "./words.npk".*;
 use "./builtin_list.npk".*;
+use "./c_types.npk".*;
+use "./c_ast.npk".*;
+use "./cir.npk".*;
 
 pub struct:Options = {
     int64:std;                  // 17 or 23
@@ -26,6 +29,12 @@ pub struct:Options = {
     bool:keep_pragmas;          // -E passes them on
     int64:max_errors;
     int64:max_steps;            // how many macros may be expanded
+    bool:pic;                   // the code can be put anywhere
+    bool:pie;                   // and it's for a program
+    bool:optimize;              // something after ncc will: only __OPTIMIZE__ tells
+    bool:wrapv;                 // signed arithmetic goes round
+    bool:debug;
+    bool:no_builtin;            // a function called memcpy can be anyone's
     string:date;                // what __DATE__ and __TIME__ say
     string:time;
 };
@@ -80,16 +89,83 @@ pub struct:Session = {
     // what #pragma pack says now, 0 for nothing
     int64:pack;
     List<int64>:pack_stack;
+
+    // the parser: the token it's at, and those it has looked at beyond that one
+    Token:tok;
+    List<Token>:ahead;          // the last is the next
+    int64:nest;                 // how deep the parser is
+    // types and declarations
+    List<TypeDesc>:types;
+    List<int64>:type_slots;     // the first type with each hash
+    List<QT>:params;
+    List<Record>:records;
+    List<Member>:members;
+    List<Decl>:decls;
+    List<Binding>:bindings;     // what to put back when a scope ends
+    int64:scope;                // how deep it is; 0 is the file's
+    // the tree of what's being read now
+    List<Expr>:exprs;
+    List<Stmt>:stmts;
+    List<Case>:cases;
+    List<Label>:labels;
+    List<Item>:items;
+    List<ExprId>:elist;         // arguments
+    List<AsmStmt>:asms;
+    List<AsmOperand>:asm_operands;
+    List<SymId>:asm_clobbers;
+    List<LabelId>:asm_labels;
+    // the function that's being read
+    DeclId:fun;
+    int64:fun_count;
+    int64:first_param;          // its parameters, in `pdecls`
+    int64:param_count;
+    int64:switches;             // the innermost switch, as a place in `stmts`
+    int64:loops;                // how many loops there are around this
+    int64:breaks;               // and how many things that `break` leaves
+    // declarators
+    List<DOp>:dops;
+    List<DeclId>:pdecls;
+    List<StmtId>:sizes;         // sizes of variable length that have to be worked out before what's being read
+    List<StmtId>:param_sizes;
+    // things that stay
+    List<uint8>:bytes;
+    List<StrLit>:strs;
+    List<Init>:inits;
+    List<Reloc>:relocs;
+    List<DeclId>:globals;       // everything with a place of its own in the output, in order
+    int64:unnamed;              // for making names
+    List<SymId>:file_asm;       // `asm("...");` outside of any function
+    List<Library>:library;      // the functions behind __builtin_memcpy and its like
+    TypeId:va_tag;              // what a va_list is one of
+
+    // code
+    Cir:cir;
+    List<Body>:bodies;
+    List<uint8>:code;           // the text of the functions in `bodies`
+    List<Ref>:refs;
 };
 
 pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
-        max_errors: 20i64, max_steps: 50000000i64, date: "Jan  1 1970", time: "00:00:00"
+        max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
+        wrapv: false, debug: false, no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
     };
 };
 
 pub fixed Token:NO_TOKEN = Token{ kind: Tok.Eof, flags: 0i64, sym: NO_SYM, at: 0i64, len: 0i64, loc: NO_LOC };
+
+// Empties what's kept for one external declaration.
+pub func:fresh_tree = NIL(Session->:s) never fails {
+    drop list_clear(@s.exprs); drop list_push(@s.exprs, BLANK_EXPR);
+    drop list_clear(@s.stmts); drop list_push(@s.stmts, BLANK_STMT);
+    drop list_clear(@s.cases); drop list_push(@s.cases, Case{ low: 0u128, high: 0u128, label: NO_LABEL, next: 0i64, loc: NO_LOC });
+    drop list_clear(@s.labels); drop list_push(@s.labels, Label{ name: NO_SYM, placed: false, taken: false, block: 0i64, scope: 0i64, loc: NO_LOC });
+    drop list_clear(@s.items); drop list_push(@s.items, Item{ offset: 0i64, ty: NO_QT, bit: 0i64, width: 0i64, e: NO_EXPR, next: 0i64 });
+    drop list_clear(@s.elist); drop list_clear(@s.dops); drop list_clear(@s.pdecls); drop list_clear(@s.sizes); drop list_clear(@s.param_sizes);
+    drop list_clear(@s.asms); drop list_clear(@s.asm_operands); drop list_clear(@s.asm_clobbers); drop list_clear(@s.asm_labels);
+    pass NIL;
+};
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
@@ -107,12 +183,26 @@ pub func:new_session = Session(move Options:opt) never fails {
         pool: raw list_init::<Token>(256i64), out: raw list_init::<Token>(256i64), args: raw list_init::<Arg>(32i64),
         has_unread: false, unread: NO_TOKEN, hold: 0i64, collecting: 0i64, carry: 0i64, depth: 0i64, steps: 0i64,
         outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64),
-        pack: 0i64, pack_stack: raw list_init::<int64>(4i64)
+        pack: 0i64, pack_stack: raw list_init::<int64>(4i64),
+        tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), nest: 0i64,
+        types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),
+        records: raw list_init::<Record>(64i64), members: raw list_init::<Member>(256i64), decls: raw list_init::<Decl>(1024i64),
+        bindings: raw list_init::<Binding>(64i64), scope: 0i64,
+        exprs: raw list_init::<Expr>(1024i64), stmts: raw list_init::<Stmt>(256i64), cases: raw list_init::<Case>(32i64),
+        labels: raw list_init::<Label>(32i64), items: raw list_init::<Item>(256i64), elist: raw list_init::<ExprId>(256i64),
+        asms: raw list_init::<AsmStmt>(4i64), asm_operands: raw list_init::<AsmOperand>(4i64), asm_clobbers: raw list_init::<SymId>(4i64),
+        asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, switches: 0i64, loops: 0i64, breaks: 0i64,
+        dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),
+        bytes: raw list_init::<uint8>(4096i64), strs: raw list_init::<StrLit>(64i64), inits: raw list_init::<Init>(64i64),
+        relocs: raw list_init::<Reloc>(64i64), globals: raw list_init::<DeclId>(256i64), unnamed: 0i64,
+        file_asm: raw list_init::<SymId>(4i64), library: raw list_init::<Library>(64i64), va_tag: NO_TYPE,
+        cir: raw new_cir(), bodies: raw list_init::<Body>(64i64),
+        code: raw list_init::<uint8>(65536i64), refs: raw list_init::<Ref>(256i64)
     };
     // Slot 0 of each table that a handle points into is nobody's.
     drop list_push(@s.text, 0u8);
     drop list_push(@s.syms, Symbol{
-        at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD });
+        at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL });
     drop list_push(@s.files, SourceFile{
         name: NO_SYM, path: NO_SYM, folder: NO_SYM, root: -1i64, at: 0i64, len: 0i64, first_line: 0i64, line_count: 0i64,
         guard: NO_SYM, once: false, system: false, has_notes: false, included_at: NO_LOC });
@@ -120,6 +210,17 @@ pub func:new_session = Session(move Options:opt) never fails {
         name: NO_SYM, is_function: false, variadic: false, gnu_rest: false, params: 0i64, first_param: 0i64, first: 0i64, count: 0i64,
         plain: true, active: false, special: Special.Ordinary, loc: NO_LOC });
     drop list_push(@s.exps, Expansion{ which: NO_MACRO, loc: NO_LOC });
+    drop list_push(@s.params, NO_QT);
+    drop list_push(@s.records, Record{
+        tag: NO_SYM, ty: NO_TYPE, is_union: false, is_enum: false, complete: false, packed: false, flexible: false, transparent: false,
+        first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC });
+    drop list_push(@s.members, Member{
+        name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64 });
+    drop list_push(@s.decls, BLANK_DECL);
+    drop list_push(@s.strs, StrLit{ at: 0i64, len: 0i64, width: 1i64, used: false });
+    drop list_push(@s.inits, Init{ at: 0i64, len: 0i64, first: 0i64, count: 0i64 });
+    drop list_push(@s.bodies, BLANK_BODY);
+    drop fresh_tree(@s);
     for (int64:i in 0i64...8192i64) { drop list_push(@s.sym_slots, 0i32); }
     pass s;
 };

@@ -2,6 +2,7 @@
 
 mod:c_types;
 
+use "./c_tokens.npk".*;
 use "./handles.npk".*;
 
 pub fixed int64:Q_CONST    = 1i64;
@@ -100,8 +101,11 @@ pub struct:Record = {
     bool:complete;
     bool:packed;
     bool:flexible;      // its last member is an array of no stated length
+    bool:transparent;   // a transparent_union: passed as its first member is
     int64:first;        // in the session's `members`
     int64:count;
+    int64:depth;        // of the scope it's in
+    Loc:loc;
 };
 
 pub func:is_integer_kind = bool(TKind:k) pure never fails {

@@ -20,6 +20,7 @@ pub struct:Symbol = {
     MacroId:macro_id;
     DeclId:decl;        // the innermost declaration of it as an ordinary name
     RecordId:tag;       // and as a tag
+    DeclId:shared;      // what the linker, or the rest of the file, knows by this name
 };
 
 pub struct:SourceFile = {

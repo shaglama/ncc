@@ -1,0 +1,283 @@
+// The typed tree: what the parser makes of a function, and what it's lowered from.
+//
+// The parser checks types as it reads, so every expression here has its type, and every
+// conversion that C does on its own is there as a Cast or a Load. An operator on two
+// constants is worked out when it's built: a constant expression is one that came out as
+// Int or Flt.
+//
+// Expressions and statements are kept for one external declaration at a time. Types,
+// records and declarations stay.
+
+mod:c_ast;
+
+use "./builtin_list.npk".*;
+use "./c_tokens.npk".*;
+use "./c_types.npk".*;
+use "./handles.npk".*;
+
+#[derive(Copy)]
+pub enum:EOp = {
+    Bad;                // it was wrong, which has been said
+    Int;                // `v`, for a pointer's type too
+    Flt;                // `v` is its bits
+    // things that have an address
+    Str;                // `n` is a StrId's
+    Var;                // `n` is a DeclId's
+    Fun;                // and here
+    Deref;              // what `a` points at
+    Member;             // `n` is a MemberId's, `a` the record, which can be a value
+    Compound;           // `n` is the variable's DeclId, `v` its first Item
+    // values
+    AddrOf;             // of `a`. An array or a function that became a pointer is one of these
+    Load;               // what's in `a`
+    Cast;               // `a`, as another type
+    Neg; BitNot; LogNot;
+    Mul; Div; Rem; Add; Sub; Shl; Shr; BitAnd; BitXor; BitOr;
+    Eq; Ne; Lt; Le; Gt; Ge;
+    PtrAdd;             // `a` + `b` * `n`: `b` is a long. `c` is the size when it isn't a constant
+    PtrDiff;            // (`a` - `b`) / `n`, or `c`
+    LogAnd; LogOr;
+    Cond;               // `a` ? `b` : `c`
+    Held;               // in the middle of a GNU `a ?: c`: the value that `a` had
+    Comma;
+    Assign;
+    AssignOp;           // `a` = `a` op2 `b`, worked out in the type `ty2`
+    PostOp;             // the same, and its value is the old one
+    Call;               // `a`, with `count` arguments from `n` in the session's `elist`
+    StmtExpr;           // `n` is a StmtId's, `a` its value, which can be none
+    BuiltinCall;        // `bi`, with arguments as a Call has
+    VaArg;              // the next argument of `a`
+    LabelAddr;          // `n` is a LabelId's
+};
+
+#[derive(Copy)]
+pub struct:Expr = {
+    EOp:op;
+    EOp:op2;
+    QT:ty;
+    bool:lval;
+    bool:paren;         // it was in parentheses
+    ExprId:a;
+    ExprId:b;
+    ExprId:c;
+    int64:n;
+    int64:count;
+    uint128:v;          // sign-extended when its type is signed
+    TypeId:ty2;
+    Builtin:bi;
+    int64:height;       // of the tree below it
+    Loc:loc;
+};
+
+pub fixed Expr:BLANK_EXPR = Expr{
+    op: EOp.Bad, op2: EOp.Bad, ty: QT{ t: T_BAD, q: 0i64 }, lval: false, paren: false, a: NO_EXPR, b: NO_EXPR, c: NO_EXPR, n: 0i64, count: 0i64,
+    v: 0u128, ty2: NO_TYPE, bi: Builtin.None, height: 1i64, loc: NO_LOC
+};
+
+#[derive(Copy)]
+pub enum:SOp = {
+    Empty;
+    Expr;               // `a`
+    Block;              // `s1` is the first of a chain
+    Local;              // `n` is a DeclId's: the variable starts here. `item` is its first Item
+    If;                 // `a`, `s1`, `s2`
+    While; DoWhile;     // `a`, `s1`
+    For;                // `s1`; `a`; `b`; `s2`
+    Switch;             // `a`, `s1`; `n` is its first Case, `label` its default
+    Labeled;            // `label`, then `s1`: a label, a case or a default
+    Goto;               // `label`
+    GotoValue;          // `a`
+    Break; Continue;
+    Return;             // `a`, or none
+    Asm;                // `n` is an AsmStmt's place
+    VlaSize;            // `n` is the DeclId that keeps the size, `a` the size
+};
+
+#[derive(Copy)]
+pub struct:Stmt = {
+    SOp:op;
+    ExprId:a;
+    ExprId:b;
+    StmtId:s1;
+    StmtId:s2;
+    StmtId:next;
+    int64:n;
+    int64:item;
+    LabelId:label;
+    Loc:loc;
+};
+
+pub fixed Stmt:BLANK_STMT = Stmt{
+    op: SOp.Empty, a: NO_EXPR, b: NO_EXPR, s1: NO_STMT, s2: NO_STMT, next: NO_STMT, n: 0i64, item: 0i64, label: NO_LABEL, loc: NO_LOC
+};
+
+// One value of a switch, or a range of them.
+#[derive(Copy)]
+pub struct:Case = { uint128:low; uint128:high; LabelId:label; int64:next; Loc:loc; };
+
+#[derive(Copy)]
+pub struct:Label = {
+    SymId:name;         // none for a case
+    bool:placed;
+    bool:taken;         // `&&name`
+    int64:block;        // its block, once lowering has made one
+    int64:scope;        // how many scopes with something to undo it's in
+    Loc:loc;            // where it was first named
+};
+
+// One piece of an initializer: `e` goes to `offset`. They're in the order they were
+// written, and a later one takes the place of an earlier one.
+#[derive(Copy)]
+pub struct:Item = {
+    int64:offset;
+    QT:ty;
+    int64:bit;          // of a bit-field
+    int64:width;        // and 0 for anything else
+    ExprId:e;
+    int64:next;
+};
+
+// A string literal, or `__func__`.
+#[derive(Copy)]
+pub struct:StrLit = {
+    int64:at;           // its bytes, in the session's `bytes`, with the 0 at the end
+    int64:len;
+    int64:width;        // of one element, in bytes
+    bool:used;
+};
+
+// --- declarations -----------------------------------------------------------------------------
+
+#[derive(Copy)]
+pub enum:DKind = { None; Var; Func; Typedef; EnumConst; };
+
+#[derive(Copy)]
+pub enum:Linkage = { None; Internal; External; };
+
+#[derive(Copy)]
+pub enum:Visibility = { Default; Hidden; Protected; Internal; };
+
+#[derive(Copy)]
+pub struct:Decl = {
+    DKind:kind;
+    SymId:name;
+    QT:ty;
+    Loc:loc;
+    int64:depth;        // of the scope it's in: 0 is the file's
+    Linkage:linkage;
+    bool:lasting;       // its storage is there for as long as the program runs
+    bool:defined;
+    bool:tentative;     // a file's variable with no initializer and no `extern`
+    bool:tls;
+    bool:param;
+    bool:is_register;
+    bool:is_inline;
+    bool:is_extern;     // `extern` was written, on one of its declarations
+    bool:only_inline;   // each of its declarations so far says `inline` and none says `extern`
+    bool:gnu_inline;
+    bool:old_style;     // a function whose parameters arrive as if nothing had been said of them
+    bool:noreturn;
+    bool:inline_always;
+    bool:inline_never;
+    bool:used;          // the attribute
+    bool:unused;
+    bool:weak;
+    bool:returns_twice;
+    bool:nocommon;
+    bool:needed;        // something that's written refers to it
+    bool:known;         // a constexpr: `v` is its value, or its bits
+    int64:ctor;         // a constructor's priority, or 0
+    int64:dtor;
+    Visibility:visibility;
+    int64:align;        // what was asked for, or 0
+    uint128:v;          // an enum constant's value
+    SymId:link_name;    // what the linker calls it
+    SymId:section;
+    SymId:alias;
+    DeclId:cleanup;     // the function to call at the end of its scope
+    // while its function is lowered
+    int64:slot;
+    int64:slot_of;      // the function that `slot` is about
+    // of a variable that lasts: what's in it
+    int64:init;         // a place in `inits`, or 0
+    int64:body;         // of a function: a place in `bodies`, or 0
+};
+
+pub fixed Decl:BLANK_DECL = Decl{
+    kind: DKind.None, name: NO_SYM, ty: NO_QT, loc: NO_LOC, depth: 0i64, linkage: Linkage.None, lasting: false, defined: false,
+    tentative: false, tls: false, param: false, is_register: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, old_style: false,
+    noreturn: false, inline_always: false, inline_never: false, used: false, unused: false, weak: false, returns_twice: false, nocommon: false,
+    needed: false, known: false, ctor: 0i64, dtor: 0i64, visibility: Visibility.Default, align: 0i64, v: 0u128, link_name: NO_SYM, section: NO_SYM,
+    alias: NO_SYM, cleanup: NO_DECL, slot: 0i64, slot_of: 0i64, init: 0i64, body: 0i64
+};
+
+// What a name meant before the scope that changed it.
+#[derive(Copy)]
+pub struct:Binding = { SymId:sym; bool:is_tag; int64:was; };
+
+// One step of a declarator, from the name outwards: `*(*f)(int)` is a pointer, a
+// function and another pointer.
+#[derive(Copy)]
+pub enum:DOpKind = { Pointer; Array; Function; };
+
+#[derive(Copy)]
+pub struct:DOp = {
+    DOpKind:kind;
+    int64:q;            // a pointer's qualifiers, or those in a parameter's brackets
+    int64:len;          // an array's, or UNKNOWN_LEN, or VLA_LEN: then it's `e`
+    ExprId:e;
+    Proto:proto;
+    int64:first;        // a function's parameters, in the session's `pdecls`
+    int64:count;
+    bool:names_only;    // `f(a, b)`, as before C had prototypes
+    int64:sizes;        // what the parameters' types need worked out: in `param_sizes`
+    int64:size_count;
+    Loc:loc;
+};
+
+// The bytes of a variable, and the addresses that go in them.
+#[derive(Copy)]
+pub struct:Init = {
+    int64:at;           // in `bytes`
+    int64:len;          // the rest is zeros
+    int64:first;        // in `relocs`
+    int64:count;
+};
+
+#[derive(Copy)]
+pub enum:Base = { Nothing; Decl; Str; Label; };
+
+#[derive(Copy)]
+pub struct:Reloc = {
+    int64:offset;
+    int64:size;         // 8, or 4 for the distance between two labels
+    Base:base;
+    int64:n;
+    int64:add;
+    int64:minus;        // a LabelId's, taken away
+    DeclId:fun;         // whose labels they are
+};
+
+// --- asm ------------------------------------------------------------------------------------------
+
+#[derive(Copy)]
+pub struct:AsmOperand = { SymId:name; int64:at; int64:len; ExprId:e; };     // its constraint, in the text
+
+#[derive(Copy)]
+pub struct:AsmStmt = {
+    int64:at;           // the template, in `bytes`
+    int64:len;
+    int64:first;        // in `asm_operands`: the outputs, then the inputs
+    int64:outs;
+    int64:ins;
+    int64:clobbers;     // in `asm_clobbers`
+    int64:clobber_count;
+    int64:labels;       // in `asm_labels`
+    int64:label_count;
+    bool:is_volatile;
+    bool:basic;         // no colons: `%` means itself
+};
+
+// A library function that __builtin_NAME stands for. In `kinds` is a letter for what it
+// returns and for each parameter: see parse/builtins.npk.
+pub struct:Library = { SymId:builtin; string:name; string:kinds; };
