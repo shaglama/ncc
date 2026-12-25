@@ -1,0 +1,107 @@
+// Reads lines of "kind number" and writes the number's bits in hexadecimal: kind is s, d,
+// e or q. "kind number op number" writes the result's, for + - * and /, and "kind number to
+// kind" the number's in another format. For tests/softfloat.py, which compares them all
+// with Clang's.
+
+mod:softfloat_bits;
+
+use "../../.nitpick/lib/nio.npk".*;
+use "../../src/sema/softfloat.npk".*;
+
+error:CannotWrite;
+
+func:put_hex = NIL(NioW->:out, uint128:v, int64:digits) {
+    int64:i = digits;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        int64:d = ((v >> ((i * 4i64) =>! uint128)) =>! int64) & 15i64;
+        pick (d) {
+            (0i64) { relay nio_put(out, "0"); }, (1i64) { relay nio_put(out, "1"); }, (2i64) { relay nio_put(out, "2"); },
+            (3i64) { relay nio_put(out, "3"); }, (4i64) { relay nio_put(out, "4"); }, (5i64) { relay nio_put(out, "5"); },
+            (6i64) { relay nio_put(out, "6"); }, (7i64) { relay nio_put(out, "7"); }, (8i64) { relay nio_put(out, "8"); },
+            (9i64) { relay nio_put(out, "9"); }, (10i64) { relay nio_put(out, "a"); }, (11i64) { relay nio_put(out, "b"); },
+            (12i64) { relay nio_put(out, "c"); }, (13i64) { relay nio_put(out, "d"); }, (14i64) { relay nio_put(out, "e"); },
+            (*) { relay nio_put(out, "f"); }        // 15
+        }
+    }
+    pass relay nio_put(out, "\n");
+};
+
+func:kind_of = FKind(uint8:c) never fails {
+    pick (c) {
+        (115u8) { pass FKind.Single; }, (100u8) { pass FKind.Double; }, (101u8) { pass FKind.Extended; }, (*) { pass FKind.Quad; }
+    }
+};
+
+func:run = NIL(NioW->:out, string:text) {
+    int64:i = 0i64;
+    while (i < text.len) decreases text.len - i {
+        int64:stop = i;
+        while (stop < text.len && text.ptr[stop] != 10u8) decreases text.len - stop { stop += 1i64; }
+        FKind:k = raw kind_of(text.ptr[i]);
+        // up to three more words
+        int64[4]:from = [];
+        int64[4]:len = [];
+        int64:words = 0i64;
+        int64:p = i + 1i64;
+        while (p < stop && words < 4i64) decreases stop - p {
+            if (text.ptr[p] == 32u8) { p += 1i64; continue; }
+            int64:q = p;
+            while (q < stop && text.ptr[q] != 32u8) decreases stop - q { q += 1i64; }
+            from[words] = p;
+            len[words] = q - p;
+            words += 1i64;
+            p = q;
+        }
+        fixed uint8[]:all = string_bytes(text);
+        Reading:a = raw read_real(all[from[0i64]...from[0i64] + len[0i64]]);
+        Real:r = raw round_real(a.value, k);
+        if (words == 3i64) {
+            uint8:op = text.ptr[from[1i64]];
+            if (op == 116u8) { k = raw kind_of(text.ptr[from[2i64]]); }
+            else {
+                Reading:b = raw read_real(all[from[2i64]...from[2i64] + len[2i64]]);
+                Real:y = raw round_real(b.value, k);
+                if (op == 43u8) { r = raw real_add(r, y); }
+                if (op == 45u8) { r = raw real_add(r, raw negated(y)); }
+                if (op == 42u8) { r = raw real_mul(r, y); }
+                if (op == 47u8) { r = raw real_div(r, y); }
+            }
+        }
+        relay put_hex(out, raw pack(r, k), raw float_bytes(k) * 2i64);
+        i = stop + 1i64;
+    }
+    pass NIL;
+};
+
+func:main = int32(cstring[]:_~argv) {
+    NioW:out = raw nio_stdout();
+    string:text = nio_stdin_text() ?! CannotWrite;
+    run(@out, text) ?! CannotWrite;
+    nio_end(@out) ?! CannotWrite;
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (CannotWrite)        { exit 2i32; },
+        (IntOverflow)        { exit 3i32; },
+        (OutOfBounds)        { exit 3i32; },
+        (ShiftRange)         { exit 3i32; },
+        (DivByZero)          { exit 3i32; },
+        (DivOverflow)        { exit 3i32; },
+        (RequiresViolated)   { exit 3i32; },
+        (EnsuresViolated)    { exit 3i32; },
+        (DecreasesViolated)  { exit 3i32; },
+        (HeapOom)            { exit 3i32; },
+        (HeapBadRequest)     { exit 3i32; },
+        (WildLeak)           { exit 3i32; },
+        (Unreachable)        { exit 3i32; },
+        (StackExhausted)     { exit 3i32; },
+        (MachineFault)       { exit 3i32; },
+        (LimitViolated)      { exit 3i32; },
+        (CastRange)          { exit 3i32; },
+        (*)                  { exit 3i32; }
+    }
+    exit 3i32;
+};

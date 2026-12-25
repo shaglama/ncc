@@ -1,0 +1,490 @@
+// Floating point in whole numbers: C's `float`, `double`, x87's `long double` and
+// binary128. No Nitpick float is used, so a constant comes out the same on every machine.
+//
+// A number is taken apart into a `Real`, worked with, and packed again. Everything is
+// rounded once, to the nearest, and to the even one of two that are as near.
+
+mod:softfloat;
+
+#[derive(Copy)]
+pub enum:FKind = { Single; Double; Extended; Quad; };
+
+#[derive(Copy)]
+pub enum:Class = { Zero; Finite; Infinite; Nan; };
+
+// (sig / 2^127) * 2^exp. A finite number's `sig` has its top bit set.
+#[derive(Copy)]
+pub struct:Real = {
+    Class:class;
+    bool:neg;
+    int64:exp;
+    uint128:sig;
+};
+
+func:top_bit = uint128() pure never fails { pass 1u128 << 127u128; };
+
+func:precision = int64(FKind:k) pure never fails {
+    pick (k) {
+        (FKind.Single) { pass 24i64; }, (FKind.Double) { pass 53i64; }, (FKind.Extended) { pass 64i64; }, (FKind.Quad) { pass 113i64; }
+    }
+};
+
+func:max_exp = int64(FKind:k) pure never fails {
+    pick (k) {
+        (FKind.Single) { pass 127i64; }, (FKind.Double) { pass 1023i64; }, (FKind.Extended, FKind.Quad) { pass 16383i64; }
+    }
+};
+
+pub func:float_bytes = int64(FKind:k) pure never fails {
+    pick (k) {
+        (FKind.Single) { pass 4i64; }, (FKind.Double) { pass 8i64; }, (FKind.Extended) { pass 10i64; }, (FKind.Quad) { pass 16i64; }
+    }
+};
+
+pub func:real_zero = Real(bool:neg) pure never fails { pass Real{ class: Class.Zero, neg: neg, exp: 0i64, sig: 0u128 }; };
+pub func:real_infinity = Real(bool:neg) pure never fails { pass Real{ class: Class.Infinite, neg: neg, exp: 0i64, sig: 0u128 }; };
+pub func:real_nan = Real() pure never fails { pass Real{ class: Class.Nan, neg: false, exp: 0i64, sig: 3u128 << 126u128 }; };
+
+func:length128 = int64(uint128:v) pure never fails {
+    int64:n = 0i64;
+    uint128:x = v;
+    int64:step = 64i64;
+    while (step > 0i64) decreases step {
+        uint128:by = step =>! uint128;
+        if ((x >> by) != 0u128) { n += step; x = x >> by; }
+        step = step / 2i64;
+    }
+    pass is (v == 0u128) : 0i64 : n + 1i64;
+};
+
+func:length256 = int64(uint256:v) pure never fails {
+    uint128:high = (v >> 128u256) =>! uint128;
+    if (high != 0u128) { pass 128i64 + raw length128(high); }
+    pass raw length128(v =>! uint128);
+};
+
+// `v` * 2^exp, with `more` when there was something below its last bit.
+func:from256 = Real(bool:neg, uint256:v, int64:exp, bool:more) pure never fails {
+    int64:n = raw length256(v);
+    if (n == 0i64) { pass raw real_zero(neg); }
+    uint128:sig = 0u128;
+    bool:lost = more;
+    if (n <= 128i64) { sig = (v =>! uint128) << ((128i64 - n) =>! uint128); }
+    else {
+        uint256:by = (n - 128i64) =>! uint256;
+        sig = (v >> by) =>! uint128;
+        if (((v >> by) << by) != v) { lost = true; }
+    }
+    // What was lost only matters to rounding, for which the last bit is as good.
+    if (lost) { sig = sig | 1u128; }
+    pass Real{ class: Class.Finite, neg: neg, exp: exp + n - 1i64, sig: sig };
+};
+
+// --- in and out ------------------------------------------------------------------------------------------
+
+struct:Rounded = { uint128:sig; bool:up; };
+
+// The top `keep` bits of `sig`, rounded. `up` when that made it one bit longer.
+func:round_to = Rounded(uint128:sig, int64:keep) pure never fails {
+    if (keep < 0i64) { pass Rounded{ sig: 0u128, up: false }; }
+    if (keep == 0i64) { pass Rounded{ sig: is (sig > raw top_bit()) : 1u128 : 0u128, up: false }; }
+    uint128:by = (128i64 - keep) =>! uint128;
+    uint128:kept = sig >> by;
+    uint128:rest = sig - (kept << by);
+    uint128:half = 1u128 << (by - 1u128);
+    if (rest > half || rest == half && (kept & 1u128) == 1u128) { kept += 1u128; }
+    pass Rounded{ sig: kept, up: (kept >> (keep =>! uint128)) != 0u128 };
+};
+
+// Its bits, as the format has them, from the lowest up.
+pub func:pack = uint128(Real:r, FKind:k) pure never fails {
+    int64:p = raw precision(k);
+    int64:most = raw max_exp(k);
+    uint128:field = 0u128;              // the exponent's
+    uint128:sig = 0u128;                // with its first bit, at p - 1
+    pick (r.class) {
+        (Class.Zero) { },
+        (Class.Infinite) { field = (2i64 * most + 1i64) =>! uint128; sig = 1u128 << ((p - 1i64) =>! uint128); },
+        (Class.Nan) { field = (2i64 * most + 1i64) =>! uint128; sig = r.sig >> ((128i64 - p) =>! uint128); },
+        (Class.Finite) {
+            // Below the smallest exponent there are fewer bits.
+            int64:keep = is (r.exp < 1i64 - most) : p - (1i64 - most - r.exp) : p;
+            Rounded:d = raw round_to(r.sig, keep);
+            sig = d.sig;
+            int64:exp = r.exp;
+            if (keep < p) { field = is ((sig >> ((p - 1i64) =>! uint128)) != 0u128) : 1u128 : 0u128; }
+            else {
+                if (d.up) { sig = sig >> 1u128; exp += 1i64; }
+                if (exp > most) { field = (2i64 * most + 1i64) =>! uint128; sig = 1u128 << ((p - 1i64) =>! uint128); }
+                else { field = (exp + most) =>! uint128; }
+            }
+        }
+    }
+    uint128:sign = is (r.neg) : 1u128 : 0u128;
+    if (k == FKind.Extended) { pass (sign << 79u128) | (field << 64u128) | sig; }
+    uint128:low = (p - 1i64) =>! uint128;
+    sig = sig & ((1u128 << low) - 1u128);
+    int64:total = raw float_bytes(k) * 8i64;
+    pass (sign << ((total - 1i64) =>! uint128)) | (field << low) | sig;
+};
+
+pub func:unpack = Real(uint128:bits, FKind:k) pure never fails {
+    int64:p = raw precision(k);
+    int64:most = raw max_exp(k);
+    int64:total = raw float_bytes(k) * 8i64;
+    bool:neg = ((bits >> ((total - 1i64) =>! uint128)) & 1u128) == 1u128;
+    int64:low = is (k == FKind.Extended) : 64i64 : p - 1i64;
+    int64:field = ((bits >> (low =>! uint128)) =>! int64) & (2i64 * most + 1i64);
+    uint128:sig = bits & ((1u128 << (low =>! uint128)) - 1u128);
+    if (k != FKind.Extended && field != 0i64) { sig = sig | (1u128 << (low =>! uint128)); }
+    if (field == 2i64 * most + 1i64) {
+        if ((sig & ((1u128 << ((p - 1i64) =>! uint128)) - 1u128)) == 0u128) { pass raw real_infinity(neg); }
+        pass Real{ class: Class.Nan, neg: neg, exp: 0i64, sig: sig << ((128i64 - p) =>! uint128) };
+    }
+    if (field == 0i64) { field = 1i64; }
+    pass raw from256(neg, sig => uint256, field - most - (p - 1i64), false);
+};
+
+pub func:round_real = Real(Real:r, FKind:k) pure never fails { pass raw unpack(raw pack(r, k), k); };
+
+pub func:from_integer = Real(uint128:v, bool:neg) pure never fails { pass raw from256(neg, v => uint256, 0i64, false); };
+
+// The whole part, as the low bits of a number that may be negative. `fits` when it's in 128 bits.
+pub struct:Whole = { uint128:value; bool:fits; };
+
+pub func:to_integer = Whole(Real:r) pure never fails {
+    pick (r.class) {
+        (Class.Zero) { pass Whole{ value: 0u128, fits: true }; },
+        (Class.Infinite, Class.Nan) { pass Whole{ value: 0u128, fits: false }; },
+        (Class.Finite) { }
+    }
+    if (r.exp < 0i64) { pass Whole{ value: 0u128, fits: true }; }
+    if (r.exp > 127i64) { pass Whole{ value: 0u128, fits: false }; }
+    uint128:v = r.sig >> ((127i64 - r.exp) =>! uint128);
+    pass Whole{ value: is (r.neg) : 0u128 -% v : v, fits: true };
+};
+
+// --- arithmetic ---------------------------------------------------------------------------------------------
+//
+// Results are exact but for their last bit, which says that something was lost. That's
+// enough to round them once more, to 113 bits or fewer.
+
+pub func:negated = Real(Real:a) pure never fails {
+    Real:r = a;
+    r.neg = !a.neg;
+    pass r;
+};
+
+pub func:real_add = Real(Real:a, Real:b) pure never fails {
+    if (a.class == Class.Nan) { pass a; }
+    if (b.class == Class.Nan) { pass b; }
+    if (a.class == Class.Infinite) {
+        if (b.class == Class.Infinite && a.neg != b.neg) { pass raw real_nan(); }
+        pass a;
+    }
+    if (b.class == Class.Infinite) { pass b; }
+    if (a.class == Class.Zero && b.class == Class.Zero) { pass raw real_zero(a.neg && b.neg); }
+    if (a.class == Class.Zero) { pass b; }
+    if (b.class == Class.Zero) { pass a; }
+    Real:x = a;
+    Real:y = b;
+    if (b.exp > a.exp || b.exp == a.exp && b.sig > a.sig) { x = b; y = a; }
+    int64:apart = x.exp - y.exp;
+    // The larger one's first bit goes at 254, which leaves 127 below it for the other's.
+    uint256:big = (x.sig => uint256) << 127u256;
+    uint256:small = 0u256;
+    bool:more = false;
+    if (apart > 250i64) { more = true; }
+    else {
+        uint256:whole = (y.sig => uint256) << 127u256;
+        uint256:by = apart =>! uint256;
+        small = whole >> by;
+        more = (small << by) != whole;
+    }
+    if (x.neg == y.neg) { pass raw from256(x.neg, big + small, x.exp - 254i64, more); }
+    uint256:left = big - small;
+    // A little less than that, which the last bit then stands for.
+    if (more) { left -= 1u256; }
+    if (left == 0u256) { pass raw real_zero(false); }
+    pass raw from256(x.neg, left, x.exp - 254i64, more);
+};
+
+pub func:real_mul = Real(Real:a, Real:b) pure never fails {
+    bool:neg = a.neg != b.neg;
+    if (a.class == Class.Nan) { pass a; }
+    if (b.class == Class.Nan) { pass b; }
+    bool:zero = a.class == Class.Zero || b.class == Class.Zero;
+    if (a.class == Class.Infinite || b.class == Class.Infinite) { pass is (zero) : raw real_nan() : raw real_infinity(neg); }
+    if (zero) { pass raw real_zero(neg); }
+    pass raw from256(neg, (a.sig => uint256) * (b.sig => uint256), a.exp + b.exp - 254i64, false);
+};
+
+pub func:real_div = Real(Real:a, Real:b) pure never fails {
+    bool:neg = a.neg != b.neg;
+    if (a.class == Class.Nan) { pass a; }
+    if (b.class == Class.Nan) { pass b; }
+    if (a.class == Class.Infinite) { pass is (b.class == Class.Infinite) : raw real_nan() : raw real_infinity(neg); }
+    if (b.class == Class.Infinite) { pass raw real_zero(neg); }
+    if (b.class == Class.Zero) { pass is (a.class == Class.Zero) : raw real_nan() : raw real_infinity(neg); }
+    if (a.class == Class.Zero) { pass raw real_zero(neg); }
+    uint256:over = (a.sig => uint256) << 128u256;
+    uint256:under = b.sig => uint256;
+    pass raw from256(neg, over / under, a.exp - b.exp - 128i64, over % under != 0u256);
+};
+
+#[derive(Copy)]
+pub enum:Compared = { Less; Same; Greater; Unordered; };
+
+pub func:real_compare = Compared(Real:a, Real:b) pure never fails {
+    if (a.class == Class.Nan || b.class == Class.Nan) { pass Compared.Unordered; }
+    if (a.class == Class.Zero && b.class == Class.Zero) { pass Compared.Same; }
+    if (a.class == Class.Zero) { pass is (b.neg) : Compared.Greater : Compared.Less; }
+    if (b.class == Class.Zero) { pass is (a.neg) : Compared.Less : Compared.Greater; }
+    if (a.neg != b.neg) { pass is (a.neg) : Compared.Less : Compared.Greater; }
+    bool:larger = false;                // in size, without the sign
+    if (a.class == Class.Infinite || b.class == Class.Infinite) {
+        if (a.class == b.class) { pass Compared.Same; }
+        larger = a.class == Class.Infinite;
+    }
+    else {
+        if (a.exp == b.exp && a.sig == b.sig) { pass Compared.Same; }
+        larger = a.exp > b.exp || a.exp == b.exp && a.sig > b.sig;
+    }
+    pass is (larger != a.neg) : Compared.Greater : Compared.Less;
+};
+
+// --- numbers of any length, for reading decimals -------------------------------------------------------------------
+//
+// Lists of 32 bits each, the lowest first, with no zeros at the top.
+
+func:big_from = List<uint32>(uint64:v) never fails {
+    List<uint32>:n = raw list_init::<uint32>(4i64);
+    if (v != 0u64) { drop list_push(@n, v =>! uint32); }
+    if ((v >> 32u64) != 0u64) { drop list_push(@n, (v >> 32u64) =>! uint32); }
+    pass n;
+};
+
+// n = n * by + plus
+func:big_step = NIL(List<uint32>->:n, uint32:by, uint32:plus) never fails {
+    uint64:carry = plus => uint64;
+    for (int64:i in 0i64...n.count) {
+        uint64:v = ((<-n)[i] => uint64) * (by => uint64) + carry;
+        (<-n)[i] = v =>! uint32;
+        carry = v >> 32u64;
+    }
+    if (carry != 0u64) { drop list_push(n, carry =>! uint32); }
+    pass NIL;
+};
+
+func:big_times_power = NIL(List<uint32>->:n, int64:tens) never fails {
+    int64:left = tens;
+    while (left >= 9i64) decreases left { drop big_step(n, 1000000000u32, 0u32); left -= 9i64; }
+    while (left > 0i64) decreases left { drop big_step(n, 10u32, 0u32); left -= 1i64; }
+    pass NIL;
+};
+
+func:big_length = int64(List<uint32>->:n) never fails {
+    if (n.count == 0i64) { pass 0i64; }
+    pass (n.count - 1i64) * 32i64 + raw length128((<-n)[n.count - 1i64] => uint128);
+};
+
+func:big_shifted = List<uint32>(List<uint32>->:n, int64:by) never fails {
+    List<uint32>:r = raw list_init::<uint32>(n.count + by / 32i64 + 2i64);
+    for (int64:i in 0i64...by / 32i64) { drop list_push(@r, 0u32); }
+    uint64:bits = (by % 32i64) =>! uint64;
+    uint64:carry = 0u64;
+    for (int64:i in 0i64...n.count) {
+        uint64:v = (((<-n)[i] => uint64) << bits) | carry;
+        drop list_push(@r, v =>! uint32);
+        carry = v >> 32u64;
+    }
+    if (carry != 0u64) { drop list_push(@r, carry =>! uint32); }
+    pass r;
+};
+
+// Its top 256 bits or fewer: the number is about `top` * 2^low.
+struct:Top = { uint256:top; int64:low; bool:more; };
+
+func:big_top = Top(List<uint32>->:n) never fails {
+    uint256:v = 0u256;
+    int64:from = is (n.count > 8i64) : n.count - 8i64 : 0i64;
+    int64:i = n.count;
+    while (i > from) decreases i { i -= 1i64; v = (v << 32u256) | ((<-n)[i] => uint256); }
+    bool:more = false;
+    for (int64:j in 0i64...from) { if ((<-n)[j] != 0u32) { more = true; } }
+    pass Top{ top: v, low: from * 32i64, more: more };
+};
+
+// Long division, for a quotient of a few digits: Knuth's algorithm D. `d` has its top
+// bit set and two digits or more, and `n` is as long as `d` or longer.
+func:big_divide = Top(List<uint32>->:n, List<uint32>->:d) never fails {
+    int64:m = d.count;
+    drop list_push(n, 0u32);
+    uint256:q = 0u256;
+    uint64:first = (<-d)[m - 1i64] => uint64;
+    uint64:second = (<-d)[m - 2i64] => uint64;
+    int64:j = n.count - m;
+    while (j > 0i64) decreases j {
+        j -= 1i64;
+        uint64:two = (((<-n)[j + m] => uint64) << 32u64) | ((<-n)[j + m - 1i64] => uint64);
+        uint64:guess = two / first;
+        uint64:rest = two % first;
+        while (guess > 4294967295u64 || guess * second > ((rest << 32u64) | ((<-n)[j + m - 2i64] => uint64))) unbounded {     // twice at most
+            guess -= 1u64;
+            rest += first;
+            if (rest > 4294967295u64) { break; }
+        }
+        uint64:carry = 0u64;
+        int64:borrow = 0i64;
+        for (int64:i in 0i64...m) {
+            uint64:v = guess * ((<-d)[i] => uint64) + carry;
+            carry = v >> 32u64;
+            int64:left = ((<-n)[i + j] => int64) - ((v & 4294967295u64) =>! int64) - borrow;
+            (<-n)[i + j] = left =>! uint32;
+            borrow = is (left < 0i64) : 1i64 : 0i64;
+        }
+        int64:left = ((<-n)[j + m] => int64) - (carry =>! int64) - borrow;
+        (<-n)[j + m] = left =>! uint32;
+        if (left < 0i64) {
+            // One too many: put it back.
+            guess -= 1u64;
+            carry = 0u64;
+            for (int64:i in 0i64...m) {
+                uint64:v = ((<-n)[i + j] => uint64) + ((<-d)[i] => uint64) + carry;
+                (<-n)[i + j] = v =>! uint32;
+                carry = v >> 32u64;
+            }
+            (<-n)[j + m] = (<-n)[j + m] +% (carry =>! uint32);
+        }
+        q = (q << 32u256) | (guess => uint256);
+    }
+    bool:more = false;
+    for (int64:i in 0i64...n.count) { if ((<-n)[i] != 0u32) { more = true; } }
+    pass Top{ top: q, low: 0i64, more: more };
+};
+
+// --- reading --------------------------------------------------------------------------------------------------------------
+
+pub struct:Reading = { bool:fine; Real:value; int64:used; };
+
+func:digit_of = int64(uint8:c) pure never fails {
+    if (c >= 48u8 && c <= 57u8) { pass (c - 48u8) => int64; }
+    if (c >= 97u8 && c <= 102u8) { pass (c - 87u8) => int64; }
+    if (c >= 65u8 && c <= 70u8) { pass (c - 55u8) => int64; }
+    pass 99i64;
+};
+
+// D * 10^tens
+func:decimal = Real(List<uint32>->:d, int64:tens) never fails {
+    if (d.count == 0i64) { pass raw real_zero(false); }
+    // Few digits and a small power: 256 bits are enough.
+    if (d.count <= 4i64 && tens >= -27i64 && tens <= 27i64) {
+        uint256:n = (raw big_top(d)).top;
+        uint256:power = 1u256;
+        int64:times = is (tens < 0i64) : 0i64 - tens : tens;
+        for (int64:i in 0i64...times) { power = power * 10u256; }
+        if (tens >= 0i64) { pass raw from256(false, n * power, 0i64, false); }
+        int64:by = 255i64 - raw length256(n);
+        n = n << (by =>! uint256);
+        pass raw from256(false, n / power, 0i64 - by, n % power != 0u256);
+    }
+    if (tens >= 0i64) {
+        drop big_times_power(d, tens);
+        Top:t = raw big_top(d);
+        pass raw from256(false, t.top, t.low, t.more);
+    }
+    List<uint32>:under = raw big_from(1u64);
+    drop big_times_power(@under, 0i64 - tens);
+    // The divisor's top bit has to be set, in the second digit or a later one, and the
+    // quotient to have at least 128 bits.
+    int64:up = (32i64 - raw big_length(@under) % 32i64) % 32i64;
+    if (under.count == 1i64) { up += 32i64; }
+    int64:by = up + 160i64 + raw big_length(@under) - raw big_length(d);
+    if (by < up) { by = up; }
+    List<uint32>:n = raw big_shifted(d, by);
+    List<uint32>:m = raw big_shifted(@under, up);
+    // The quotient has to fit in 256 bits: a number of very many digits loses its last.
+    bool:cut = false;
+    if (raw big_length(@n) - raw big_length(@m) > 220i64) {
+        int64:drop_digits = (raw big_length(@n) - raw big_length(@m) - 220i64) / 32i64 + 1i64;
+        List<uint32>:shorter = raw list_init::<uint32>(n.count);
+        for (int64:i in 0i64...n.count) {
+            if (i >= drop_digits) { drop list_push(@shorter, n[i]); }
+            else if (n[i] != 0u32) { cut = true; }
+        }
+        n = move(shorter);
+        by -= drop_digits * 32i64;
+    }
+    Top:q = raw big_divide(@n, @m);
+    pass raw from256(false, q.top, up - by, q.more || cut);
+};
+
+fixed int64:FAR = 100000i64;            // further than any exponent that matters
+
+// The number written in `t`, as far as it goes. The suffix is left for the caller.
+pub func:read_real = Reading(fixed uint8[]:t) never fails {
+    bool:hex = t.len > 1i64 && t[0i64] == 48u8 && (t[1i64] == 120u8 || t[1i64] == 88u8);
+    int64:base = is (hex) : 16i64 : 10i64;
+    int64:i = is (hex) : 2i64 : 0i64;
+    int64:scale = 0i64;                 // how many digits came after the point
+    bool:point = false;
+    bool:seen = false;
+    List<uint32>:d = raw list_init::<uint32>(8i64);
+    uint256:h = 0u256;                  // of a hexadecimal number
+    bool:more = false;
+    uint32:group = 0u32;                // nine decimal digits go in at once
+    uint32:group_size = 1u32;
+    int64:count = 0i64;                 // of digits that count
+    while (i < t.len) decreases t.len - i {
+        uint8:c = t[i];
+        if (c == 46u8 && !point) { point = true; i += 1i64; continue; }
+        if (c == 39u8 && seen) { i += 1i64; continue; }
+        int64:v = raw digit_of(c);
+        if (v >= base) { break; }
+        seen = true;
+        i += 1i64;
+        if (hex) {
+            if ((h >> 240u256) != 0u256) { if (v != 0i64) { more = true; } if (!point) { scale -= 1i64; } }
+            else { h = (h << 4u256) | (v =>! uint256); if (point) { scale += 1i64; } }
+            continue;
+        }
+        if (count > 0i64 || v != 0i64) { count += 1i64; }
+        if (count > 12000i64) { if (v != 0i64) { more = true; } if (!point) { scale -= 1i64; } continue; }
+        if (point) { scale += 1i64; }
+        group = group * 10u32 + (v =>! uint32);
+        group_size = group_size * 10u32;
+        if (group_size == 1000000000u32) { drop big_step(@d, group_size, group); group = 0u32; group_size = 1u32; }
+    }
+    if (group_size > 1u32) { drop big_step(@d, group_size, group); }
+    // Digits were left out, more than any format can tell apart: a last one stands for them.
+    if (more && !hex) { drop big_step(@d, 10u32, 1u32); scale += 1i64; }
+    int64:exp = 0i64;
+    bool:has_exp = false;
+    if (i < t.len) {
+        uint8:e = t[i];
+        if (is (hex) : e == 112u8 || e == 80u8 : e == 101u8 || e == 69u8) {
+            int64:j = i + 1i64;
+            bool:minus = j < t.len && t[j] == 45u8;
+            if (j < t.len && (t[j] == 45u8 || t[j] == 43u8)) { j += 1i64; }
+            while (j < t.len && (t[j] >= 48u8 && t[j] <= 57u8 || t[j] == 39u8 && has_exp)) decreases t.len - j {
+                if (t[j] != 39u8 && exp < FAR) { exp = exp * 10i64 + ((t[j] - 48u8) => int64); }
+                has_exp = true;
+                j += 1i64;
+            }
+            if (minus) { exp = 0i64 - exp; }
+            if (has_exp) { i = j; }
+        }
+    }
+    bool:fine = seen && (hex && has_exp || !hex && (has_exp || point));
+    if (hex) { pass Reading{ fine: fine, value: raw from256(false, h, exp - scale * 4i64, more), used: i }; }
+    int64:tens = exp - scale;
+    Real:r = raw real_zero(false);
+    if (d.count > 0i64) {
+        // Where the first digit is says whether it's far too large or far too small.
+        int64:size = tens + (is (count > 12000i64) : 12000i64 : count);
+        if (size > 5000i64) { r = Real{ class: Class.Finite, neg: false, exp: FAR, sig: raw top_bit() }; }
+        else if (size < -5100i64) { r = Real{ class: Class.Finite, neg: false, exp: 0i64 - FAR, sig: raw top_bit() }; }
+        else { r = raw decimal(@d, tens); }
+    }
+    pass Reading{ fine: fine, value: r, used: i };
+};
