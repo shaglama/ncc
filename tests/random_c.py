@@ -66,7 +66,7 @@ class Gen:
         r = self.r
         name, bits, signed = t
         if signed is None:
-            return r.choice(["0", "1", "(-1)", "0.5", "(-2.25)", "3.75", "1024", "1e10", "1e-3", "0x1.8p3", ".125"])
+            return r.choice(["0.0", "1.0", "(-1.0)", "0.5", "(-2.25)", "3.75", "1024.0", "1e10", "1e-3", "0x1.8p3", ".125"])
         k = r.random()
         if k < 0.5:
             v = r.randint(-9, 20)
@@ -85,8 +85,9 @@ class Gen:
         elif not signed and r.random() < 0.4:
             text += "U"
         if r.random() < 0.05:
-            return "'%s'" % r.choice(["a", "Z", "0", "\\n", "\\0", "\\x7f", "\\\\"])
-        if bits > 32 and text[-1] not in "LU" or bits == 128:
+            text = "'%s'" % r.choice(["a", "Z", "0", "\\n", "\\0", "\\x7f", "\\\\"])
+            return "((%s)%s)" % (name, text) if bits > 32 or bits == 32 and not signed else text
+        if bits > 32 and "L" not in text or bits == 128 or bits >= 32 and not signed and "U" not in text:
             text = "(%s)%s" % (name, text)
         return "(%s)" % text if text[0] in "-(" else text
 
