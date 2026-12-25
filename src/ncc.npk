@@ -74,6 +74,7 @@ struct:Work = {
     string:language;                // -x
     List<string>:core;              // options for ncc_core
     List<string>:files;
+    List<string>:kinds;             // what -x said of each, or nothing
     List<string>:link;              // files, -l and -L, in the order they were given
     // the machine
     List<string>:env;
@@ -144,11 +145,16 @@ func:next_word = string(cstring[]:argv, int64->:i, string:option) {
     pass t;
 };
 
-func:language_of = string(Work->:w, string:path) never fails {
+// What a file is: c, i, S, s, ll, bc, or something for the linker.
+func:language_of = string(string:path, string:said) never fails {
+    if (raw said.eq("c")) { pass "c"; }
+    if (raw said.eq("cpp-output")) { pass "i"; }
+    if (raw said.eq("assembler")) { pass "s"; }
+    if (raw said.eq("assembler-with-cpp")) { pass "S"; }
     if (raw stops(path, ".c") || raw stops(path, ".i") || raw stops(path, ".S") || raw stops(path, ".s") || raw stops(path, ".ll") || raw stops(path, ".bc")) {
         pass raw part(path, (raw last_of(path, 46u8)) + 1i64, path.len);
     }
-    pass is (w.language.len > 0i64) : w.language + "" : "link";
+    pass "link";
 };
 
 func:read_words = NIL(Work->:w, cstring[]:argv) {
@@ -156,7 +162,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
     while (i < argv.len) unbounded {                        // each turn reads a word
         string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
         i += 1i64;
-        if (!(raw starts(a, "-")) || raw a.eq("-")) { drop list_push(@w.files, a + ""); drop list_push(@w.link, move(a)); continue; }
+        if (!(raw starts(a, "-")) || raw a.eq("-")) { drop list_push(@w.files, a + ""); drop list_push(@w.kinds, w.language + ""); drop list_push(@w.link, move(a)); continue; }
         if (raw a.eq("-c")) { w.stage = Stage.Object; }
         else if (raw a.eq("-S")) { w.stage = Stage.Assembly; }
         else if (raw a.eq("-E")) { w.stage = Stage.Preprocess; drop list_push(@w.core, move(a)); }
@@ -166,6 +172,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("-o")) { w.output = relay next_word(argv, @i, a); }
         else if (raw starts(a, "-o")) { w.output = raw part(a, 2i64, a.len); }
         else if (raw a.eq("-x")) { w.language = relay next_word(argv, @i, a); }
+        else if (raw starts(a, "-x")) { w.language = raw part(a, 2i64, a.len); }
         else if (raw a.eq("--keep")) { w.keep = relay next_word(argv, @i, a); }
         else if (raw a.eq("-shared")) { w.shared = true; }
         else if (raw a.eq("-static")) { w.is_static = true; w.pie = false; }
@@ -308,8 +315,8 @@ func:result_name = string(Work->:w, string:path, string:ending) never fails {
 };
 
 // One file as far as it has to go. The answer is what to link.
-async func:compile = string(Work->:w, string:path) {
-    string:kind = raw language_of(w, path);
+async func:compile = string(Work->:w, string:path, string:said) {
+    string:kind = raw language_of(path, said);
     if (raw kind.eq("link")) { pass path + ""; }
     if (w.stage == Stage.Preprocess || w.stage == Stage.Check) {
         if (!(raw kind.eq("c") || raw kind.eq("i") || raw kind.eq("S"))) { pass ""; }
@@ -459,7 +466,7 @@ async func:all_of_it = NIL(Work->:w) {
     bool:fine = true;
     for (int64:i in 0i64...w.files.count) {
         // The mistakes in every file, and not only in the first that has one.
-        Result<string>:r = await compile(w, w.files[i]);
+        Result<string>:r = await compile(w, w.files[i], w.kinds[i]);
         if (r.is_error) { fine = false; drop list_push(@made, ""); } else { drop list_push(@made, move(r.value)); }
     }
     if (!fine) { fail Failed; }
@@ -470,7 +477,7 @@ async func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

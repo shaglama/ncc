@@ -1,0 +1,12 @@
+create table t(a integer primary key, b text, c real);
+with recursive n(i) as (select 1 union all select i+1 from n where i<200000) insert into t select i, printf('%05d-%s', (i*7919)%100003, hex(i*i)), i/7.0 from n;
+create index tb on t(b);
+select count(*), sum(a), round(avg(c),6), min(b), max(b) from t;
+select substr(b,1,2) k, count(*), round(sum(c),3) from t group by k order by k limit 5;
+update t set c=c*2 where a%3=0; delete from t where a%5=0;
+select count(*), round(total(c),4), group_concat(a) from (select * from t order by b limit 10);
+create virtual table f using fts5(x); insert into f select b||' word'||(a%50) from t limit 5000; select count(*) from f where f match 'word7';
+select json_extract('{"a":[1,2,{"b":3.5}]}','$.a[2].b'), sqrt(2), 9223372036854775807+0, 1e308*10, abs(-9.75), upper('abc'), strftime('%Y-%m-%d',1e9,'unixepoch');
+pragma integrity_check;
+create virtual table r using rtree(id,x1,x2); insert into r select a, a, a+1.5 from t limit 3000; select count(*) from r where x1>100 and x2<900;
+select sum(x) over (order by x rows 3 preceding) from (select a%17 x from t limit 6);

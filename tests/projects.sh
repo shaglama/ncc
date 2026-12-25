@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build real programs with ncc and run their own tests.
 #
-#     tests/projects.sh [NAME...]        qoi xxhash lz4 lua, or all of them
+#     tests/projects.sh [NAME...]        qoi xxhash lz4 lua chibicc sqlite, or all of them
 #
 # scripts/suites.sh fetches them. Everything goes in build/projects.
 set -u
@@ -25,7 +25,8 @@ passes() {      # NAME WHAT COMMAND...
     if "$@" > "$P/log" 2>&1 && grep -q "$what" "$P/log"; then echo "$name: passes"; else echo "$name: FAILS"; tail -5 "$P/log"; bad=1; fi
 }
 
-for project in "${@:-qoi xxhash lz4 lua}"; do for name in $project; do for O in -O0 -O2; do
+one() {         # NAME -O0 or -O2
+    local name=$1 O=$2 bad=0
     P=$PWD/build/projects/$name$O
     mkdir -p "$P"
     case $name in
@@ -48,6 +49,32 @@ for project in "${@:-qoi xxhash lz4 lua}"; do for name in $project; do for O in 
         "$N" "$P"/l*.o -o "$P/lua" -Wl,-E -lm -ldl &&
         cp -r $S/lua/testes "$P/" &&
         passes "lua $O" "final OK" sh -c 'cd "$1/testes" && ulimit -s unlimited && exec ../lua -e"_U=true" all.lua' - "$P" ;;
+    chibicc)    # a C compiler: ncc builds it, it builds itself, and both have to pass its tests
+        cp -r $S/chibicc/. "$P/" &&
+        passes "chibicc $O" "stage2/test/vla.exe" make -C "$P" -j4 CC="$N -w $O" test-all ;;
+    sqlite)
+        "$N" -w $O $with "$Q/sqlite3.c" "$Q/shell.c" -lm -o "$P/sqlite" &&
+        passes "sqlite's answers $O" "the same" sh -c '"$1" < tests/projects/sqlite.sql | cmp - "$2" && echo the same' - "$P/sqlite" "$Q/clang.txt" &&
+        "$N" -w $O $(sed -n 's/^  \(-DSQLITE_[A-Z0-9_=]*\).*/\1/p' $S/sqlite/main.mk | sort -u | grep -v 'DEBUG\|DEPRECATED') -I"$Q" -I$S/sqlite/ext/recover -I$S/sqlite/test \
+            $S/sqlite/test/{fuzzcheck,ossfuzz,fuzzinvariants,vt02}.c $S/sqlite/ext/recover/{sqlite3recover,dbdata}.c $S/sqlite/ext/misc/{percentile,randomjson}.c \
+            "$Q/sqlite3.c" -lm -lpthread -o "$P/fuzzcheck" &&
+        passes "sqlite's fuzzcheck $O" "0 errors" "$P/fuzzcheck" $S/sqlite/test/fuzzdata{1,2,3,5}.db ;;
     esac || { echo "$name $O: FAILS to build"; bad=1; }
-done; done; done
+    return $bad
+}
+
+for name in ${@:-qoi xxhash lz4 lua chibicc sqlite}; do
+    if [ $name = sqlite ]; then     # what both of its builds need
+        Q=$PWD/build/projects/sqlite-source
+        mkdir -p "$Q"
+        if [ ! -f "$Q/shell.c" ]; then      # its one big file, which its own scripts put together
+            (cd "$Q" && $S/sqlite/configure --disable-tcl && make sqlite3.c shell.c) > "$Q/log" 2>&1
+        fi
+        with="-DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_DESERIALIZE"
+        [ -f "$Q/clang.txt" ] || { clang-20 -w -O1 $with "$Q/sqlite3.c" "$Q/shell.c" -lm -o "$Q/clang" && "$Q/clang" < tests/projects/sqlite.sql > "$Q/clang.txt"; }
+    fi
+    one $name -O0 & first=$!
+    one $name -O2 || bad=1
+    wait $first || bad=1
+done
 exit $bad
