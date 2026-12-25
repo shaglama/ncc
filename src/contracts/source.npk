@@ -118,6 +118,7 @@ pub struct:Context = {
     int64:pos;
     int64:stop;
     int64:spacing;      // what the first token has in front of it
+    int64:tail;         // and what comes after this
     int64:exp;          // which expansion it is, for `from_body`
 };
 

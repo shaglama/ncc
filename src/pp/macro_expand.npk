@@ -44,7 +44,7 @@ pub func:next_plain = Token(Session->:s) never fails {
             pass t;
         }
         if (c.wall) { pass raw nothing_more(s.outer_end); }
-        if (c.first == c.stop) { s.carry |= c.spacing; }
+        s.carry |= c.tail | (is (c.first == c.stop) : c.spacing : 0i64);
         s.macros[c.which.i].active = false;
         drop list_truncate(@s.contexts, top);
     }
@@ -115,7 +115,8 @@ func:paste = Pasted(Session->:s, Token:l, Token:r) never fails {
     t.flags = l.flags & SPACING;
     t.loc = l.loc;
     bool:fine = t.at == at && t.len == len;
-    if (!fine) {
+    // After a comma there's nothing to glue, and nothing is said of it: GCC and Clang take it that way too.
+    if (!fine && l.kind != Tok.Comma) {
         drop err(s, l.loc, PP + 18i64, `"&{raw spelling(s, l)}" and "&{raw spelling(s, r)}" don't make one token when ## glued them`);
     }
     pass Pasted{ fine: fine, t: t };
@@ -203,7 +204,7 @@ func:expand_argument = NIL(Session->:s, int64:i) never fails {
     int64:out = s.out.count;
     drop list_push(@s.contexts, Context{
         which: NO_MACRO, from_body: false, wall: true, first: first, pos: first, stop: first + count,
-        spacing: s.pool[first].flags & SPACING, exp: 0i64 });
+        spacing: s.pool[first].flags & SPACING, tail: 0i64, exp: 0i64 });
     while (true) unbounded {                    // each turn reads a token of the argument
         Token:t = raw pp_next(s);
         if (t.kind == Tok.Eof) { break; }
@@ -233,18 +234,23 @@ func:put_from_pool = NIL(Session->:s, int64:first, int64:count) never fails {
 };
 
 // `[from, to)` of a macro's body, with the arguments put in and `##` done, onto `out`.
-func:put_body = NIL(Session->:s, MacroId:m, int64:args, int64:exp, int64:from, int64:to) never fails {
+// `given` is the spacing in front of it all, and the answer is what's left at the end, by a parameter that came to nothing.
+func:put_body = int64(Session->:s, MacroId:m, int64:args, int64:exp, int64:from, int64:to, int64:given) never fails {
     int64:body = s.macros[m.i].first;
     int64:rest = is (s.macros[m.i].variadic) : s.macros[m.i].params - 1i64 : -1i64;
     bool:have_left = false;     // there's a token to the left of the `##`
     bool:pending = false;       // a `##` came just before
-    int64:space = 0i64;         // left by a parameter that came to nothing
+    int64:space = given;        // and what's left by a parameter that came to nothing
     int64:i = from;
     while (i < to) decreases to - i {
         Token:b = s.macro_body[i];
         b.loc = raw loc_in_expansion(exp, i - body);
         bool:glued = (b.flags & PASTE_LEFT) != 0i64;
+        // What's between a `##` and its right side is nothing, whether or not its left side was.
+        int64:before = space;
+        if (!pending && i > from) { space |= b.flags & SPACING; }
         int64:start = s.out.count;
+        int64:after = -1i64;
         i += 1i64;
         pick (b.kind) {
             (Tok.MacroArg) {
@@ -263,9 +269,11 @@ func:put_body = NIL(Session->:s, MacroId:m, int64:args, int64:exp, int64:from, i
             (Tok.VaOpt) {
                 int64:stop = i + raw arg_number(b);         // where its VaEnd is
                 drop expand_argument(s, args + rest);
-                if (s.args[args + rest].exp_count > 0i64) { drop put_body(s, m, args, exp, i, stop); }
+                if (s.args[args + rest].exp_count > 0i64) { after = raw put_body(s, m, args, exp, i, stop, space); }
                 if ((b.flags & STRINGIFY) != 0i64) {
                     Token:whole = raw stringized(s, start, s.out.count, false, b);
+                    whole.flags = (whole.flags & ~SPACING) | space;
+                    after = 0i64;
                     drop list_truncate(@s.out, start);
                     drop list_push(@s.out, whole);
                 }
@@ -281,6 +289,7 @@ func:put_body = NIL(Session->:s, MacroId:m, int64:args, int64:exp, int64:from, i
                     Arg:a = s.args[args + rest];
                     bool:goes = a.absent || a.count == 0i64 && s.macros[m.i].params == 1i64 && s.opt.gnu;
                     if (!goes) { b.flags = b.flags & ~PASTE_LEFT; drop list_push(@s.out, b); }
+                    else { space = before; }                            // and the space in front of it goes too
                     if (a.count > 0i64) {
                         drop put_from_pool(s, a.first, a.count);        // with the space it was written with
                     }
@@ -291,19 +300,21 @@ func:put_body = NIL(Session->:s, MacroId:m, int64:args, int64:exp, int64:from, i
             (*) { b.flags = b.flags & ~PASTE_LEFT; drop list_push(@s.out, b); }
         }
         int64:count = s.out.count - start;
-        if (count > 0i64) { s.out[start].flags = (s.out[start].flags & ~SPACING) | (b.flags & SPACING) | space; space = 0i64; }
-        else if (!pending && !glued) { space |= b.flags & SPACING; }
+        int64:own = is (count > 0i64) : s.out[start].flags & SPACING : 0i64;
+        if (after >= 0i64) { space = after; }                   // it's done already
+        else if (count > 0i64) { s.out[start].flags = (s.out[start].flags & ~SPACING) | space; space = 0i64; }
         if (pending && have_left && count > 0i64) {
             Pasted:p = raw paste(s, s.out[start - 1i64], s.out[start]);
             if (p.fine) {
                 s.out[start - 1i64] = p.t;
                 discard(raw list_remove(@s.out, start));
             }
+            else { s.out[start].flags |= own; }             // side by side, as it was written
         }
         have_left = count > 0i64 || pending && have_left;
         pending = glued;
     }
-    pass NIL;
+    pass space;
 };
 
 // --- the ones that are built in -------------------------------------------------------------------------------
@@ -385,15 +396,18 @@ func:enter = bool(Session->:s, MacroId:m, Token:name) never fails {
     int64:first = s.macros[m.i].first;
     int64:count = s.macros[m.i].count;
     bool:plain = s.macros[m.i].plain;
+    int64:tail = 0i64;
+    int64:spacing = name.flags & SPACING;
     if (!plain) {
         int64:out = s.out.count;
-        drop put_body(s, m, args, exp, first, first + count);
+        tail = raw put_body(s, m, args, exp, first, first + count, spacing);
         count = s.out.count - out;
+        spacing = is (count > 0i64) : s.out[out].flags & SPACING : 0i64;
         first = raw move_to_pool(s, out);
     }
     drop list_truncate(@s.args, args);
     drop list_push(@s.contexts, Context{
-        which: m, from_body: plain, wall: false, first: first, pos: first, stop: first + count, spacing: name.flags & SPACING, exp: exp });
+        which: m, from_body: plain, wall: false, first: first, pos: first, stop: first + count, spacing: spacing, tail: tail, exp: exp });
     s.macros[m.i].active = true;
     s.hold -= 1i64;
     pass true;

@@ -31,6 +31,7 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | [DOOM](https://github.com/ozkl/doomgeneric), with [Freedoom](https://freedoom.github.io)'s data | five games of 3,000 pictures each, and [every picture](tests/doom.py) is the same as when Clang builds it |
 | Structs, calls and `...` | 10,000 random functions, called between ncc's code and Clang's in both directions: no difference |
 | Complex numbers | 60,000 random sums give what Clang's do, bit for bit, infinities and minus zeros included |
+| Macros | 50,000 random uses of macros and of `#if` give the tokens that Clang or GCC gives, and the same spaces where `#` shows them |
 | Types | Of 80,000 pairs of random types, ncc says which go together as Clang or GCC does |
 | Vectors | 40,000 random statements give what Clang's do, and vectors go in and out of 8,000 random functions as Clang's and GCC's do |
 | Random programs | 3,000 of ncc's own and 1,400 by Csmith, each run as ncc and Clang build it. They found one mistake in ncc, now corrected |

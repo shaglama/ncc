@@ -100,7 +100,7 @@ pub func:embed = Token(Session->:s, Token:hash) never fails {
     if (s.pool.count == first) { pass none; }
     Token:t = s.pool[first];
     drop list_push(@s.contexts, Context{
-        which: NO_MACRO, from_body: false, wall: false, first: first, pos: first + 1i64, stop: s.pool.count, spacing: 0i64, exp: 0i64 });
+        which: NO_MACRO, from_body: false, wall: false, first: first, pos: first + 1i64, stop: s.pool.count, spacing: 0i64, tail: 0i64, exp: 0i64 });
     pass t;
 };
 
