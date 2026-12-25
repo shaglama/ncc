@@ -30,7 +30,28 @@ pub func:back_to_scope = NIL(Session->:s, int64:mark, int64:depth) never fails {
         else { s.syms[b.sym.i].decl = DeclId{ i: b.was }; }
     }
     s.scope = depth;
+    while (s.reach != 0i64 && s.reaches[s.reach].scope > depth) decreases s.reach { s.reach = s.reaches[s.reach].outer; }
     pass NIL;
+};
+
+// From here to the end of scope `scope` there's no jumping in from outside.
+pub func:open_reach = NIL(Session->:s, int64:scope, bool:in_expression) never fails {
+    drop list_push(@s.reaches, Reach{ outer: s.reach, scope: scope, in_expression: in_expression });
+    s.reach = s.reaches.count - 1i64;
+    pass NIL;
+};
+
+// Can a jump go from the reach `from` into `to`? Not if it isn't in `to` already.
+pub func:is_reached = bool(Session->:s, int64:from, int64:to) never fails {
+    int64:r = from;
+    while (r != to && r != 0i64) decreases r { r = s.reaches[r].outer; }
+    pass r == to;
+};
+
+pub func:check_jump = NIL(Session->:s, int64:from, int64:to, Loc:loc) never fails {
+    if (raw is_reached(s, from, to)) { pass NIL; }
+    if (s.reaches[to].in_expression) { pass raw err(s, loc, SYN + 55i64, "this jumps into a block that's in an expression"); }
+    pass raw err(s, loc, SYN + 55i64, "this jumps past the declaration of something whose length depends on a variable");
 };
 
 pub func:bind = NIL(Session->:s, SymId:name, DeclId:d) never fails {
@@ -82,6 +103,11 @@ pub func:declare_here = DeclId(Session->:s, Decl:new) never fails {
         Decl:o = s.decls[was.i];
         if (o.kind == DKind.Typedef && new.kind == DKind.Typedef) {
             if (raw same(o.ty, new.ty) && !(raw is_modified(s, o.ty))) { pass was; }
+            if (o.ty.t.i == new.ty.t.i && (o.ty.q & ~Q_ALIGN) == (new.ty.q & ~Q_ALIGN) && !(raw is_modified(s, o.ty))) {
+                // GNU lets another say more of its alignment, and goes by the largest.
+                if ((new.ty.q & Q_ALIGN) > (o.ty.q & Q_ALIGN)) { s.decls[was.i].ty = new.ty; }
+                pass was;
+            }
             drop err(s, new.loc, TYP + 40i64,
                 `"&{raw name_of(s, new.name)}" is already another type: "&{raw type_text(s, o.ty)}", and not "&{raw type_text(s, new.ty)}"`);
         }
@@ -147,7 +173,15 @@ pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
         pass was;
     }
     if (raw is_bad(new.ty) || raw is_bad(o.ty)) { pass was; }
-    if (!(raw compatible(s, o.ty, new.ty))) {
+    if (o.implied && !new.implied) {
+        s.decls[was.i].implied = false;
+        bool:says_little = raw is_function(s, new.ty) && (raw desc(s, new.ty)).proto == Proto.Open && raw compatible(s, raw elem_of(s, o.ty), raw elem_of(s, new.ty));
+        if (!says_little) {
+            if (!(raw compatible(s, o.ty, new.ty))) { drop warn(s, new.loc, TYP + 43i64, `"&{name}" was taken for a "&{raw type_text(s, o.ty)}", and here it's a "&{raw type_text(s, new.ty)}"`); }
+            s.decls[was.i].ty = new.ty;
+        }
+    }
+    else if (!(raw compatible(s, o.ty, new.ty))) {
         drop err(s, new.loc, TYP + 43i64, `"&{name}" was a "&{raw type_text(s, o.ty)}", and here it's a "&{raw type_text(s, new.ty)}"`);
         drop note_first(s, was);
         // What's written last is what the rest is likely to mean.

@@ -16,6 +16,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/settled.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
 use "../sema/written.npk".*;
@@ -44,7 +45,7 @@ func:pointer_words = int64(Session->:s, Attrs->:a) {
         else if (raw at(s, Tok.KwVolatile)) { q = q | Q_VOLATILE; }
         else if (raw at(s, Tok.KwRestrict)) { q = q | Q_RESTRICT; }
         else if (raw at(s, Tok.KwAtomic)) { q = q | Q_ATOMIC; }
-        else if (raw at(s, Tok.KwAttribute)) { relay attributes(s, a); continue; }
+        else if (raw at(s, Tok.KwAttribute) || raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) { relay attributes(s, a); continue; }
         else { break; }
         drop advance(s);
     }
@@ -69,7 +70,12 @@ func:array_suffix = NIL(Session->:s) {
         if (q == 0i64) { break; }
         op.q = op.q | q;
     }
-    if (raw at(s, Tok.Star) && (raw peek(s)).kind == Tok.RBracket) { drop advance(s); }         // [*], in a prototype
+    if (raw at(s, Tok.Star) && (raw peek(s)).kind == Tok.RBracket) {
+        // [*], in a prototype: its length depends on something, and nobody asks on what
+        op.len = VLA_LEN;
+        op.e = raw int_of(s, 1i64, T_INT, s.tok.loc);
+        drop advance(s);
+    }
     else if (!(raw at(s, Tok.RBracket))) {
         ExprId:e = raw settled(s, raw value_of(s, relay assignment(s)), false);
         Loc:loc = s.exprs[e.i].loc;
@@ -238,7 +244,9 @@ func:steps_of = NIL(Session->:s, Declared->:d, bool:named, Attrs->:a) {
     else if (named) { relay wrong(s, 2i64, `there should be a name here, and not "&{raw spelling(s, s.tok)}"`); }
     relay attributes(s, a);
     while (true) unbounded {                    // each turn reads a suffix
-        if (raw at(s, Tok.LBracket) && (raw peek(s)).kind != Tok.LBracket) { relay array_suffix(s); }
+        if (raw at(s, Tok.LBracket)) {
+            if ((raw peek(s)).kind == Tok.LBracket) { relay attributes(s, a); } else { relay array_suffix(s); }
+        }
         else if (raw at(s, Tok.LParen)) { relay function_suffix(s); }
         else { break; }
     }
@@ -299,6 +307,9 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
                     drop err(s, op.loc, TYP + 86i64, `an array can't have elements of type "&{raw type_text(s, ty)}", whose size isn't known`);
                     ty = raw plain(T_INT);
                 }
+                else if (!(raw is_variable(s, ty)) && !(raw is_bad(ty)) && raw size_of(s, ty) % raw align_of(s, ty) != 0i64) {
+                    drop err(s, op.loc, TYP + 88i64, `a "&{raw type_text(s, ty)}" is &{raw size_of(s, ty)} bytes long and aligned to &{raw align_of(s, ty)}, so an array can't have one after another`);
+                }
                 if (op.len == VLA_LEN) { ty = raw variable_array(s, ty, op.e, op.loc); }
                 else {
                     int64:size = is (raw is_variable(s, ty)) : 1i64 : raw size_of(s, ty);
@@ -312,6 +323,10 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
             (DOpKind.Function) {
                 if (raw is_function(s, ty) || raw is_array(s, ty)) {
                     drop err(s, op.loc, TYP + 87i64, `a function can't return a "&{raw type_text(s, ty)}"`);
+                    ty = raw plain(T_INT);
+                }
+                if (raw is_modified(s, ty)) {
+                    drop err(s, op.loc, TYP + 87i64, "a function can't return a type whose size depends on a variable");
                     ty = raw plain(T_INT);
                 }
                 if (op.names_only) { ty = raw function_of(s, raw unqual(ty), Proto.Open, 0i64); }
@@ -356,7 +371,22 @@ pub func:declarator = Declared(Session->:s, QT:base, int64:written, bool:named, 
 
 // `unsigned (*)[3]`, in a cast or a sizeof.
 pub func:type_name = QT(Session->:s) {
-    Spec:p = relay specifiers(s, false);
+    Spec:p = raw no_spec(s.tok.loc);
+    QT:ty = relay type_with(s, @p);
+    drop only_a_type(s, @p);
+    pass ty;
+};
+
+// No storage class was written where only a type can be.
+pub func:only_a_type = NIL(Session->:s, Spec->:p) never fails {
+    if (p.storage != Storage.None || p.is_inline || p.tls || p.is_constexpr) { drop err(s, p.loc, SYN + 17i64, "only a type belongs here"); }
+    pass NIL;
+};
+
+// A type's name, and what else was written with it.
+pub func:type_with = QT(Session->:s, Spec->:with_it) {
+    Spec:p = relay specifiers(s, true);
+    <-with_it = p;
     if (p.infer) { relay wrong(s, 15i64, "there's no type here"); }
     Attrs:a = raw no_attrs();
     Declared:d = relay declarator(s, p.ty, p.written, false, @a);

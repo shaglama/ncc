@@ -87,6 +87,21 @@ for options, code, files, says in MADE:
         check(options + ", run", (got, out.strip()) == (0, says), f"{got} {out!r}")
     shutil.rmtree(folder)
 
+# What -D gives a macro, and what each -std= and -f takes for granted.
+SHOWN = [
+    ("-DX", "X", "1"), ("-DX=", "X", ""), ("-DX=a=b", "X", "a=b"), ("-DX(y)=y+y", "X(3)", "3 +3"), ("-DX=1 -UX", "X", "X"), ("-std=c17", "??(", "["), ("-std=gnu17", "??(", "??("),
+    ("-std=c23", "??(", "??("), ("-std=c99", "__STDC_VERSION__", "199901L"), ("-std=iso9899:199409", "__STDC_VERSION__", "199409L"), ("-std=c89", "__STDC_VERSION__", "__STDC_VERSION__"),
+    ("-std=c23", "__STDC_VERSION__", "202311L"), ("-fPIC", "__PIC__ __pic__ __PIE__", "2 2 __PIE__"), ("-fPIE", "__PIC__ __PIE__", "2 2"),
+    ("-fno-pic", "__PIC__ __PIE__", "__PIC__ __PIE__"), ("-fno-PIE", "__PIC__ __PIE__", "__PIC__ __PIE__"), ("-O2", "__OPTIMIZE__ __NO_INLINE__", "1 __NO_INLINE__"), ("-O0", "__OPTIMIZE__", "__OPTIMIZE__"),
+]
+folder = fresh()
+for options, line, says in SHOWN:
+    with open(folder + "/shown.c", "w") as f:
+        f.write(line + "\n")
+    code, out, err = run(folder, NCC, "-E", "-P", *options.split(), "shown.c")
+    check(f"{options}: {line}", code == 0 and out.strip() == says, f"{out!r} {err[:200]}")
+shutil.rmtree(folder)
+
 # A library, and a program that needs it.
 folder = fresh()
 for words in ([NCC, "-shared", "-fPIC", "lib.c", "-o", "libother.so"], [NCC, "a.c", "-L.", "-lother", "-Wl,-rpath," + folder, "-o", "p"]):

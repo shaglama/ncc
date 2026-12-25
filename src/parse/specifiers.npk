@@ -32,17 +32,30 @@ pub struct:Spec = {
     bool:tls;
     bool:is_inline;
     bool:is_constexpr;
+    int64:stated;       // the largest _Alignas
+    bool:with_auto;     // `auto` was written, and in C23
     bool:infer;         // __auto_type, or C23's `auto` with no type
     int64:written;      // how the type was written: a typedef's name
     Attrs:at;
     Loc:loc;
 };
 
-func:no_spec = Spec(Loc:loc) never fails {
-    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_constexpr: false, infer: false, written: 0i64, at: raw no_attrs(), loc: loc };
+pub func:no_spec = Spec(Loc:loc) never fails {
+    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_constexpr: false, stated: 0i64, with_auto: false, infer: false, written: 0i64, at: raw no_attrs(), loc: loc };
+};
+
+// C17 6.7.5p4: _Alignas can only ask for more than a type has already.
+pub func:check_stated = NIL(Session->:s, Spec->:p, QT:ty, Loc:loc) never fails {
+    if (p.stated == 0i64 || raw is_bad(ty) || !(raw is_complete(s, raw innermost(s, ty))) || p.stated >= raw align_of(s, ty)) { pass NIL; }
+    pass raw err(s, loc, TYP + 54i64, `a "&{raw type_text(s, ty)}" is aligned to &{raw align_of(s, ty)} bytes, and _Alignas can't make that less`);
 };
 
 func:set_storage = NIL(Session->:s, Spec->:p, Storage:which) never fails {
+    if (s.opt.std >= 23i64 && (which == Storage.Auto || p.storage == Storage.Auto)) {       // there `auto` can come with another
+        p.with_auto = true;
+        if (p.storage == Storage.None || which != Storage.Auto) { p.storage = which; }
+        pass NIL;
+    }
     if (p.storage != Storage.None && p.storage != which) {
         drop err(s, s.tok.loc, SYN + 10i64, "a declaration can only say one of typedef, extern, static, auto and register");
     }
@@ -71,7 +84,7 @@ func:check_member = NIL(Session->:s, Field->:f, bool:is_last) never fails {
 
 func:bit_width = NIL(Session->:s, Field->:f) {
     Loc:loc = s.tok.loc;
-    int64:width = relay constant_value(s, "a bit-field's width");
+    int64:width = raw small_value(s, relay constant_like(s, "a bit-field's width", true));
     f.m.is_bits = true;
     f.m.width = width;
     if (raw is_bad(f.m.ty)) { f.m.width = 1i64; pass NIL; }
@@ -117,7 +130,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
     if (raw accept(s, Tok.Semi)) { pass NIL; }
     if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
     Spec:p = relay specifiers(s, false);
-    if (raw at(s, Tok.Semi)) {
+    if (raw at(s, Tok.Semi) || raw at(s, Tok.RBrace)) {
         // A struct or union with no name: its members are this one's.
         if (raw is_record(s, p.ty)) {
             Field:f = Field{
@@ -128,6 +141,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
             drop list_push(fields, f);
         }
         else { drop warn(s, p.loc, TYP + 67i64, "this declares no member"); }
+        if (raw at(s, Tok.RBrace)) { pass raw warn(s, s.tok.loc, SYN + 1i64, `there should be ";" before "}"`); }
         drop advance(s);
         pass NIL;
     }
@@ -144,6 +158,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         int64:lanes = a.vector;
         drop merge_attrs(@a, @p.at);
         f.asked = a.d.align;
+        drop check_stated(s, @p, d.ty, d.loc);
         f.packed = a.packed;
         drop check_member(s, @f, false);
         if (a.mode != 0i64) { f.m.ty = raw of_mode(s, f.m.ty, a.mode); }
@@ -243,7 +258,7 @@ func:enum_specifier = QT(Session->:s) {
     }
     bool:has_body = raw at(s, Tok.LBrace);
     if (!has_body && tag.i == 0i64) { relay wrong(s, 5i64, `there should be a tag or "{" here, and not "&{raw spelling(s, s.tok)}"`); }
-    RecordId:r = raw tagged(s, tag, false, true, has_body, loc);
+    RecordId:r = raw tagged(s, tag, false, true, has_body || stated.t.i != 0i64 && raw at(s, Tok.Semi), loc);
     int64:t = s.records[r.i].ty.i;
     if (stated.t.i != 0i64) { drop complete_enum(s, t, stated); }
     if (!has_body) {
@@ -279,18 +294,21 @@ func:enum_specifier = QT(Session->:s) {
             ExprId:e = relay constant(s, "an enum's value");
             next = s.exprs[e.i].v;
             neg = !(raw is_unsigned(s, raw type_of(s, e))) && (next =>! int128) < 0i128;
-            last = is (stated.t.i != 0i64) : stated : raw plain(T_INT);
+            last = raw type_of(s, e);
         }
-        // `int` when it fits there; otherwise the first that it does fit in.
+        // `int` when it fits there, or else the type of what was written. One more than the last
+        // has the last one's type, or a wider one with a sign if that had one.
         QT:ty = stated;
         if (stated.t.i == 0i64) {
-            int64:order = 0i64;
             ty = raw plain(T_INT);
-            while (raw fitted(s, next, ty) != next && order < 3i64) decreases 3i64 - order {
-                order += 1i64;
-                ty = raw plain(is (order == 1i64) : T_UINT : (is (order == 2i64) : T_LONG : T_ULONG));
-                if (neg) { ty = raw plain(T_LONG); }
+            if (raw fitted(s, next, ty) != next) {
+                ty = raw unqual(last);
+                if (raw fitted(s, next, ty) != next) {
+                    ty = raw plain(is (raw is_unsigned(s, ty)) : T_ULONG : T_LONG);
+                    if (raw fitted(s, next, ty) != next) { ty = raw plain(is (neg) : T_LONG : T_ULONG); }
+                }
             }
+            last = ty;
         }
         else if (raw fitted(s, next, stated) != next) { drop err(s, at_name, TYP + 73i64, `this value doesn't fit in "&{raw type_text(s, stated)}"`); }
         if (neg) { negative_one = true; if (!negative_one || (next =>! int128) < (lowest =>! int128)) { lowest = next; } }
@@ -319,6 +337,7 @@ func:enum_specifier = QT(Session->:s) {
             }
             if (raw fitted(s, largest, ty) != largest || raw fitted(s, lowest, ty) != lowest && negative_one) { ty = raw plain(is (negative_one) : T_LONG : T_ULONG); }
         }
+        if (a.mode != 0i64) { ty = raw of_mode(s, ty, a.mode); }
         drop complete_enum(s, t, ty);
         QT:plain_int = raw plain(T_INT);
         if (raw fitted(s, largest, plain_int) != largest || raw fitted(s, lowest, plain_int) != lowest && negative_one) {
@@ -422,7 +441,7 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
             (Tok.KwThreadLocal) { p.tls = true; },
             (Tok.KwInline) { p.is_inline = true; },
             (Tok.KwNoreturn) { p.at.d.noreturn = true; },
-            (Tok.KwConstexpr) { p.is_constexpr = true; q = q | Q_CONST; },
+            (Tok.KwConstexpr) { p.is_constexpr = true; },
             (Tok.KwExtension) { },
             (Tok.KwConst) { q = q | Q_CONST; },
             (Tok.KwVolatile) { q = q | Q_VOLATILE; },
@@ -442,6 +461,7 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
                 else { v = relay constant_value(s, "an alignment"); }
                 v = raw check_align(s, v, loc);
                 if (v > p.at.d.align) { p.at.d.align = v; }
+                if (v > p.stated) { p.stated = v; }
                 relay expect(s, Tok.RParen, `")"`);
                 continue;
             },
@@ -510,7 +530,11 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
     if (p.infer) { p.ty = QT{ t: NO_TYPE, q: q }; pass p; }
     if (worded) { p.ty = raw from_words(s, @w, p.loc); }
     if (p.ty.t.i == 0i64) {
-        if (p.storage == Storage.Auto && s.opt.std >= 23i64 || p.is_constexpr && raw at(s, Tok.Ident)) {
+        if (raw at(s, Tok.Semi) && storage && q == 0i64 && p.storage == Storage.None && !p.tls && !p.is_inline && !p.is_constexpr) {
+            p.ty = raw plain(T_INT);        // attributes alone, of no statement at all
+            pass p;
+        }
+        if (p.with_auto || p.is_constexpr && raw at(s, Tok.Ident)) {
             p.infer = true;
             p.ty = QT{ t: NO_TYPE, q: q };
             pass p;
@@ -523,6 +547,10 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
     if (p.at.vector != 0i64) { p.ty = raw vector_over(s, p.ty, p.at.vector, p.at.loc); }
     if (!storage && (p.storage != Storage.None || p.is_inline || p.tls)) {
         drop err(s, p.loc, SYN + 17i64, "only a type belongs here");
+    }
+    if ((q & Q_RESTRICT) != 0i64 && !(raw is_bad(p.ty)) && !(raw is_pointer(s, raw innermost(s, p.ty)))) {
+        drop err(s, p.loc, TYP + 53i64, `only a pointer can be "restrict", and this is a "&{raw type_text(s, p.ty)}"`);
+        q = q & ~Q_RESTRICT;
     }
     p.ty = raw qualified(s, p.ty, q);
     if ((q & Q_ATOMIC) != 0i64 && !(raw is_scalar(s, p.ty)) && !(raw is_bad(p.ty)) && !(raw atomic_record(s, p.ty))) {
@@ -540,6 +568,9 @@ func:typeof_specifier = QT(Session->:s) {
     else {
         ExprId:e = relay expression(s);
         ty = raw type_of(s, e);
+        if (raw is_bit_field(s, e)) { drop err(s, s.exprs[e.i].loc, TYP + 113i64, "a bit-field has no type that something else could have"); }
+        // C23 6.7.2.5: like sizeof, but it's enough that the type has a length in it.
+        if (s.fun.i != 0i64 && raw is_modified(s, ty) && !(raw is_quiet(s, e))) { drop worked_out(s, raw value_of(s, e), s.exprs[e.i].loc); }
     }
     relay expect(s, Tok.RParen, `")"`);
     pass is (without) : raw bare(s, ty) : ty;

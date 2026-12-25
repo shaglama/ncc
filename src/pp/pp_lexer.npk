@@ -43,6 +43,30 @@ func:universal = int64(Session->:s, int64:p) never fails {
     pass is (n == 0i64) : 0i64 : n + 2i64;
 };
 
+// The name from `at` to `stop`, with a letter that's written as `\\u1234` as itself. Both are the same name.
+func:with_letters = string(Session->:s, int64:at, int64:stop) never fails {
+    List<uint8>:b = raw list_init::<uint8>(stop - at);
+    int64:p = at;
+    while (p < stop) decreases stop - p {
+        int64:n = raw universal(s, p);
+        if (n == 0i64) { drop list_push(@b, s.text[p]); p += 1i64; continue; }
+        uint32:v = 0u32;
+        for (int64:i in p + 2i64...p + n) {
+            uint8:c = s.text[i];
+            v = v * 16u32 + ((is (raw is_digit(c)) : c - 48u8 : (c | 32u8) - 87u8) => uint32);
+        }
+        p += n;
+        if (v < 128u32) { drop list_push(@b, v =>! uint8); continue; }
+        int64:more = is (v < 2048u32) : 1i64 : (is (v < 65536u32) : 2i64 : 3i64);
+        uint32:lead = is (more == 1i64) : 192u32 : (is (more == 2i64) : 224u32 : 240u32);
+        drop list_push(@b, ((lead | (v >> ((more * 6i64) =>! uint32))) & 255u32) =>! uint8);
+        for (int64:k in 1i64..more) { drop list_push(@b, (128u32 | ((v >> (((more - k) * 6i64) =>! uint32)) & 63u32)) =>! uint8); }
+    }
+    uint8[]:view = b[0i64...b.count];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    pass lent + "";
+};
+
 // From the quote at `p` to after the one that closes it, or 0 when the line ends first.
 func:quoted_until = int64(Session->:s, int64:p) never fails {
     uint8:quote = s.text[p];
@@ -71,13 +95,14 @@ func:quoted = Token(Session->:s, int64:flags, int64:at, int64:quote_at) never fa
 func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
     uint64:h = HASH_START;
     int64:p = at;
+    bool:numbered = false;                      // some letter is written as a number
     while (true) unbounded {                    // the text ends with a newline
         uint8:c = s.text[p];
         if (raw in_name(c) && !(c == 36u8 && s.opt.assembly)) { h = raw hash_byte(h, c); p += 1i64; continue; }
         if (c != 92u8) { break; }
         int64:n = raw universal(s, p);
         if (n == 0i64) { break; }
-        for (int64:i in 0i64...n) { h = raw hash_byte(h, s.text[p + i]); }
+        numbered = true;
         p += n;
     }
     uint8:next = s.text[p];
@@ -88,6 +113,7 @@ func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
         bool:two = p - at == 2i64 && c == 117u8 && s.text[at + 1i64] == 56u8 && (next == 34u8 || s.opt.std >= 23i64);
         if (one || two) { pass raw quoted(s, flags, at, p); }
     }
+    if (numbered) { SymId:sym = raw intern(s, raw with_letters(s, at, p)); pass raw made(s, Tok.Ident, flags, sym, at, p - at); }
     pass raw made(s, Tok.Ident, flags, raw intern_hashed(s, at, p - at, h), at, p - at);
 };
 

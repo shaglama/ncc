@@ -13,7 +13,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
-use "../sema/static_data.npk".*;
+use "../sema/settled.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;

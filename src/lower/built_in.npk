@@ -369,6 +369,10 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
         (Builtin.Signbit, Builtin.IsNan, Builtin.IsInf, Builtin.IsFinite, Builtin.IsNormal, Builtin.IsInfSign, Builtin.IsGreater, Builtin.IsGreaterEqual,
          Builtin.IsLess, Builtin.IsLessEqual, Builtin.IsLessGreater, Builtin.IsUnordered, Builtin.FpClassify) { pass raw float_question(s, x); },
         (Builtin.AddOverflow, Builtin.SubOverflow, Builtin.MulOverflow, Builtin.AddOverflows, Builtin.SubOverflows, Builtin.MulOverflows) { pass raw with_overflow(s, x); },
+        (Builtin.ObjectSize) {
+            bool:least = raw small_value(s, s.elist[x.n + 1i64]) == 2i64;
+            pass raw intrinsic(s, Intrin.ObjectSize, M_I64, raw arg(s, x, 0i64), 0i64, is (least) : 1i64 : 0i64);
+        },
         (Builtin.ConstantP) { pass raw as_int(s, raw intrinsic(s, Intrin.IsConstant, M_I1, raw arg(s, x, 0i64), 0i64, 0i64), M_I32); },
         (Builtin.ShuffleVector) { pass raw shuffled(s, x, raw arg(s, x, 0i64), raw arg(s, x, 1i64)); },
         (Builtin.Shuffle) {

@@ -126,8 +126,22 @@ pub struct:Label = {
     bool:taken;         // `&&name`
     int64:block;        // its block, once lowering has made one
     int64:scope;        // how many scopes with something to undo it's in
+    int64:reach;        // where it's placed: a place in the session's `reaches`
     Loc:loc;            // where it was first named
 };
+
+// What a jump can't go into from outside: the rest of a block from where something is declared whose
+// type depends on a variable, or a block that's in an expression.
+#[derive(Copy)]
+pub struct:Reach = {
+    int64:outer;        // the one it's in, or 0
+    int64:scope;        // it ends with this scope
+    bool:in_expression;
+};
+
+// A goto, seen before its label may have been.
+#[derive(Copy)]
+pub struct:Jump = { LabelId:label; int64:reach; Loc:loc; };
 
 // One piece of an initializer: `e` goes to `offset`. They're in the order they were
 // written, and a later one takes the place of an earlier one.
@@ -183,6 +197,7 @@ pub struct:Decl = {
     int64:owner;        // the function that one that lasts is in, for a debugger too
     int64:written;      // how its type was written: see sema/written.npk
     int64:same;         // the declaration with another name in C, and this one for the linker, that stands for both
+    bool:implied;       // a function of the library that ncc knows, and the program hasn't declared yet
     bool:old_style;     // a function whose parameters arrive as if nothing had been said of them
     bool:noreturn;
     bool:inline_always;
@@ -197,6 +212,7 @@ pub struct:Decl = {
     bool:needed;        // something that's written refers to it
     bool:known;         // a constexpr: `v` is its value, or its bits
     bool:given;         // const, with a value that's known: `v` is that
+    bool:is_constexpr;
     int64:ctor;         // a constructor's priority, or 0
     int64:dtor;
     Visibility:visibility;
@@ -211,15 +227,16 @@ pub struct:Decl = {
     int64:slot_of;      // the function that `slot` is about
     // of a variable that lasts: what's in it
     int64:init;         // a place in `inits`, or 0
+    int64:image;        // the same, and for a constexpr that doesn't last too
     int64:body;         // of a function: a place in `bodies`, or 0
 };
 
 pub fixed Decl:BLANK_DECL = Decl{
     kind: DKind.None, name: NO_SYM, ty: NO_QT, loc: NO_LOC, depth: 0i64, linkage: Linkage.None, lasting: false, defined: false,
-    tentative: false, tls: false, param: false, is_register: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, scope: 0i64, written: 0i64, owner: 0i64, same: 0i64, old_style: false,
+    tentative: false, tls: false, param: false, is_register: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, scope: 0i64, written: 0i64, owner: 0i64, same: 0i64, implied: false, old_style: false,
     noreturn: false, inline_always: false, inline_never: false, used: false, unused: false, weak: false, returns_twice: false, nocommon: false, common: false, transparent: false,
-    needed: false, known: false, given: false, ctor: 0i64, dtor: 0i64, visibility: Visibility.Default, align: 0i64, v: 0u128, link_name: NO_SYM, section: NO_SYM,
-    alias: NO_SYM, cleanup: NO_DECL, slot: 0i64, slot_of: 0i64, init: 0i64, body: 0i64
+    needed: false, known: false, given: false, is_constexpr: false, ctor: 0i64, dtor: 0i64, visibility: Visibility.Default, align: 0i64, v: 0u128, link_name: NO_SYM, section: NO_SYM,
+    alias: NO_SYM, cleanup: NO_DECL, slot: 0i64, slot_of: 0i64, init: 0i64, image: 0i64, body: 0i64
 };
 
 // What a name meant before the scope that changed it.

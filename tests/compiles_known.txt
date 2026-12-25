@@ -1,4 +1,9 @@
+# mistakes that the test is about: GCC has errors for them as well
+20030305-1
+pr28865
+
 # mistakes that GCC only warns about, or did once: Clang has errors for them too
+pr38360
 20021120-1
 20021120-2
 20060109-1

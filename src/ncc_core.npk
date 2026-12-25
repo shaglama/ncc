@@ -66,13 +66,14 @@ func:set_standard = NIL(Session->:s, string:name) never fails {
     s.opt.gnu = raw starts(name, "gnu");
     s.opt.trigraphs = !s.opt.gnu;
     s.opt.c89 = false;
+    s.opt.c94 = raw name.eq("iso9899:199409");
     s.opt.gnu_inline = false;
     if (raw name.eq("c23") || raw name.eq("c2x") || raw name.eq("gnu23") || raw name.eq("gnu2x")) { s.opt.std = 23i64; s.opt.trigraphs = false; }
-    else if (raw name.eq("c17") || raw name.eq("c18") || raw name.eq("gnu17") || raw name.eq("gnu18") || raw name.eq("iso9899:2017")) { s.opt.std = 17i64; }
+    else if (raw name.eq("c17") || raw name.eq("c18") || raw name.eq("gnu17") || raw name.eq("gnu18") || raw name.eq("iso9899:2017") || raw name.eq("iso9899:2018")) { s.opt.std = 17i64; }
     else if (raw name.eq("c11") || raw name.eq("gnu11") || raw name.eq("iso9899:2011")) { s.opt.std = 11i64; }
     else if (raw name.eq("c99") || raw name.eq("gnu99") || raw name.eq("iso9899:1999")) { s.opt.std = 9i64; }
     // Older ones are read as C99 with GNU's additions: nothing they have is missing from it but `int` that isn't written.
-    else if (raw name.eq("c89") || raw name.eq("c90") || raw name.eq("gnu89") || raw name.eq("gnu90") || raw name.eq("ansi")) { s.opt.std = 9i64; s.opt.c89 = true; s.opt.gnu_inline = true; }
+    else if (raw name.eq("c89") || raw name.eq("c90") || raw name.eq("gnu89") || raw name.eq("gnu90") || raw name.eq("ansi") || raw name.eq("iso9899:1990") || raw name.eq("iso9899:199409")) { s.opt.std = 9i64; s.opt.c89 = true; s.opt.gnu_inline = true; }
     else { drop complain(s, `ncc knows C17 and C23, and not "-std=&{name}"`); }
     pass NIL;
 };
@@ -172,7 +173,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-fmax-errors=")) { int64:n = raw number_after(s, a, 13i64); s.opt.max_errors = is (n == 0i64) : 1000000000i64 : n; }
         else if (raw starts(a, "--max-expansions=")) { s.opt.max_steps = raw number_after(s, a, 17i64); }
         else if (raw is_beyond(a)) { drop complain(s, `ncc doesn't do what "&{a}" asks for`); }
-        else if (raw starts(a, "-W") || raw starts(a, "-f") || raw starts(a, "-m") || raw a.eq("-pedantic") || raw a.eq("-pipe")) { }      // nothing ncc does depends on it
+        else if (raw starts(a, "-W") || raw starts(a, "-f") || raw starts(a, "-m") || raw a.eq("-pedantic") || raw a.eq("-pedantic-errors") || raw a.eq("-pipe")) { }      // nothing ncc does depends on it
         else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `ncc_core doesn't know the option "&{a}"`); }
         else if (job.input.len > 0i64) { drop complain(s, `one file at a time: "&{job.input}", and not "&{a}" too`); }
         else { job.input = move(a); }

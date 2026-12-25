@@ -225,6 +225,13 @@ pub func:elem_of = QT(Session->:s, QT:t) never fails { pass s.types[t.t.i].elem;
 pub func:is_unsigned = bool(Session->:s, QT:t) never fails { pass s.types[t.t.i].uns; };
 
 // Does its size depend on something that's only known when the program runs?
+// What an array of arrays is made of in the end.
+pub func:innermost = QT(Session->:s, QT:t) never fails {
+    QT:e = t;
+    while (raw is_array(s, e)) unbounded { e = raw elem_of(s, e); }         // a type has only so many levels
+    pass e;
+};
+
 pub func:is_variable = bool(Session->:s, QT:t) never fails {
     TypeDesc:d = s.types[t.t.i];
     if (d.kind != TKind.Array) { pass false; }
@@ -365,7 +372,7 @@ pub func:composite = QT(Session->:s, QT:a, QT:b) never fails {
     }
     if (x.kind == TKind.Array) {
         QT:elem = raw composite(s, x.elem, y.elem);
-        if (x.len >= 0i64 || y.len < 0i64) { pass raw make_array(s, elem, x.len, x.vla); }
+        if (x.len >= 0i64 || y.len == UNKNOWN_LEN || y.len == VLA_LEN && x.len == VLA_LEN) { pass raw make_array(s, elem, x.len, x.vla); }
         pass raw make_array(s, elem, y.len, y.vla);
     }
     if (x.kind == TKind.Function) {

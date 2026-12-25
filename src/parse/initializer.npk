@@ -23,6 +23,7 @@ use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./expression.npk".*;
 use "./scope.npk".*;
+use "./specifiers.npk".*;
 use "./strings.npk".*;
 use "./tokens.npk".*;
 
@@ -31,6 +32,8 @@ use "./tokens.npk".*;
 struct:Chosen = { int64:offset; TypeId:ty; int64:member; };
 
 struct:Fill = {
+    QT:whole;           // the type of all of it
+    bool:told;          // of a flexible array where none can have anything in it
     List<Item>:items;
     List<Chosen>:chosen;
     int64:extent;           // where the last value ends: a flexible member makes that more than the type's size
@@ -81,18 +84,59 @@ func:go_on = NIL(Session->:s, Step->:p) never fails {
     pass raw past_unnamed(s, p);
 };
 
+// An array of no stated length has values where a variable ends with it, and nowhere else: there
+// something would come after it.
+func:open_ended = NIL(Session->:s, Fill->:f, QT:ty, int64:offset, Loc:loc) never fails {
+    if (!(raw is_array(s, ty)) || (raw desc(s, ty)).len != UNKNOWN_LEN || f.told || ty.t.i == f.whole.t.i && offset == 0i64) { pass NIL; }
+    if (raw is_record(s, f.whole)) {
+        Record:r = s.records[(raw desc(s, f.whole)).rec.i];
+        if (r.is_union) { pass NIL; }           // another member can have made the room
+        for (int64:i in 0i64...r.count) {
+            Member:m = s.members[r.first + i];
+            if (m.offset == offset && m.ty.t.i == ty.t.i && i + 1i64 == r.count) { pass NIL; }
+        }
+    }
+    f.told = true;
+    pass raw err(s, loc, TYP + 127i64, "an array of no stated length can only have values at the end of the whole variable");
+};
+
 // --- one value in place of another ---------------------------------------------------------------------
+
+// For an item's `next`, until the items are kept: it's not what a designator is about.
+fixed int64:LEFT_OVER = -1i64;
+
+// The elements from `from` to `stop` of a string that's in place already.
+func:part_of_string = NIL(Session->:s, Fill->:f, Item:whole, int64:from, int64:stop) never fails {
+    if (from >= stop) { pass NIL; }
+    QT:elem = raw elem_of(s, whole.ty);
+    int64:wide = raw size_of(s, elem);
+    StrLit:lit = s.strs[s.exprs[whole.e.i].n];
+    if (from * wide >= lit.len) { pass NIL; }           // past its end it's all 0
+    StrLit:part = StrLit{ at: lit.at + from * wide, len: is (stop * wide < lit.len) : (stop - from) * wide : lit.len - from * wide, width: lit.width, used: false };
+    ExprId:e = raw string_expr(s, part, elem, s.exprs[whole.e.i].loc);
+    drop list_push(@f.items, Item{ offset: whole.offset + from * wide, ty: raw array_of(s, elem, stop - from), bit: 0i64, width: 0i64, e: e, next: LEFT_OVER });
+    pass NIL;
+};
 
 // Takes out what was put in the bits from `from` to `stop`. A value that does something
 // is still worked out.
 func:clear_bits = NIL(Session->:s, Fill->:f, int64:from, int64:stop) never fails {
     if (!f.jumped) { pass NIL; }
-    for (int64:i in 0i64...f.items.count) {
+    int64:count = f.items.count;
+    for (int64:i in 0i64...count) {
         Item:it = f.items[i];
         if (raw is_void(s, it.ty)) { continue; }
         int64:low = it.offset * 8i64 + it.bit;
         int64:high = low + (is (it.width > 0i64) : it.width : raw size_of(s, it.ty) * 8i64);
         if (low < stop && high > from) {
+            if (s.exprs[it.e.i].op == EOp.Str && raw is_array(s, it.ty)) {
+                // `{ "foo" }, [0].text[0] = 'b'` leaves the rest of the string.
+                int64:wide = raw size_of(s, raw elem_of(s, it.ty));
+                int64:before = is (from > low) : (from - low) / 8i64 / wide : 0i64;
+                int64:after = is (stop < high) : ((stop - low + 7i64) / 8i64 + wide - 1i64) / wide : (high - low) / 8i64 / wide;
+                drop part_of_string(s, f, it, 0i64, before);
+                drop part_of_string(s, f, it, after, (high - low) / 8i64 / wide);
+            }
             it.ty = raw plain(T_VOID);
             if (raw is_quiet(s, it.e)) { it.offset = -1i64; }        // nothing is left of it
             f.items[i] = it;
@@ -161,6 +205,7 @@ func:string_for = bool(Session->:s, QT:ty, ExprId:e) never fails {
 func:put_string = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
     int64:len = (raw desc(s, raw type_of(s, e))).len;
     TypeDesc:d = raw desc(s, at.ty);
+    if (d.len == UNKNOWN_LEN) { drop open_ended(s, f, at.ty, at.offset, s.exprs[e.i].loc); }
     if (d.len >= 0i64 && len - 1i64 > d.len) { drop warn(s, s.exprs[e.i].loc, TYP + 120i64, `this string is longer than the &{d.len} elements it's for`); }
     pass raw put_item(s, f, at, e);
 };
@@ -176,6 +221,7 @@ func:put_value = NIL(Session->:s, Fill->:f, List<Step>->:steps, Spot:first, Expr
         if (raw is_record(s, at.ty) && at.ty.t.i == s.exprs[e.i].ty.t.i) { pass raw put_item(s, f, @at, raw value_of(s, e)); }
         if (raw is_vector(s, at.ty) && raw is_vector(s, s.exprs[e.i].ty)) { break; }
         Step:into = raw step_into(s, at.ty, at.offset);
+        drop open_ended(s, f, at.ty, at.offset, s.exprs[e.i].loc);
         if (into.next >= into.count) {
             if (raw is_record(s, raw type_of(s, e)) || true) { drop warn(s, s.exprs[e.i].loc, TYP + 121i64, "there's no place for this value"); }
             pass NIL;
@@ -214,9 +260,10 @@ func:to_member = bool(Session->:s, Fill->:f, List<Step>->:steps, SymId:name) nev
     pass false;
 };
 
+#[derive(Copy)]
 struct:Range = { int64:top; int64:low; int64:high; };       // the step whose elements it's for
 
-func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range->:many) {
+func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, List<Range>->:many) {
     drop list_truncate(steps, 1i64);
     f.jumped = true;
     bool:first = true;
@@ -245,7 +292,7 @@ func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range->:many) {
                 high = 0i64;
             }
             (<-steps)[top].next = low;
-            if (high > low) { many.top = top; many.low = low; many.high = high; }
+            if (high > low) { drop list_push(many, Range{ top: top, low: low, high: high }); }
         }
         else {
             if (!(raw is_record(s, ty))) { relay wrong(s, 41i64, `"." is for a struct or union, and this is a "&{raw type_text(s, ty)}"`); }
@@ -264,19 +311,21 @@ func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range->:many) {
 };
 
 // The same value for the rest of `[low ... high]`.
-func:repeat = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range->:many, int64:from) never fails {
+func:repeat = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range:many, int64:from) never fails {
     Step:p = (<-steps)[many.top];
     int64:size = raw size_of(s, raw elem_of(s, p.ty));
     int64:stop = f.items.count;
     for (int64:k in 1i64..(many.high - many.low)) {
         for (int64:i in from...stop) {
             Item:it = f.items[i];
-            if (it.offset < 0i64) { continue; }
+            if (it.offset < 0i64 || it.next == LEFT_OVER) { continue; }
             Spot:at = Spot{ ty: it.ty, offset: it.offset + k * size, bit: it.bit, width: it.width };
             drop put_item(s, f, @at, it.e);
         }
     }
+    // What comes after goes on in the last of them.
     (<-steps)[many.top].next = many.high;
+    for (int64:i in many.top + 1i64...steps.count) { (<-steps)[i].offset = (<-steps)[i].offset + (many.high - many.low) * size; }
     pass NIL;
 };
 
@@ -320,7 +369,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
     drop list_push(@steps, raw step_into(s, ty, whole.offset));
     bool:first = true;
     while (!(raw at(s, Tok.RBrace))) unbounded {            // each turn reads a value
-        Range:many = Range{ top: -1i64, low: 0i64, high: 0i64 };
+        List<Range>:many = raw list_init::<Range>(0i64);
         bool:named = raw at(s, Tok.Dot) || raw at(s, Tok.LBracket) || raw at(s, Tok.Ident) && (raw peek(s)).kind == Tok.Colon;
         if (named) { relay designator(s, f, @steps, @many); }
         else {
@@ -331,6 +380,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
             }
         }
         int64:top = steps.count - 1i64;
+        drop open_ended(s, f, steps[top].ty, steps[top].offset, s.tok.loc);
         if (steps[top].next >= steps[top].count) {
             drop warn(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
             if (raw at(s, Tok.LBrace)) { drop advance(s); drop skip_brackets(s); } else { discard(relay assignment(s)); }
@@ -368,9 +418,13 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
                 if (raw is_bad_expr(s, e)) { drop list_push(@f.items, Item{ offset: spot.offset, ty: raw plain(T_VOID), bit: 0i64, width: 0i64, e: e, next: 0i64 }); }
                 else { drop put_value(s, f, @steps, spot, e); }
             }
-            if (many.top >= 0i64) {
-                drop repeat(s, f, @steps, @many, from);
-                if (many.top == 0i64) { largest = is (many.high >= largest) : many.high + 1i64 : largest; }
+            // `[0 ... 2][0 ... 1] = x`: the innermost first, and then all of that again for the ones around it.
+            int64:left = many.count;
+            while (left > 0i64) decreases left {
+                left -= 1i64;
+                Range:one = many[left];
+                drop repeat(s, f, @steps, one, from);
+                if (one.top == 0i64) { largest = is (one.high >= largest) : one.high + 1i64 : largest; }
             }
             if (steps[0i64].next >= largest) { largest = steps[0i64].next + 1i64; }
             drop go_on(s, @steps[steps.count - 1i64]);
@@ -392,6 +446,7 @@ func:keep_items = int64(Session->:s, Fill->:f) never fails {
     for (int64:i in 0i64...f.items.count) {
         Item:it = f.items[i];
         if (it.offset < 0i64) { continue; }
+        it.next = 0i64;
         drop list_push(@s.items, it);
         int64:n = s.items.count - 1i64;
         if (first == 0i64) { first = n; } else { s.items[last].next = n; }
@@ -403,7 +458,7 @@ func:keep_items = int64(Session->:s, Fill->:f) never fails {
 // What comes after the `=`, for a variable of type `ty`, whose length it can settle. The
 // answer is the first of its items, or 0 when there are none.
 pub func:initializer = int64(Session->:s, QT->:ty) {
-    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, jumped: false };
+    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, jumped: false, whole: <-ty, told: false };
     Spot:whole = Spot{ ty: <-ty, offset: 0i64, bit: 0i64, width: 0i64 };
     TypeDesc:d = raw desc(s, whole.ty);
     int64:count = 0i64;
@@ -435,9 +490,17 @@ pub func:initializer = int64(Session->:s, QT->:ty) {
     pass raw keep_items(s, @f);
 };
 
+// A variable in a function has no room for what a flexible member would have.
+pub func:fits_the_stack = NIL(Session->:s, QT:ty, Loc:loc) never fails {
+    if (raw is_record(s, ty) && raw is_complete(s, ty) && s.extent > raw size_of(s, ty)) {
+        drop err(s, loc, TYP + 128i64, "only a variable that lasts can have values in an array of no stated length");
+    }
+    pass NIL;
+};
+
 // `(type){ ... }`. The parser is at the `{`.
-pub func:compound_literal = ExprId(Session->:s, QT:given, Loc:loc) {
-    QT:ty = given;
+pub func:compound_literal = ExprId(Session->:s, QT:given, Spec->:p, Loc:loc) {
+    QT:ty = is (p.is_constexpr) : raw qualified(s, given, Q_CONST) : given;
     if (raw is_function(s, ty) || raw is_void(s, ty) || !(raw is_complete(s, ty)) && !(raw is_array(s, ty)) || raw is_variable(s, ty)) {
         drop err(s, loc, TYP + 126i64, `there's no making a "&{raw type_text(s, ty)}" this way`);
         drop advance(s);
@@ -445,8 +508,14 @@ pub func:compound_literal = ExprId(Session->:s, QT:given, Loc:loc) {
         pass raw bad_expr(s, loc);
     }
     int64:first = relay initializer(s, @ty);
+    bool:lasts = s.scope == 0i64 || p.storage == Storage.Static || p.tls;
+    if (!lasts) { drop fits_the_stack(s, ty, loc); }
     DeclId:v = raw hidden_variable(s, ty, loc);
-    if (s.scope == 0i64) {
+    if (p.storage == Storage.Register && s.scope > 0i64) { s.decls[v.i].is_register = true; }
+    if (p.tls && p.storage != Storage.Static && s.scope > 0i64) { drop err(s, loc, SYN + 62i64, "a thread's own literal in a function has to be static"); }
+    s.decls[v.i].tls = p.tls;
+    s.decls[v.i].is_constexpr = p.is_constexpr;
+    if (lasts) {
         s.decls[v.i].lasting = true;
         s.decls[v.i].linkage = Linkage.Internal;
         SymId:name = raw unique_name(s, NO_SYM, ".literal.");
@@ -454,6 +523,7 @@ pub func:compound_literal = ExprId(Session->:s, QT:given, Loc:loc) {
         drop fill_static(s, v, first);
         drop list_push(@s.globals, v);
     }
+    if (p.is_constexpr) { drop settle(s, v, first, loc); }
     Expr:e = raw node(EOp.Compound, ty, NO_EXPR, NO_EXPR, loc);
     e.lval = true;
     e.n = v.i;

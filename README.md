@@ -25,7 +25,8 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 |---|---|
 | [c-testsuite](https://github.com/c-testsuite/c-testsuite) | 220 of 220, at `-O0` and `-O2` |
 | GCC 13's torture tests (the ones that run) | 1,633 of 1,695. [The rest, with the reason for each](tests/torture_known.txt); Clang 20 refuses or fails more than half of those as well |
-| The programs that GCC's tests only compile | 1,866 of 1,927 at `-O0 -g` and `-O2`. [The rest](tests/compiles_known.txt) are functions inside functions, members of variable length, and mistakes that Clang refuses too |
+| The programs that GCC's tests only compile | 1,863 of 1,927 at `-O0 -g` and `-O2`. [The rest](tests/compiles_known.txt) are functions inside functions, members of variable length, and mistakes that Clang refuses too |
+| GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,093 of 5,869 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want an error only for `-pedantic-errors`, or something that Clang doesn't have either |
 | Lua 5.4.7, LZ4, xxHash, QOI | pass their own tests |
 | SQLite 3.50.4 | gives the same answers as when Clang builds it, and passes its `fuzzcheck` |
 | [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |
@@ -45,14 +46,14 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | Proofs | [Z3 proves](tests/proofs.py) that every operator on every pair of C's integer types gives what the standard says, for all values, and that 6,720 writes to bit-fields and packed members leave the same memory as Clang's code. Of ncc's own arithmetic for `float` and `double` constants, comparing and converting are proved, and adding, multiplying and dividing aren't yet |
 | Debugging | gdb says the same of ncc's programs as of Clang's, word for word, in [two long talks](tests/debug) about lines, scopes, variables and types |
 | [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads ncc's code. Its own 436 tests in C have the right answers, but for two where [ncc's code says more or less than Clang's](tests/nikos.py) |
-| Broken C | 408 mistakes get the right message on the right line, and of 55,000 files damaged at random, 4 made ncc itself fail. Both causes are corrected |
+| Broken C | 430 mistakes get the right message on the right line, and of 55,000 files damaged at random, 4 made ncc itself fail. Both causes are corrected |
 
 Programs built by ncc run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. ncc itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
 
 ## What it doesn't do
 
 - SSE3 and later, functions inside functions, decimal floating point.
-- With `-g`, a debugger sees `unsigned int` where the program says `uint32_t`: names from `typedef` are only kept where a type has no other.
+- Most of what `-pedantic-errors` asks for: extensions are taken without a word.
 - `_BitInt` with more than 64 bits.
 - Anything but x86-64 Linux.
 

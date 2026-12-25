@@ -41,6 +41,16 @@ func:settle_variable = NIL(Session->:s, int64:d) never fails {
     pass NIL;
 };
 
+// What's behind an alias of an alias: LLVM wants that itself.
+func:stands_for = int64(Session->:s, int64:n) never fails {
+    int64:to = n;
+    for (int64:i in 0i64...s.globals.count) {
+        if (s.decls[to].alias.i == 0i64 || s.decls[to].slot == 0i64) { pass to; }
+        to = s.decls[to].slot;
+    }
+    pass to;
+};
+
 pub func:end_of_file = NIL(Session->:s) never fails {
     for (int64:i in 0i64...s.globals.count) { drop settle_variable(s, s.globals[i].i); }
     for (int64:i in 0i64...s.globals.count) {
@@ -49,7 +59,7 @@ pub func:end_of_file = NIL(Session->:s) never fails {
         DeclId:to = s.syms[v.alias.i].shared;
         // The other one can go by the name the linker knows.
         for (int64:k in 0i64...s.globals.count) { if (to.i == 0i64 && s.decls[s.globals[k].i].link_name.i == v.alias.i) { to = s.globals[k]; } }
-        if (to.i == 0i64 || !s.decls[to.i].defined) { drop err(s, v.loc, TYP + 161i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", which isn't defined here`); }
+        if (to.i == 0i64 || !s.decls[to.i].defined && s.decls[to.i].alias.i == 0i64) { drop err(s, v.loc, TYP + 161i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", which isn't defined here`); }
         else { s.decls[s.globals[i].i].slot = to.i; }
     }
     pass NIL;
@@ -277,7 +287,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         if (d.alias.i != 0i64) {
             string:kind = is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "");
             string:ty = is (d.kind == DKind.Func) : "void ()" : `[&{raw size_of(s, d.ty)} x i8]`;
-            relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}alias &{ty}, ptr &{raw global_name(s, d.slot)}` + "\n");
+            relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}alias &{ty}, ptr &{raw global_name(s, raw stands_for(s, d.slot))}` + "\n");
         }
         else if (d.kind == DKind.Var) { relay write_variable(s, out, n); }
     }

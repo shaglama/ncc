@@ -55,7 +55,7 @@ pub func:link_sizes = NIL(Session->:s, Chain->:c, int64:from) never fails {
 // --- labels --------------------------------------------------------------------------------------------
 
 pub func:new_label = LabelId(Session->:s, SymId:name, Loc:loc) never fails {
-    drop list_push(@s.labels, Label{ name: name, placed: false, taken: false, block: 0i64, scope: 0i64, loc: loc });
+    drop list_push(@s.labels, Label{ name: name, placed: false, taken: false, block: 0i64, scope: 0i64, reach: 0i64, loc: loc });
     pass LabelId{ i: s.labels.count - 1i64 };
 };
 
@@ -73,6 +73,7 @@ func:labeled = StmtId(Session->:s, LabelId:l, bool:in_list, Loc:loc) {
     Stmt:st = raw new_stmt(SOp.Labeled, loc);
     st.label = l;
     s.labels[l.i].placed = true;
+    s.labels[l.i].reach = s.reach;
     Attrs:a = raw no_attrs();
     relay attributes(s, @a);
     // Between braces, what comes after a hundred cases needn't be a hundred levels deep.
@@ -88,6 +89,7 @@ func:case_label = StmtId(Session->:s, bool:in_list) {
     Loc:loc = s.tok.loc;
     drop advance(s);
     if (s.switches == 0i64) { relay wrong(s, 50i64, `"case" belongs in a switch`); }
+    drop check_jump(s, s.switch_reach, s.reach, loc);
     int64:of = s.switches;
     QT:ty = raw type_of(s, s.stmts[of].a);
     int64:errors = s.errors;
@@ -155,10 +157,13 @@ func:switch_statement = StmtId(Session->:s, Loc:loc) {
     st.a = raw promoted(s, e);
     StmtId:id = raw add_stmt(s, st);
     int64:outer = s.switches;
+    int64:outer_reach = s.switch_reach;
     s.switches = id.i;
+    s.switch_reach = s.reach;
     s.breaks += 1i64;
-    Result<StmtId>:body = statement(s);
+    Result<StmtId>:body = inner_statement(s);
     s.switches = outer;
+    s.switch_reach = outer_reach;
     s.breaks -= 1i64;
     if (body.is_error) { fail Syntax; }
     s.stmts[id.i].s1 = body ?! Syntax;
@@ -171,7 +176,7 @@ func:switch_statement = StmtId(Session->:s, Loc:loc) {
 func:loop_body = StmtId(Session->:s) {
     s.loops += 1i64;
     s.breaks += 1i64;
-    Result<StmtId>:r = statement(s);
+    Result<StmtId>:r = inner_statement(s);
     s.loops -= 1i64;
     s.breaks -= 1i64;
     if (r.is_error) { fail Syntax; }
@@ -196,6 +201,7 @@ func:for_statement = StmtId(Session->:s, Loc:loc) {
 
 func:rest_of_for = StmtId(Session->:s, Loc:loc) {
     Stmt:st = raw new_stmt(SOp.For, loc);
+    if (raw at(s, Tok.LBracket)) { Attrs:a = raw no_attrs(); relay attributes(s, @a); }
     if (raw starts_declaration(s, s.tok)) {
         Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
         relay local_declaration(s, @c);
@@ -253,6 +259,7 @@ func:asm_operand_list = int64(Session->:s, bool:outputs) {
         for (int64:i in 0i64...o.len) { if (s.text[o.at + i] == 109u8) { in_memory = true; } }
         o.e = is (outputs || in_memory && s.exprs[e.i].lval) : e : raw value_of(s, e);
         if (outputs && !s.exprs[e.i].lval && !(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "what an asm writes to has to be a thing, not a value"); }
+        else if (outputs && raw has_q(raw type_of(s, e), Q_CONST)) { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "an asm can't write to what's const"); }
         drop list_push(@s.asm_operands, o);
         n += 1i64;
         if (!(raw accept(s, Tok.Comma))) { break; }
@@ -295,7 +302,9 @@ pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
                     while (raw at(s, Tok.Ident)) unbounded {
                         Loc:at_label = s.tok.loc;
                         SymId:name = relay expect_name(s, "a label");
-                        drop list_push(@s.asm_labels, raw label_called(s, name, at_label));
+                        LabelId:to = raw label_called(s, name, at_label);
+                        drop list_push(@s.asm_labels, to);
+                        drop list_push(@s.jumps, Jump{ label: to, reach: s.reach, loc: at_label });
                         x.label_count += 1i64;
                         if (!(raw accept(s, Tok.Comma))) { break; }
                     }
@@ -389,7 +398,12 @@ pub func:statement = StmtId(Session->:s) {
     bool:in_list = s.in_list;
     s.in_list = false;
     relay deeper(s);
+    // And each of those is one itself, for what its condition declares.
+    bool:own = !s.opt.c89 && (t.kind == Tok.KwWhile || t.kind == Tok.KwDo || t.kind == Tok.KwSwitch);
+    int64:mark = s.bindings.count;
+    if (own) { mark = raw open_scope(s); }
     StmtId:id = relay one_statement(s, t, in_list);
+    if (own) { drop close_scope(s, mark); }
     s.nest -= 1i64;
     pass id;
 };
@@ -403,21 +417,30 @@ func:if_statement = StmtId(Session->:s) {
     while (true) unbounded {                    // each turn reads an `if`
         Stmt:st = raw new_stmt(SOp.If, s.tok.loc);
         drop advance(s);
-        discard(raw open_scope(s));
+        if (!s.opt.c89) { discard(raw open_scope(s)); }
         st.a = relay bracketed_condition(s);
-        st.s1 = relay statement(s);
+        st.s1 = relay inner_statement(s);
         StmtId:id = raw add_stmt(s, st);
         if (first.i == 0i64) { first = id; } else { s.stmts[last.i].s2 = id; }
         last = id;
         if (!(raw accept(s, Tok.KwElse))) { break; }
         if (!(raw at(s, Tok.KwIf))) {
-            StmtId:other = relay statement(s);
+            StmtId:other = relay inner_statement(s);
             s.stmts[id.i].s2 = other;
             break;
         }
     }
-    drop back_to_scope(s, mark, depth);
+    if (!s.opt.c89) { drop back_to_scope(s, mark, depth); }
     pass first;
+};
+
+// C99 6.8.4 and 6.8.5: what an `if`, a switch or a loop has in it is a block, with braces or without.
+func:inner_statement = StmtId(Session->:s) {
+    if (s.opt.c89) { pass relay statement(s); }
+    int64:mark = raw open_scope(s);
+    StmtId:st = relay statement(s);             // a mistake goes back to an outer scope by itself
+    drop close_scope(s, mark);
+    pass st;
 };
 
 func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
@@ -448,6 +471,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
         (Tok.KwDefault) {
             drop advance(s);
             if (s.switches == 0i64) { relay wrong(s, 50i64, `"default" belongs in a switch`); }
+            drop check_jump(s, s.switch_reach, s.reach, loc);
             relay expect(s, Tok.Colon, `":"`);
             LabelId:l = raw new_label(s, NO_SYM, loc);
             if (s.stmts[s.switches].label.i != 0i64) { drop err(s, loc, TYP + 132i64, "this switch has two defaults"); }
@@ -466,6 +490,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
                 Loc:at_name = s.tok.loc;
                 SymId:name = relay expect_name(s, "a label");
                 st.label = raw label_called(s, name, at_name);
+                drop list_push(@s.jumps, Jump{ label: st.label, reach: s.reach, loc: loc });
             }
             relay expect(s, Tok.Semi, `";"`);
             pass raw add_stmt(s, st);
@@ -490,10 +515,12 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
                 pass relay labeled(s, l, in_list, loc);
             }
         },
-        (Tok.KwAttribute) {
-            Attrs:a = raw no_attrs();
-            relay attributes(s, @a);
-            pass relay statement(s);
+        (Tok.KwAttribute, Tok.LBracket) {
+            if (t.kind == Tok.KwAttribute || (raw peek(s)).kind == Tok.LBracket) {
+                Attrs:a = raw no_attrs();
+                relay attributes(s, @a);
+                pass relay statement(s);
+            }
         },
         (Tok.KwElse) { relay wrong(s, 54i64, `there's no "if" for this "else"`); },
         (*) { }

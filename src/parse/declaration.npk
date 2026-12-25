@@ -10,6 +10,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/settled.npk".*;
 use "../sema/static_data.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
@@ -39,6 +40,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     if (lanes != 0i64) { v.ty = raw vector_over(s, v.ty, lanes, d.loc); }
     v.kind = is (raw is_function(s, v.ty)) : DKind.Func : DKind.Var;
     if (p.storage == Storage.Typedef) { v.kind = DKind.Typedef; }
+    drop check_stated(s, p, v.ty, v.loc);
     v.tls = p.tls;
     v.is_inline = p.is_inline;
     v.is_extern = p.storage == Storage.Extern;
@@ -83,20 +85,6 @@ func:sound_type = QT(Session->:s, Decl:v, bool:defines) never fails {
     pass ty;
 };
 
-// What a constexpr is, once it has its value.
-func:settle = NIL(Session->:s, DeclId:d, int64:first, Loc:loc) never fails {
-    if (!(raw is_scalar(s, s.decls[d.i].ty)) || first == 0i64) { pass NIL; }
-    ExprId:e = s.items[first].e;
-    if (!(raw is_constant(s, e))) {
-        if (!(raw is_bad_expr(s, e))) { drop err(s, loc, CEV + 4i64, "a constexpr has to have a value that's known now"); }
-        pass NIL;
-    }
-    uint128:v = s.exprs[e.i].v;
-    s.decls[d.i].known = true;
-    s.decls[d.i].v = v;
-    pass NIL;
-};
-
 // `= ...` for a variable that lasts.
 func:static_initializer = NIL(Session->:s, DeclId:d, bool:is_constexpr) {
     Loc:loc = s.tok.loc;
@@ -105,10 +93,16 @@ func:static_initializer = NIL(Session->:s, DeclId:d, bool:is_constexpr) {
     s.decls[d.i].ty = ty;
     drop fill_static(s, d, first);
     if (is_constexpr) { drop settle(s, d, first, loc); }
-    if (!s.decls[d.i].known && raw has_q(ty, Q_CONST) && !(raw has_q(ty, Q_VOLATILE)) && raw is_scalar(s, ty) && first > 0i64) {
-        ExprId:e = raw settled(s, s.items[first].e, true);
-        if (raw is_constant(s, e)) { s.decls[d.i].given = true; s.decls[d.i].v = s.exprs[e.i].v; }
-    }
+    drop count_on(s, d, first);
+    pass NIL;
+};
+
+// A const with a number that's known now is as good as that number, for what lasts and is set from it.
+func:count_on = NIL(Session->:s, DeclId:d, int64:first) never fails {
+    QT:ty = s.decls[d.i].ty;
+    if (s.decls[d.i].known || s.decls[d.i].weak || first <= 0i64 || !(raw has_q(ty, Q_CONST)) || raw has_q(ty, Q_VOLATILE) || !(raw is_scalar(s, ty))) { pass NIL; }
+    ExprId:e = raw settled(s, s.items[first].e, true);
+    if (raw is_constant(s, e)) { s.decls[d.i].given = true; s.decls[d.i].v = s.exprs[e.i].v; }
     pass NIL;
 };
 
@@ -124,7 +118,8 @@ func:inferred = NIL(Session->:s, Spec->:p, Chain->:c) {
         v.name = name;
         v.loc = loc;
         v.defined = true;
-        v.ty = raw qualified(s, raw type_of(s, e), p.ty.q);
+        v.ty = raw qualified(s, raw type_of(s, e), is (p.is_constexpr) : p.ty.q | Q_CONST : p.ty.q);
+        v.is_constexpr = p.is_constexpr;
         drop list_push(@s.items, Item{ offset: 0i64, ty: raw type_of(s, e), bit: 0i64, width: 0i64, e: e, next: 0i64 });
         int64:first = s.items.count - 1i64;
         if (s.scope == 0i64 || p.storage == Storage.Static) {
@@ -174,6 +169,7 @@ func:declare_typedef = NIL(Session->:s, Decl:v) never fails {
 func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:c) {
     Decl:v = given;
     bool:has_value = raw at(s, Tok.Eq);
+    if (p.is_constexpr) { v.ty = raw qualified(s, v.ty, Q_CONST); }
     if (p.storage == Storage.Extern) {
         if (has_value) { drop err(s, v.loc, TYP + 143i64, `an "extern" in a function can't have a value`); }
         v.lasting = true;
@@ -183,6 +179,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     }
     v.ty = raw sound_type(s, v, true);
     v.defined = true;
+    v.is_constexpr = p.is_constexpr;
     if (p.is_constexpr && !has_value) { drop err(s, v.loc, CEV + 4i64, "a constexpr has to have a value that's known now"); }
     if (p.storage == Storage.Static || p.tls) {
         v.lasting = true;
@@ -220,9 +217,11 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
             }
             QT:ty = v.ty;
             st.item = relay initializer(s, @ty);
+            drop fits_the_stack(s, ty, loc);
             s.decls[d.i].ty = ty;
             if (st.item == 0i64) { st.item = -1i64; }           // `{}`: nothing but zeros
             if (p.is_constexpr) { drop settle(s, d, st.item, loc); }
+            else { drop count_on(s, d, st.item); }
         }
         if (!(raw is_complete(s, s.decls[d.i].ty)) && !(raw is_bad(s.decls[d.i].ty))) {
             drop err(s, v.loc, TYP + 142i64, `"&{raw name_of(s, v.name)}" is a "&{raw type_text(s, v.ty)}", whose size isn't known`);
@@ -248,6 +247,7 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c) {
         relay asm_name(s, @a);
         relay attributes(s, @a);
         Decl:v = raw draft(s, @p, d, @a);
+        if (raw is_modified(s, v.ty)) { drop open_reach(s, s.scope, false); }
         if (v.kind == DKind.Typedef) { drop declare_typedef(s, v); }
         else if (v.kind == DKind.Func) {
             discard(raw declare_function(s, @p, v));
@@ -265,9 +265,11 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c) {
 func:file_variable = NIL(Session->:s, Spec->:p, Decl:given) {
     Decl:v = given;
     bool:has_value = raw at(s, Tok.Eq);
+    if (p.is_constexpr) { v.ty = raw qualified(s, v.ty, Q_CONST); }
     bool:defines = has_value || p.storage != Storage.Extern;
     v.ty = raw sound_type(s, v, has_value);
     v.lasting = true;
+    v.is_constexpr = p.is_constexpr;
     if (raw is_modified(s, v.ty)) { v.ty = raw plain(T_BAD); }
     if (p.storage == Storage.Static || p.is_constexpr) { v.linkage = Linkage.Internal; }
     else if (p.storage != Storage.Extern) { v.linkage = Linkage.External; }
@@ -292,6 +294,15 @@ func:file_variable = NIL(Session->:s, Spec->:p, Decl:given) {
 
 // `int f(a, b) int a; char *b; { ... }`: what the parameters are.
 func:old_parameters = NIL(Session->:s, DOp:op) {
+    // One of them can depend on another: `int f(n, a) int n; int a[n];`.
+    int64:mark = raw open_scope(s);
+    Result<NIL>:r = old_ones(s, op);
+    drop close_scope(s, mark);
+    if (r.is_error) { fail Syntax; }
+    pass NIL;
+};
+
+func:old_ones = NIL(Session->:s, DOp:op) {
     while (!(raw at(s, Tok.LBrace))) unbounded {            // each turn reads a declaration
         Spec:p = relay specifiers(s, true);
         while (true) unbounded {
@@ -308,6 +319,7 @@ func:old_parameters = NIL(Session->:s, DOp:op) {
                 s.decls[v.i].ty = ty;
                 s.decls[v.i].written = d.written;
                 s.decls[v.i].is_register = p.storage == Storage.Register;
+                if ((raw here_already(s, d.name)).i == 0i64) { drop bind(s, d.name, v); }
             }
             if (!found) { drop err(s, d.loc, TYP + 149i64, `"&{raw name_of(s, d.name)}" isn't one of the parameters`); }
             if (!(raw accept(s, Tok.Comma))) { break; }
@@ -322,6 +334,10 @@ func:old_parameters = NIL(Session->:s, DOp:op) {
 };
 
 func:check_labels = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...s.jumps.count) {
+        Jump:j = s.jumps[i];
+        if (s.labels[j.label.i].placed) { drop check_jump(s, j.reach, s.labels[j.label.i].reach, j.loc); }
+    }
     for (int64:i in 1i64...s.labels.count) {
         Label:l = s.labels[i];
         if (!l.placed && l.name.i != 0i64) { drop err(s, l.loc, SYN + 64i64, `there's no label "&{raw name_of(s, l.name)}" in this function`); }
@@ -329,12 +345,35 @@ func:check_labels = NIL(Session->:s) never fails {
     pass NIL;
 };
 
-func:function_body = NIL(Session->:s, Spec->:p, Decl:v, DOp:op) {
+// Does the function `new`, with the parameters of `op`, have the types that the prototype `was` gave?
+func:as_promised = bool(Session->:s, QT:was, QT:new, DOp:op) never fails {
+    if (!(raw is_function(s, was))) { pass false; }
+    TypeDesc:d = raw desc(s, was);
+    if (d.proto == Proto.Open || d.count != op.count || !(raw compatible(s, d.elem, raw elem_of(s, new)))) { pass false; }
+    for (int64:i in 0i64...op.count) {
+        if (!(raw compatible(s, raw unqual(s.params[d.first + i]), raw unqual(s.decls[s.pdecls[op.first + i].i].ty)))) { pass false; }
+    }
+    pass true;
+};
+
+func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
+    Decl:v = given;
+    int64:sizes = s.sizes.count;
     if (op.names_only) { relay old_parameters(s, op); }
     // GNU's `extern inline` gives way to one that's written out later for everybody.
     DeclId:was = s.syms[v.name.i].shared;
     bool:gives_way = was.i != 0i64 && s.decls[was.i].is_extern && s.decls[was.i].is_inline && (s.decls[was.i].gnu_inline || s.opt.gnu_inline)
         && !(p.is_inline && p.storage == Storage.Extern);
+    if (op.names_only && was.i != 0i64) {
+        TypeDesc:said_so = raw desc(s, s.decls[was.i].ty);
+        if (said_so.kind == TKind.Function && said_so.proto == Proto.Fixed && said_so.count != op.count) {
+            drop err(s, v.loc, TYP + 43i64, `"&{raw name_of(s, v.name)}" had &{said_so.count} parameters before, and has &{op.count} here`);
+            drop note_first(s, was);
+        }
+    }
+    // An old way of writing it that agrees with a prototype is as good as that prototype.
+    bool:open = op.names_only && !(was.i != 0i64 && raw as_promised(s, s.decls[was.i].ty, v.ty, op));
+    if (op.names_only && !open) { v.ty = s.decls[was.i].ty; }
     DeclId:f = raw declare_function(s, p, v);
     if (gives_way) { s.decls[f.i].is_extern = false; s.decls[f.i].gnu_inline = false; s.decls[f.i].only_inline = false; s.decls[f.i].is_inline = false; }
     if (s.decls[f.i].defined && !gives_way) {
@@ -344,7 +383,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:v, DOp:op) {
     s.decls[f.i].defined = true;
     s.decls[f.i].loc = v.loc;
     s.decls[f.i].written = v.written;
-    s.decls[f.i].old_style = op.names_only;
+    s.decls[f.i].old_style = open;
     // This is what the body goes by, whatever was said before.
     QT:said = s.decls[f.i].ty;
     if (!(raw is_function(s, said))) { fail Syntax; }
@@ -366,6 +405,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:v, DOp:op) {
         drop bind(s, x.name, d);
     }
     Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
+    drop link_sizes(s, @c, sizes);
     for (int64:i in 0i64...op.size_count) { drop link(s, @c, s.param_sizes[op.sizes + i]); }
     int64:errors = s.errors;
     int64:nest = s.nest;

@@ -9,7 +9,8 @@ struct unknown;
 struct unknown gives(void);
 int size = sizeof(int static);   //~ error SYN-017
 int called = sizeof(int name);   //~ error SYN-022
-int not_a_type = sizeof(static int);        //~ error SYN-032
+int not_a_type = sizeof(static int);        //~ error SYN-017
+int nothing = +;                          //~ error SYN-032
 auto int automatic(void);         //~ error SYN-*
 register int registered(void);    //~ error SYN-060
 register int outside;             //~ error SYN-062

@@ -263,7 +263,7 @@ pub func:value_of = ExprId(Session->:s, ExprId:e) never fails {
         (*) { }
     }
     if (!x.lval) { pass e; }
-    if (x.op == EOp.Var && s.decls[x.n].known) {
+    if ((x.op == EOp.Var || x.op == EOp.Compound) && s.decls[x.n].known && !(raw is_pointer(s, x.ty))) {   // a null pointer that's no null pointer constant
         Expr:c = raw node(is (raw is_float(s, x.ty)) : EOp.Flt : EOp.Int, raw unqual(x.ty), NO_EXPR, NO_EXPR, x.loc);
         c.v = s.decls[x.n].v;
         pass raw add_expr(s, c);
@@ -367,7 +367,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
         pass raw bad_expr(s, x.loc);
     }
     bool:from_pointer = raw is_pointer(s, x.ty);
-    if (t == TKind.Bool && (from_pointer || raw kind_of(s, x.ty) == TKind.Nullptr)) { pass raw cast_to(s, e, to); }
+    if (raw number_kind(s, to) == TKind.Bool && (from_pointer || raw kind_of(s, x.ty) == TKind.Nullptr)) { pass raw cast_to(s, e, to); }
     if (t == TKind.Pointer || t == TKind.Nullptr) {
         if (raw is_null(s, e)) { pass raw cast_to(s, e, to); }
         if (t == TKind.Pointer && from_pointer) {

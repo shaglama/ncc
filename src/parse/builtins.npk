@@ -12,6 +12,7 @@ use "../contracts/session.npk".*;
 use "../sema/complex_ops.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/settled.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
@@ -34,11 +35,44 @@ func:name_full = NIL(Session->:s, string:name, Builtin:b) never fails {
 };
 
 // v nothing, i int, l long, z size_t, u unsigned, U unsigned long, p void *, P const void *,
-// s char *, S const char *, d double, f float, L long double, I int *, D double *, F float *, C G X _Complex double, float and long double, `.` the rest
-func:library = NIL(Session->:s, string:name, string:kinds) never fails {
+// V va_list, s char *, S const char *, d double, f float, L long double, I int *, D double *, F float *, C G X _Complex double, float and long double, `.` the rest
+func:library = NIL(Session->:s, string:name, string:kinds) never fails { pass raw library_as(s, name, name, kinds); };
+
+// The builtin `name`, which the library calls something else.
+func:library_as = NIL(Session->:s, string:name, string:there, string:kinds) never fails {
     drop name_it(s, name, Builtin.Library);
     SymId:sym = raw intern(s, "__builtin_" + name);
-    drop list_push(@s.library, Library{ builtin: sym, name: name + "", kinds: kinds + "" });
+    drop list_push(@s.library, Library{ builtin: sym, name: there + "", kinds: kinds + "" });
+    pass NIL;
+};
+
+// The rest of <string.h>, <strings.h>, <stdio.h> and <math.h>, and what glibc calls instead when it's asked to check sizes.
+func:more_library = NIL(Session->:s) never fails {
+    drop library(s, "strndup", "sSz"); drop library(s, "stpncpy", "ssSz"); drop library(s, "strnlen", "zSz"); drop library(s, "strcasecmp", "iSS");
+    drop library(s, "strncasecmp", "iSSz"); drop library(s, "bcmp", "iPPz"); drop library(s, "bcopy", "vPpz"); drop library(s, "bzero", "vpz");
+    drop library(s, "index", "sSi"); drop library(s, "rindex", "sSi"); drop library(s, "aligned_alloc", "pzz");
+    drop library(s, "vprintf", "iSV"); drop library(s, "vsprintf", "isSV"); drop library(s, "vsnprintf", "iszSV"); drop library(s, "vfprintf", "ipSV");
+    drop library(s, "fprintf", "ipS."); drop library(s, "fputs", "iSp"); drop library(s, "fputc", "iip"); drop library(s, "fwrite", "zPzzp");
+    string[11]:is_a = [ "isalnum", "isblank", "iscntrl", "isgraph", "islower", "ispunct", "isspace", "isupper", "isxdigit", "isascii", "toascii" ];
+    for (int64:i in 0i64...11i64) { drop library(s, is_a[i] + "", "ii"); }
+    string[22]:one = [ "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp10", "pow10", "gamma", "significand", "expm1", "log1p", "logb", "erf", "erfc", "j0", "j1", "y0", "y1", "tgamma", "lgamma", "roundeven" ];
+    for (int64:i in 0i64...22i64) { drop library(s, one[i] + "", "dd"); drop library(s, one[i] + "f", "ff"); drop library(s, one[i] + "l", "LL"); }
+    string[4]:two = [ "remainder", "nextafter", "fdim", "drem" ];
+    for (int64:i in 0i64...4i64) { drop library(s, two[i] + "", "ddd"); drop library(s, two[i] + "f", "fff"); drop library(s, two[i] + "l", "LLL"); }
+    string[4]:whole = [ "lrint", "lround", "llrint", "llround" ];
+    for (int64:i in 0i64...4i64) { drop library(s, whole[i] + "f", "lf"); drop library(s, whole[i] + "l", "lL"); }
+    drop library(s, "ilogb", "id"); drop library(s, "ilogbf", "if"); drop library(s, "ilogbl", "iL"); drop library(s, "fmal", "LLLL");
+    drop library(s, "scalbn", "ddi"); drop library(s, "scalbnf", "ffi"); drop library(s, "scalbnl", "LLi");
+    drop library(s, "scalbln", "ddl"); drop library(s, "scalblnf", "ffl"); drop library(s, "scalblnl", "LLl");
+    drop library(s, "frexpf", "ffI"); drop library(s, "frexpl", "LLI"); drop library(s, "modff", "ffF");
+    drop library(s, "sincos", "vdDD"); drop library(s, "sincosf", "vfFF");
+    drop library_as(s, "powi", "__powidf2", "ddi"); drop library_as(s, "powif", "__powisf2", "ffi"); drop library_as(s, "powil", "__powixf2", "LLi");
+    drop library(s, "__clear_cache", "vpp");
+    drop library(s, "__memcpy_chk", "ppPzz"); drop library(s, "__memmove_chk", "ppPzz"); drop library(s, "__mempcpy_chk", "ppPzz"); drop library(s, "__memset_chk", "ppizz");
+    drop library(s, "__strcpy_chk", "ssSz"); drop library(s, "__stpcpy_chk", "ssSz"); drop library(s, "__strcat_chk", "ssSz");
+    drop library(s, "__strncpy_chk", "ssSzz"); drop library(s, "__stpncpy_chk", "ssSzz"); drop library(s, "__strncat_chk", "ssSzz");
+    drop library(s, "__sprintf_chk", "isizS."); drop library(s, "__snprintf_chk", "iszizS."); drop library(s, "__vsprintf_chk", "isizSV"); drop library(s, "__vsnprintf_chk", "iszizSV");
+    drop library(s, "__printf_chk", "iiS."); drop library(s, "__fprintf_chk", "ipiS."); drop library(s, "__vprintf_chk", "iiSV"); drop library(s, "__vfprintf_chk", "ipiSV");
     pass NIL;
 };
 
@@ -142,6 +176,7 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop library(s, "ldexp", "ddi"); drop library(s, "ldexpf", "ffi"); drop library(s, "ldexpl", "LLi");
     drop library(s, "frexp", "ddI"); drop library(s, "modf", "ddD"); drop library(s, "fma", "dddd"); drop library(s, "fmaf", "ffff");
     drop library(s, "lrint", "ld"); drop library(s, "lround", "ld"); drop library(s, "llrint", "ld"); drop library(s, "llround", "ld");
+    drop more_library(s);
     pass NIL;
 };
 
@@ -184,6 +219,7 @@ func:type_for = QT(Session->:s, uint8:c) never fails {
         (122u8, 85u8) { pass raw plain(T_ULONG); }, (117u8) { pass raw plain(T_UINT); }, (100u8) { pass raw plain(T_DOUBLE); },
         (102u8) { pass raw plain(T_FLOAT); }, (76u8) { pass raw plain(T_LDOUBLE); },
         (112u8) { pass raw pointer_to(s, raw plain(T_VOID)); }, (80u8) { pass raw pointer_to(s, QT{ t: T_VOID, q: Q_CONST }); },
+        (86u8) { pass raw pointer_to(s, raw plain(s.va_tag)); },
         (67u8) { pass raw complex_of(s, raw plain(T_DOUBLE)); }, (71u8) { pass raw complex_of(s, raw plain(T_FLOAT)); }, (88u8) { pass raw complex_of(s, raw plain(T_LDOUBLE)); },
         (115u8) { pass raw pointer_to(s, raw plain(T_CHAR)); }, (83u8) { pass raw pointer_to(s, QT{ t: T_CHAR, q: Q_CONST }); },
         (73u8) { pass raw pointer_to(s, raw plain(T_INT)); }, (68u8) { pass raw pointer_to(s, raw plain(T_DOUBLE)); },
@@ -219,6 +255,8 @@ func:library_function = DeclId(Session->:s, SymId:builtin, Loc:loc) never fails 
         d.ty = raw function_of(s, ret, proto, params.count);
         d.loc = loc;
         d.noreturn = raw sym_reads(s, name, "abort") || raw sym_reads(s, name, "exit") || raw sym_reads(s, name, "_exit");
+        if (was.i != 0i64 && s.decls[was.i].kind == DKind.Func && raw compatible(s, raw elem_of(s, s.decls[was.i].ty), ret)) { s.decls[was.i].ty = d.ty; pass was; }
+        d.implied = true;
         // The name itself still isn't known to the program.
         DeclId:was_known = s.syms[name.i].decl;
         DeclId:f = raw declare_shared(s, d);
@@ -352,36 +390,60 @@ func:not_a_number = ExprId(Session->:s, List<ExprId>->:args, TypeId:ty, bool:qui
     pass raw float_expr(s, r, raw plain(ty), loc);
 };
 
-// How many bytes there are from where `e` points to the end of the variable it's in, or -1.
-func:room_at = int64(Session->:s, ExprId:e) never fails {
+// How many bytes there are from where a pointer points to the end of the variable it's in, `all`, and
+// to the end of the member that it's in, `part`. Or -1.
+struct:Room = { int64:all; int64:part; };
+
+fixed Room:NO_ROOM_KNOWN = Room{ all: -1i64, part: -1i64 };
+
+func:up_to = int64(int64:size, int64:offset) pure never fails { pass is (offset < 0i64 || offset > size) : 0i64 : size - offset; };
+
+func:room_at = Room(Session->:s, ExprId:e) never fails {
     ExprId:p = e;
     int64:offset = 0i64;
     bool:is_place = false;
+    int64:part = -1i64;
+    bool:in_member = false;             // the nearest member has been seen
+    bool:may_go_on = false;             // it's an array at the end of its struct, as old programs write a longer one
     int64:left = s.exprs[e.i].height + 1i64;
     while (left > 0i64) decreases left {
         left -= 1i64;
         Expr:x = s.exprs[p.i];
+        Room:from_pointer = Room{ all: -1i64, part: is (may_go_on) : -1i64 : part };
         pick (x.op) {
-            (EOp.Cast) { if (is_place || !(raw is_pointer(s, raw type_of(s, x.a)))) { pass -1i64; } p = x.a; },
+            (EOp.Cast) { if (is_place || !(raw is_pointer(s, raw type_of(s, x.a)))) { pass from_pointer; } p = x.a; },
             (EOp.PtrAdd) {
-                if (is_place || !(raw is_int(s, x.b)) || x.c.i != 0i64) { pass -1i64; }
+                if (is_place || !(raw is_int(s, x.b)) || x.c.i != 0i64) { pass from_pointer; }
                 int64:by = raw small_value(s, x.b);
-                if (by < -1048576i64 || by > 1048576i64 || x.n > 1048576i64) { pass -1i64; }
+                if (by < -1048576i64 || by > 1048576i64 || x.n > 1048576i64) { pass from_pointer; }
                 offset += by * x.n;
                 p = x.a;
             },
             (EOp.AddrOf) { is_place = true; p = x.a; },
             (EOp.Deref) { is_place = false; p = x.a; },
-            (EOp.Member) { if (!is_place) { pass -1i64; } offset += s.members[x.n].offset; p = x.a; },
-            (EOp.Var, EOp.Compound, EOp.Str) {
-                if (!is_place || !(raw is_complete(s, x.ty)) || raw is_variable(s, x.ty)) { pass -1i64; }
-                int64:all = raw size_of(s, x.ty);
-                pass is (offset < 0i64 || offset > all) : 0i64 : all - offset;
+            (EOp.Member) {
+                if (!is_place) { pass from_pointer; }
+                if (!in_member) {
+                    in_member = true;
+                    if (raw is_complete(s, x.ty) && !(raw is_variable(s, x.ty))) { part = raw up_to(raw size_of(s, x.ty), offset); }
+                    Record:r = s.records[(raw desc(s, raw type_of(s, x.a))).rec.i];
+                    may_go_on = raw is_array(s, x.ty) && (r.is_union || x.n == r.first + r.count - 1i64);
+                }
+                offset += s.members[x.n].offset;
+                p = x.a;
             },
-            (*) { pass -1i64; }
+            (EOp.Var, EOp.Compound, EOp.Str) {
+                if (!is_place || !(raw is_complete(s, x.ty)) || raw is_variable(s, x.ty)) { pass from_pointer; }
+                int64:size = raw size_of(s, x.ty);
+                // What a flexible member has comes after the rest.
+                if (x.op != EOp.Str && raw is_record(s, x.ty) && s.decls[x.n].image != 0i64 && s.inits[s.decls[x.n].image].len > size) { size = s.inits[s.decls[x.n].image].len; }
+                int64:all = raw up_to(size, offset);
+                pass Room{ all: all, part: is (part < 0i64) : all : part };
+            },
+            (*) { pass from_pointer; }
         }
     }
-    pass -1i64;
+    pass NO_ROOM_KNOWN;
 };
 
 // One that takes any kind of floating point.
@@ -684,8 +746,14 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
         (Builtin.ObjectSize) {
             relay count_args(s, args, 2i64, 2i64, loc);
             int64:which = raw small_value(s, (<-args)[1i64]);
-            int64:left = raw room_at(s, (<-args)[0i64]);
-            if (left >= 0i64 && which < 3i64) { pass raw int_of(s, left, T_ULONG, loc); }
+            Room:left = raw room_at(s, (<-args)[0i64]);
+            if (which == 1i64 || which == 3i64) { left.all = left.part; }
+            if (which == 2i64 && left.all < 0i64) { left.all = left.part; }         // at least that
+            if (left.all >= 0i64) { pass raw int_of(s, left.all, T_ULONG, loc); }
+            // LLVM can find out more, once it has put things together, but not about members.
+            if (s.opt.optimize && s.scope > 0i64 && which >= 0i64 && which < 3i64 && raw is_quiet(s, (<-args)[0i64]) && raw is_pointer(s, raw type_of(s, (<-args)[0i64]))) {
+                pass raw call_builtin(s, b, args, raw plain(T_ULONG), T_VOID, loc);
+            }
             pass raw int_of(s, is (which >= 2i64) : 0i64 : -1i64, T_ULONG, loc);
         },
         (Builtin.Prefetch) {

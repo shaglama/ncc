@@ -13,6 +13,7 @@ use "../lex/literals.npk".*;
 use "../sema/complex_ops.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/settled.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
@@ -20,6 +21,7 @@ use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./builtins.npk".*;
 use "./declarator.npk".*;
+use "./specifiers.npk".*;
 use "./initializer.npk".*;
 use "./scope.npk".*;
 use "./statement.npk".*;
@@ -82,6 +84,7 @@ func:number = ExprId(Session->:s, Token:t) never fails {
     uint8:c = is (left > 0i64) : s.text[t.at + r.used] | 32u8 : 0u8;
     if (left == 1i64 && c == 102u8) { ty = T_FLOAT; }
     else if (left == 1i64 && c == 108u8) { ty = T_LDOUBLE; }
+    else if (left == 1i64 && c == 100u8) { left = 0i64; }              // GNU's 1.0d, which says what it is anyway
     else if (left != 0i64) { r.fine = false; }
     if (!r.fine) { drop err(s, t.loc, LEX + 40i64, `"&{raw spelling(s, t)}" isn't a number that C knows`); }
     pass raw float_expr(s, r.value, raw plain(ty), t.loc);
@@ -114,6 +117,7 @@ pub func:implicit_function = DeclId(Session->:s, SymId:name, Loc:loc) never fail
     d.name = name;
     d.ty = raw function_of(s, raw plain(T_INT), Proto.Open, 0i64);
     d.loc = loc;
+    d.implied = true;
     DeclId:was = s.syms[name.i].shared;
     if (was.i != 0i64) { drop bind(s, name, was); pass was; }
     if (!s.opt.no_builtin) {
@@ -221,6 +225,7 @@ func:statement_expr = ExprId(Session->:s, Loc:loc) {
         drop skip_brackets(s);
         pass raw bad_expr(s, loc);
     }
+    drop open_reach(s, s.scope + 1i64, true);
     StmtId:b = relay block(s);
     relay expect(s, Tok.RParen, `")"`);
     Expr:e = raw node(EOp.StmtExpr, raw plain(T_VOID), NO_EXPR, NO_EXPR, loc);
@@ -244,7 +249,9 @@ func:offset_of = ExprId(Session->:s, Loc:loc) {
     SymId:name = relay expect_name(s, "the name of a member");
     e = raw member(s, e, name, false, loc);
     while (!(raw at(s, Tok.RParen))) unbounded {        // each turn reads a step
-        if (raw accept(s, Tok.Dot)) {
+        if (raw at(s, Tok.Dot) || raw at(s, Tok.Arrow)) {
+            if (raw at(s, Tok.Arrow)) { e = raw target(s, raw value_of(s, e), loc); }       // `a->b` is a[0].b
+            drop advance(s);
             name = relay expect_name(s, "the name of a member");
             e = raw member(s, e, name, false, loc);
         }
@@ -311,6 +318,7 @@ func:primary = ExprId(Session->:s) {
             relay expect(s, Tok.LParen, `"("`);
             ExprId:list = relay va_list_argument(s);
             relay expect(s, Tok.Comma, `","`);
+            int64:sizes = s.sizes.count;
             QT:ty = relay type_name(s);
             relay expect(s, Tok.RParen, `")"`);
             if (raw is_bad_expr(s, list)) { pass list; }
@@ -318,7 +326,7 @@ func:primary = ExprId(Session->:s) {
                 drop err(s, t.loc, TYP + 106i64, `no argument can be a "&{raw type_text(s, ty)}"`);
                 pass raw bad_expr(s, t.loc);
             }
-            pass raw add_expr(s, raw node(EOp.VaArg, raw unqual(ty), list, NO_EXPR, t.loc));
+            pass raw with_sizes(s, sizes, raw add_expr(s, raw node(EOp.VaArg, raw unqual(ty), list, NO_EXPR, t.loc)), t.loc);
         },
         (Tok.KwBuiltinConvertVector) {
             drop advance(s);
@@ -332,6 +340,11 @@ func:primary = ExprId(Session->:s) {
         (Tok.LParen) {
             relay deeper(s);
             drop advance(s);
+            if (raw starts_typed(s, s.tok)) {           // `--(type){ ... }`: a cast wouldn't come this far
+                ExprId:lit = relay after_type(s, t.loc);
+                s.nest -= 1i64;
+                pass lit;
+            }
             ExprId:e = NO_EXPR;
             if (raw at(s, Tok.LBrace)) { e = relay statement_expr(s, t.loc); }
             else {
@@ -467,11 +480,32 @@ func:postfix = ExprId(Session->:s, ExprId:first) {
 // `(type)` and what comes after it: a cast or a literal. The parser is at the type.
 func:after_type = ExprId(Session->:s, Loc:loc) {
     int64:sizes = s.sizes.count;
-    QT:ty = relay type_name(s);
+    Spec:p = raw no_spec(loc);
+    QT:ty = relay type_with(s, @p);
     relay expect(s, Tok.RParen, `")"`);
-    if (raw at(s, Tok.LBrace)) { pass relay postfix(s, relay compound_literal(s, ty, loc)); }
+    if (raw at(s, Tok.LBrace)) {
+        ExprId:lit = relay compound_literal(s, ty, @p, loc);
+        if (s.sizes.count > sizes) {        // still a thing with an address
+            QT:is_a = raw type_of(s, lit);
+            Expr:back = raw node(EOp.Deref, is_a, raw with_sizes(s, sizes, raw address_as(s, lit, raw pointer_to(s, is_a), loc), loc), NO_EXPR, loc);
+            back.lval = true;
+            lit = raw add_expr(s, back);
+        }
+        pass relay postfix(s, lit);
+    }
+    drop only_a_type(s, @p);
     ExprId:e = raw written_cast(s, ty, relay cast(s), loc);
     pass raw with_sizes(s, sizes, e, loc);
+};
+
+// `e` is worked out with the sizes that what comes next needs.
+pub func:worked_out = NIL(Session->:s, ExprId:e, Loc:loc) never fails {
+    Stmt:st = BLANK_STMT;
+    st.op = SOp.Expr;
+    st.a = e;
+    st.loc = loc;
+    drop list_push(@s.stmts, st);
+    pass raw list_push(@s.sizes, StmtId{ i: s.stmts.count - 1i64 });
 };
 
 // `e`, after the sizes that its types need are worked out.
@@ -481,6 +515,7 @@ func:with_sizes = ExprId(Session->:s, int64:from, ExprId:e, Loc:loc) never fails
     while (i > from) decreases i {
         i -= 1i64;
         Stmt:st = s.stmts[s.sizes[i].i];
+        if (st.op == SOp.Expr) { r = raw add_expr(s, raw node(EOp.Comma, raw type_of(s, r), st.a, r, loc)); continue; }
         ExprId:v = raw variable(s, DeclId{ i: st.n }, loc);
         ExprId:set = raw add_expr(s, raw node(EOp.Assign, raw plain(T_ULONG), v, st.a, loc));
         r = raw add_expr(s, raw node(EOp.Comma, raw type_of(s, r), set, r, loc));
@@ -490,7 +525,7 @@ func:with_sizes = ExprId(Session->:s, int64:from, ExprId:e, Loc:loc) never fails
 };
 
 pub func:cast = ExprId(Session->:s) {
-    if (raw at(s, Tok.LParen) && raw starts_type(s, raw peek(s))) {
+    if (raw at(s, Tok.LParen) && raw starts_typed(s, raw peek(s))) {
         Loc:loc = s.tok.loc;
         relay deeper(s);
         drop advance(s);
@@ -505,22 +540,28 @@ func:size_or_align = ExprId(Session->:s, bool:align, Loc:loc) {
     QT:ty = NO_QT;
     ExprId:e = NO_EXPR;
     int64:sizes = s.sizes.count;
-    if (raw at(s, Tok.LParen) && raw starts_type(s, raw peek(s))) {
+    if (raw at(s, Tok.LParen) && raw starts_typed(s, raw peek(s))) {
         drop advance(s);
-        ty = relay type_name(s);
+        Spec:p = raw no_spec(loc);
+        ty = relay type_with(s, @p);
         relay expect(s, Tok.RParen, `")"`);
-        if (raw at(s, Tok.LBrace)) { e = relay postfix(s, relay compound_literal(s, ty, loc)); }
+        if (raw at(s, Tok.LBrace)) { e = relay postfix(s, relay compound_literal(s, ty, @p, loc)); }
+        else { drop only_a_type(s, @p); }
     }
     else { e = relay unary(s); }
     if (e.i != 0i64) {
         if (raw is_bad_expr(s, e)) { pass e; }
         ty = raw type_of(s, e);
+        // C17 6.5.3.4: it's worked out when its size depends on a variable, and only then.
+        if (!align && s.fun.i != 0i64 && raw is_variable(s, ty) && !(raw is_quiet(s, e))) { drop worked_out(s, raw value_of(s, e), loc); }
         if (raw is_bit_field(s, e)) { drop err(s, loc, TYP + 111i64, "a bit-field has no size in bytes"); pass raw bad_expr(s, loc); }
     }
+    // Nothing in the brackets happens but what a size needs.
+    if (align || !(raw is_variable(s, ty))) { drop list_truncate(@s.sizes, sizes); }
     if (align) {
         int64:a = raw align_of(s, ty);
         if (e.i != 0i64 && s.exprs[e.i].op == EOp.Member) { a = s.members[s.exprs[e.i].n].align; }
-        if (e.i != 0i64 && (s.exprs[e.i].op == EOp.Var || s.exprs[e.i].op == EOp.Fun) && s.decls[s.exprs[e.i].n].align > a) { a = s.decls[s.exprs[e.i].n].align; }
+        if (e.i != 0i64 && (s.exprs[e.i].op == EOp.Var || s.exprs[e.i].op == EOp.Fun) && s.decls[s.exprs[e.i].n].align > 0i64) { a = s.decls[s.exprs[e.i].n].align; }
         pass raw int_of(s, a, T_ULONG, loc);
     }
     if (raw is_void(s, ty) || raw is_function(s, ty)) { pass raw int_of(s, 1i64, T_ULONG, loc); }          // GNU's
@@ -687,8 +728,11 @@ pub func:expression = ExprId(Session->:s) {
 // --- where only a constant will do: C17 6.6 ---------------------------------------------------------------------------
 
 // The answer is an Int, whatever was there.
-pub func:constant = ExprId(Session->:s, string:what) {
-    ExprId:e = raw settled(s, raw value_of(s, relay conditional(s)), false);
+pub func:constant = ExprId(Session->:s, string:what) { pass relay constant_like(s, what, false); };
+
+// `given` is whether what a const variable starts with will do, as it does for a bit-field's width.
+pub func:constant_like = ExprId(Session->:s, string:what, bool:given) {
+    ExprId:e = raw settled(s, raw value_of(s, relay conditional(s)), given);
     if (raw is_int(s, e) && raw is_integer(s, raw type_of(s, e))) { pass e; }
     if (!(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, CEV + 1i64, `&{what} has to be an integer that's known now, and this isn't`); }
     pass raw int_of(s, 1i64, T_INT, s.exprs[e.i].loc);

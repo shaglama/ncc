@@ -35,6 +35,7 @@ pub struct:Options = {
     bool:pie;                   // and it's for a program
     bool:optimize;              // something after ncc will: only __OPTIMIZE__ tells
     bool:wrapv;                 // signed arithmetic goes round
+    bool:c94;                   // C90 with the amendment of 1994
     bool:c89;                   // no __STDC_VERSION__
     bool:gnu_inline;            // `inline` as GNU had it before C99
     bool:common;                // a variable without a value can be in several files
@@ -124,6 +125,10 @@ pub struct:Session = {
     List<Stmt>:stmts;
     List<Case>:cases;
     List<Label>:labels;
+    List<Reach>:reaches;        // of this function
+    List<Jump>:jumps;
+    int64:reach;                // the innermost of `reaches` that's open
+    int64:switch_reach;         // and the one that the innermost switch is in
     List<Item>:items;
     List<ExprId>:elist;         // arguments
     List<AsmStmt>:asms;
@@ -166,7 +171,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, c89: false, gnu_inline: false, common: false, debug: false, folder: "/", no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
+        wrapv: false, c94: false, c89: false, gnu_inline: false, common: false, debug: false, folder: "/", no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
     };
 };
 
@@ -177,7 +182,8 @@ pub func:fresh_tree = NIL(Session->:s) never fails {
     drop list_clear(@s.exprs); drop list_push(@s.exprs, BLANK_EXPR);
     drop list_clear(@s.stmts); drop list_push(@s.stmts, BLANK_STMT);
     drop list_clear(@s.cases); drop list_push(@s.cases, Case{ low: 0u128, high: 0u128, label: NO_LABEL, next: 0i64, loc: NO_LOC });
-    drop list_clear(@s.labels); drop list_push(@s.labels, Label{ name: NO_SYM, placed: false, taken: false, block: 0i64, scope: 0i64, loc: NO_LOC });
+    drop list_clear(@s.labels); drop list_push(@s.labels, Label{ name: NO_SYM, placed: false, taken: false, block: 0i64, scope: 0i64, reach: 0i64, loc: NO_LOC });
+    drop list_clear(@s.reaches); drop list_push(@s.reaches, Reach{ outer: 0i64, scope: 0i64, in_expression: false }); drop list_clear(@s.jumps); s.reach = 0i64; s.switch_reach = 0i64;
     drop list_clear(@s.items); drop list_push(@s.items, Item{ offset: 0i64, ty: NO_QT, bit: 0i64, width: 0i64, e: NO_EXPR, next: 0i64 });
     drop list_clear(@s.elist); drop list_clear(@s.dops); drop list_clear(@s.pdecls); drop list_clear(@s.sizes); drop list_clear(@s.param_sizes);
     drop list_clear(@s.asms); drop list_clear(@s.asm_operands); drop list_clear(@s.asm_clobbers); drop list_clear(@s.asm_labels);
@@ -206,7 +212,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         records: raw list_init::<Record>(64i64), members: raw list_init::<Member>(256i64), decls: raw list_init::<Decl>(1024i64),
         bindings: raw list_init::<Binding>(64i64), scope: 0i64,
         exprs: raw list_init::<Expr>(1024i64), stmts: raw list_init::<Stmt>(256i64), cases: raw list_init::<Case>(32i64),
-        labels: raw list_init::<Label>(32i64), items: raw list_init::<Item>(256i64), elist: raw list_init::<ExprId>(256i64),
+        labels: raw list_init::<Label>(32i64), reaches: raw list_init::<Reach>(8i64), jumps: raw list_init::<Jump>(16i64), reach: 0i64, switch_reach: 0i64, items: raw list_init::<Item>(256i64), elist: raw list_init::<ExprId>(256i64),
         asms: raw list_init::<AsmStmt>(4i64), asm_operands: raw list_init::<AsmOperand>(4i64), asm_clobbers: raw list_init::<SymId>(4i64),
         asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, in_list: false, switches: 0i64, loops: 0i64, breaks: 0i64,
         dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),

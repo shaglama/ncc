@@ -126,6 +126,14 @@ pub func:starts_type = bool(Session->:s, Token:t) never fails {
     }
 };
 
+// Or a type as it's written before a compound literal, where C23 lets some of a declaration's words in?
+pub func:starts_typed = bool(Session->:s, Token:t) never fails {
+    pick (t.kind) {
+        (Tok.KwStatic, Tok.KwRegister, Tok.KwThreadLocal, Tok.KwConstexpr) { pass true; },
+        (*) { pass raw starts_type(s, t); }
+    }
+};
+
 // Or a declaration?
 pub func:starts_declaration = bool(Session->:s, Token:t) never fails {
     pick (t.kind) {

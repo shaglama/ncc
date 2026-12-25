@@ -81,8 +81,72 @@ func:is_middling = bool(Session->:s, ExprId:e) never fails {
     pass r.class == Class.Finite && r.exp < far && r.exp > 0i64 - far;
 };
 
-// `a` op `b` when everything about them is known. None when it's better left to the program.
-func:fold_complex = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
+// 1 for an infinity and 0 for anything else, with its sign.
+func:boxed = Real(Real:a) pure never fails {
+    Real:one = raw from_integer(1u128, a.neg);
+    pass is (a.class == Class.Infinite) : one : raw real_zero(a.neg);
+};
+
+func:zero_for_nan = Real(Real:a) pure never fails { pass is (a.class == Class.Nan) : raw real_zero(a.neg) : a; };
+
+// ac - bd, or ac + bd when `add`.
+func:crossed = Real(Real:a, Real:c, Real:b, Real:d, bool:add) pure never fails {
+    Real:x = raw real_mul(a, c);
+    Real:y = raw real_mul(b, d);
+    pass is (add) : raw real_add(x, y) : raw real_sub(x, y);
+};
+
+// (a + bi) op (c + di) for the numbers that C17's Annex G has rules of its own for: G.5.1p6 and p8.
+func:edge_case = ExprId(Session->:s, EOp:op, ExprId:ar, ExprId:ai, ExprId:br, ExprId:bi, QT:ty, Loc:loc) never fails {
+    QT:part = raw elem_of(s, ty);
+    Real:a = raw real_of(s, ar);
+    Real:b = raw real_of(s, ai);
+    Real:c = raw real_of(s, br);
+    Real:d = raw real_of(s, bi);
+    bool:far_x = a.class == Class.Infinite || b.class == Class.Infinite;
+    bool:far_y = c.class == Class.Infinite || d.class == Class.Infinite;
+    Real:re = raw crossed(a, c, b, d, op == EOp.Div);
+    Real:im = is (op == EOp.Div) : raw crossed(b, c, a, d, false) : raw crossed(a, d, b, c, true);
+    if (op == EOp.Div) {
+        Real:under = raw crossed(c, c, d, d, true);
+        re = raw real_div(re, under);
+        im = raw real_div(im, under);
+    }
+    if (re.class == Class.Nan && im.class == Class.Nan) {
+        if (op == EOp.Mul && (far_x || far_y)) {
+            if (far_x) { a = raw boxed(a); b = raw boxed(b); }
+            if (far_y) { c = raw boxed(c); d = raw boxed(d); }
+            a = raw zero_for_nan(a); b = raw zero_for_nan(b); c = raw zero_for_nan(c); d = raw zero_for_nan(d);
+            re = raw real_mul(raw real_infinity(false), raw crossed(a, c, b, d, false));
+            im = raw real_mul(raw real_infinity(false), raw crossed(a, d, b, c, true));
+        }
+        else if (op == EOp.Div) {
+            bool:fine_x = !far_x && a.class != Class.Nan && b.class != Class.Nan;
+            bool:fine_y = !far_y && c.class != Class.Nan && d.class != Class.Nan;
+            if (c.class == Class.Zero && d.class == Class.Zero && (a.class != Class.Nan || b.class != Class.Nan)) {
+                re = raw real_mul(raw real_infinity(c.neg), a);
+                im = raw real_mul(raw real_infinity(c.neg), b);
+            }
+            else if (far_x && fine_y) {
+                a = raw boxed(a);
+                b = raw boxed(b);
+                re = raw real_mul(raw real_infinity(false), raw crossed(a, c, b, d, true));
+                im = raw real_mul(raw real_infinity(false), raw crossed(b, c, a, d, false));
+            }
+            else if (far_y && fine_x) {
+                c = raw boxed(c);
+                d = raw boxed(d);
+                re = raw real_mul(raw real_zero(false), raw crossed(a, c, b, d, true));
+                im = raw real_mul(raw real_zero(false), raw crossed(b, c, a, d, false));
+            }
+        }
+    }
+    pass raw pair(s, raw float_expr(s, re, part, loc), raw float_expr(s, im, part, loc), ty, loc);
+};
+
+// `a` op `b` when everything about them is known. None when it's better left to the program, unless
+// it has to be known `now`.
+func:fold_complex = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, bool:now, QT:ty, Loc:loc) never fails {
     if (!(raw is_known_number(s, a)) || !(raw is_known_number(s, b))) { pass NO_EXPR; }
     QT:part = raw elem_of(s, ty);
     bool:two_a = s.exprs[a.i].op == EOp.Pair;
@@ -103,7 +167,7 @@ func:fold_complex = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:l
             if (two_a && two_b) {
                 re = raw two_products(s, ar, br, ai, bi, EOp.Sub, part, loc);
                 im = raw two_products(s, ar, bi, ai, br, EOp.Add, part, loc);
-                if (raw is_nan(s, re) && raw is_nan(s, im)) { pass NO_EXPR; }
+                if (raw is_nan(s, re) && raw is_nan(s, im)) { pass is (now) : raw edge_case(s, op, ar, ai, br, bi, ty, loc) : NO_EXPR; }
             }
             else { re = raw made(s, op, ar, br, part, loc); im = raw made(s, op, is (two_a) : ai : ar, is (two_b) : bi : br, part, loc); }
         },
@@ -111,7 +175,9 @@ func:fold_complex = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:l
             if (!two_b) { re = raw made(s, op, ar, br, part, loc); im = raw made(s, op, ai, br, part, loc); }
             else {
                 if (!two_a) { ai = none; }
-                if (!(raw is_middling(s, ar)) || !(raw is_middling(s, ai)) || !(raw is_middling(s, br)) || !(raw is_middling(s, bi)) || raw truth_of(s, b) != Truth.Yes) { pass NO_EXPR; }
+                if (!(raw is_middling(s, ar)) || !(raw is_middling(s, ai)) || !(raw is_middling(s, br)) || !(raw is_middling(s, bi)) || raw truth_of(s, b) != Truth.Yes) {
+                    pass is (now && raw is_float(s, part)) : raw edge_case(s, op, ar, ai, br, bi, ty, loc) : NO_EXPR;
+                }
                 ExprId:under = raw two_products(s, br, br, bi, bi, EOp.Add, part, loc);
                 re = raw made(s, op, raw two_products(s, ar, br, ai, bi, EOp.Add, part, loc), under, part, loc);
                 im = raw made(s, op, raw two_products(s, ai, br, ar, bi, EOp.Sub, part, loc), under, part, loc);
@@ -138,7 +204,7 @@ pub func:complex_binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, bool:n
     ExprId:a = raw complex_side(s, x, work);
     ExprId:b = raw complex_side(s, y, work);
     bool:later = op == EOp.Div && !now && raw is_complex(s, raw type_of(s, y)) && raw is_float(s, raw elem_of(s, work));
-    ExprId:c = is (later) : NO_EXPR : raw fold_complex(s, op, a, b, work, loc);
+    ExprId:c = is (later) : NO_EXPR : raw fold_complex(s, op, a, b, now, work, loc);
     if (c.i != 0i64) { pass c; }
     Expr:e = raw node(op, is (op == EOp.Eq || op == EOp.Ne) : raw plain(T_INT) : work, a, b, loc);
     e.n = raw complex_helper(s, op, work, loc);
