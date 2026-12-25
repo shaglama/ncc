@@ -31,6 +31,7 @@ pub enum:TKind = {
     Pointer;            // to `elem`
     Array;              // `len` of `elem`, or UNKNOWN_LEN or VLA_LEN
     Function;           // returns `elem`
+    Complex;            // two of `elem`: the real part and the imaginary one
     Record;             // a struct or union: `rec`
     Enum;               // stored as `elem`
     Bad;                // of an expression that was wrong, and has been reported
@@ -118,7 +119,7 @@ pub func:is_integer_kind = bool(TKind:k) pure never fails {
         (TKind.Bool, TKind.Char, TKind.SChar, TKind.UChar, TKind.Short, TKind.UShort, TKind.Int, TKind.UInt,
          TKind.Long, TKind.ULong, TKind.LLong, TKind.ULLong, TKind.Int128, TKind.UInt128, TKind.BitInt, TKind.Enum) { pass true; },
         (TKind.None, TKind.Void, TKind.Float, TKind.Double, TKind.LDouble, TKind.Nullptr, TKind.Pointer,
-         TKind.Array, TKind.Function, TKind.Record, TKind.Bad) { pass false; }
+         TKind.Array, TKind.Function, TKind.Complex, TKind.Record, TKind.Bad) { pass false; }
     }
 };
 
@@ -137,6 +138,6 @@ pub func:kind_rank = int64(TKind:k) pure never fails {
         (TKind.LLong, TKind.ULLong) { pass 60i64; },
         (TKind.Int128, TKind.UInt128) { pass 70i64; },
         (TKind.BitInt, TKind.Enum, TKind.None, TKind.Void, TKind.Float, TKind.Double, TKind.LDouble, TKind.Nullptr,
-         TKind.Pointer, TKind.Array, TKind.Function, TKind.Record, TKind.Bad) { pass 0i64; }
+         TKind.Pointer, TKind.Array, TKind.Function, TKind.Complex, TKind.Record, TKind.Bad) { pass 0i64; }
     }
 };

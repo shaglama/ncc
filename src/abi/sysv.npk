@@ -18,7 +18,7 @@ use "../sema/types.npk".*;
 pub func:machine = int64(Session->:s, QT:ty) never fails {
     TypeDesc:d = raw desc(s, ty);
     pick (d.kind) {
-        (TKind.Void, TKind.None, TKind.Function, TKind.Record, TKind.Array) { pass M_NONE; },
+        (TKind.Void, TKind.None, TKind.Function, TKind.Record, TKind.Complex, TKind.Array) { pass M_NONE; },
         (TKind.Float) { pass M_F32; },
         (TKind.Double) { pass M_F64; },
         (TKind.LDouble) { pass M_F80; },
@@ -82,6 +82,10 @@ func:classify_into = NIL(Session->:s, QT:ty, int64:offset, Halves->:h) never fai
             int64:stop = is (d.len > 16i64) : 16i64 : d.len;
             for (int64:i in 0i64...stop) { drop classify_into(s, d.elem, offset + i * size, h); }
         },
+        (TKind.Complex) {
+            drop classify_into(s, d.elem, offset, h);
+            drop classify_into(s, d.elem, offset + raw size_of(s, d.elem), h);
+        },
         (TKind.Float, TKind.Double) { drop add_class(h, offset, Class8.Sse); },
         (TKind.LDouble) { drop add_class(h, offset, Class8.X87); drop add_class(h, offset + 8i64, Class8.X87Up); },
         (TKind.Int128, TKind.UInt128) { drop add_class(h, offset, Class8.Whole); drop add_class(h, offset + 8i64, Class8.Whole); },
@@ -125,7 +129,8 @@ func:piece = int64(Class8:c, int64:bytes) pure never fails {
 pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
     int64:m = raw machine(s, ty);
     How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 8i64, at1: 0i64, whole: 0i64, sse: 0i64, size: raw size_of(s, ty), align: raw align_of(s, ty), ext: 0i64 };
-    if (!(raw is_record(s, ty))) {
+    bool:cplx = raw is_complex(s, ty);
+    if (!cplx && !(raw is_record(s, ty))) {
         if (raw is_void(s, ty)) { h.way = Way.Nothing; h.size = 0i64; pass h; }
         if (m == M_F32 || m == M_F64) { h.sse = 1i64; }
         else if (m == M_I128) { h.whole = 2i64; }
@@ -133,7 +138,15 @@ pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
         if (m < 32i64) { h.ext = is (raw is_unsigned(s, ty)) : 1i64 : 2i64; }
         pass h;
     }
-    if (s.records[(raw desc(s, ty)).rec.i].transparent) {
+    if (cplx && h.size == 32i64 && returned && raw is_float(s, raw elem_of(s, ty))) {
+        // A long double's two parts come back in the x87's two top registers, and are passed on the stack.
+        h.way = Way.Pieces;
+        h.t1 = M_F80;
+        h.t2 = M_F80;
+        h.at2 = 16i64;
+        pass h;
+    }
+    if (!cplx && s.records[(raw desc(s, ty)).rec.i].transparent) {
         // As its first member goes.
         How:one = raw how(s, s.members[s.records[(raw desc(s, ty)).rec.i].first].ty, returned);
         one.way = Way.Pieces;

@@ -74,4 +74,8 @@ constexpr int x22 = 3;
 constexpr int x23;              //~ error CEV-004
 extern int x24 __attribute__((alias("no_such"))); //~ error TYP-161
 size_t offsets = offsetof(struct later, a); //~ error TYP-001
+signed float x25;               //~ error SYN-011
+unsigned _Bool x26;             //~ error SYN-011
+extern int x27[3];
+extern int x27[0];              //~ error TYP-043
 int fine;

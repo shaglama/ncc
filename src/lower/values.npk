@@ -21,6 +21,7 @@ use "../source/diag.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
 use "./built_in.npk".*;
+use "./halves.npk".*;
 use "./statements.npk".*;
 
 // Where a thing is.
@@ -89,6 +90,10 @@ func:place_align = int64(Session->:s, ExprId:e) never fails decreases s.exprs[e.
             if (raw height_of(s, x.a) >= x.height) { pass own; }
             pass raw lowest_bit(raw place_align(s, x.a) | s.members[x.n].offset | 1073741824i64);
         },
+        (EOp.Part) {
+            if (raw height_of(s, x.a) >= x.height) { pass own; }
+            pass raw lowest_bit(raw place_align(s, x.a) | (x.n * raw size_of(s, x.ty)) | 1073741824i64);
+        },
         (EOp.Deref) {
             // Through the additions, down to the address that something has.
             ExprId:p = x.a;
@@ -127,6 +132,12 @@ pub func:place_of = Place(Session->:s, ExprId:e) never fails {
             // What's known of the alignment is what the record's and the offset leave of it.
             p.align = raw lowest_bit(of.align | m.offset | 1073741824i64);
             if (m.is_bits) { p.width = m.width; p.bit = m.bit; }
+        },
+        (EOp.Part) {
+            Place:of = raw thing(s, x.a);
+            int64:by = x.n * raw size_of(s, x.ty);
+            p.at = raw offset_m(s, of.at, by);
+            p.align = raw lowest_bit(of.align | by | 1073741824i64);
         },
         (EOp.Compound) {
             Place:v = raw variable_place(s, x.n, x.ty);
@@ -167,7 +178,16 @@ pub func:fit_bits = int64(Session->:s, int64:v, QT:ty) never fails {
 pub func:read_place = int64(Session->:s, Place:p) never fails {
     int64:m = raw machine(s, p.ty);
     bool:is_volatile = raw has_q(p.ty, Q_VOLATILE);
-    if (m == M_NONE) { pass p.at; }
+    if (m == M_NONE) {
+        // What stands for a struct is where it is, unless that can't be told from how others are aligned.
+        int64:align = raw plain_align(s, p.ty);
+        if (is_volatile && raw is_complex(s, p.ty)) { pass raw kept_parts(s, raw parts_of(s, p.at, p.ty, p.align, true), raw unqual(p.ty)); }
+        int64:size = is (raw is_record(s, p.ty) || raw is_complex(s, p.ty)) : raw size_of(s, p.ty) : 0i64;
+        if (p.align >= align || size == 0i64) { pass p.at; }
+        int64:kept = raw slot_address(s, raw new_slot(s, size, align, 0i64, 0i64));
+        drop copy_bytes(s, kept, p.at, size, p.align, is_volatile);
+        pass kept;
+    }
     if (p.width > 0i64) {
         // All the bytes that have some of it, and no others.
         int64:n = (p.bit + p.width + 7i64) / 8i64 * 8i64;
@@ -192,6 +212,7 @@ pub func:write_place = int64(Session->:s, Place:p, int64:v) never fails {
     bool:is_volatile = raw has_q(p.ty, Q_VOLATILE);
     if (m == M_NONE) {
         int64:size = raw size_of(s, p.ty);
+        if (is_volatile && raw is_complex(s, p.ty)) { drop write_parts(s, p.at, raw read_parts(s, v, p.ty), p.ty, p.align, true); pass v; }
         drop copy_bytes(s, p.at, v, size, p.align, is_volatile);
         pass p.at;
     }
@@ -221,6 +242,11 @@ pub func:write_place = int64(Session->:s, Place:p, int64:v) never fails {
 // 0 or 1, as a value of a whole-number type.
 pub func:as_int = int64(Session->:s, int64:bit, int64:m) never fails { pass raw resized(s, bit, m, true); };
 
+// Is a value of the type `ty` anything but zero?
+func:truth_as = int64(Session->:s, int64:v, QT:ty) never fails {
+    pass raw truth(s, is (raw is_complex(s, ty)) : raw complex_converted(s, v, ty, raw plain(T_BOOL)) : v);
+};
+
 // Is it anything but zero?
 pub func:truth = int64(Session->:s, int64:v) never fails {
     int64:m = raw type_m(s, v);
@@ -234,6 +260,7 @@ pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
     TKind:t = raw number_kind(s, to);
     int64:a = raw type_m(s, v);
     int64:b = raw machine(s, to);
+    if (raw is_complex(s, from) || raw is_complex(s, to)) { pass raw complex_converted(s, v, from, to); }
     if (b == M_NONE) { pass v; }
     if (t == TKind.Bool) {
         if (raw number_kind(s, from) == TKind.Bool) { pass v; }
@@ -329,7 +356,7 @@ pub func:branch = NIL(Session->:s, ExprId:e, int64:yes, int64:no) never fails {
         drop start_block(s, more);
         pass raw branch(s, x.b, yes, no);
     }
-    int64:v = raw truth(s, raw value(s, e));
+    int64:v = raw truth_as(s, raw value(s, e), x.ty);
     pass raw go_if(s, v, yes, no);
 };
 
@@ -361,7 +388,7 @@ func:chosen = int64(Session->:s, Expr:x) never fails {
     if (raw uses_held(s, x.b)) {
         int64:c = raw value(s, x.a);
         s.cir.held = c;
-        drop go_if(s, raw truth(s, c), yes, no);
+        drop go_if(s, raw truth_as(s, c, s.exprs[x.a.i].ty), yes, no);
         drop start_block(s, yes);
         s.cir.held = c;
     }
@@ -391,8 +418,10 @@ func:updated = int64(Session->:s, Expr:x, bool:post) never fails {
     int64:b = raw value(s, x.b);
     Place:p = raw place_of(s, x.a);
     QT:ty = raw unqual(p.ty);
-    if (raw has_q(p.ty, Q_ATOMIC) && p.width == 0i64) { pass raw updated_atomically(s, x, p, b, post); }
+    if (raw has_q(p.ty, Q_ATOMIC) && p.width == 0i64 && raw machine(s, ty) != M_NONE) { pass raw updated_atomically(s, x, p, b, post); }
     int64:was = raw read_place(s, p);
+    // Where it is, is no value once something else is there.
+    if (post && raw is_complex(s, ty)) { was = raw kept_parts(s, raw read_parts(s, was, ty), ty); }
     int64:now = raw next_value(s, x, was, b, ty);
     int64:kept = raw write_place(s, p, now);
     pass is (post) : was : kept;
@@ -401,6 +430,7 @@ func:updated = int64(Session->:s, Expr:x, bool:post) never fails {
 pub func:next_value = int64(Session->:s, Expr:x, int64:was, int64:b, QT:ty) never fails {
     if (x.op2 == EOp.PtrAdd) { pass raw moved_m(s, was, b, x); }
     QT:work = raw plain(x.ty2);
+    if (raw is_complex(s, work)) { pass raw complex_next(s, x, was, b, ty); }
     int64:a = raw converted_m(s, was, ty, work);
     pass raw converted_m(s, raw worked_out(s, x.op2, a, b, work), work, ty);
 };
@@ -411,6 +441,11 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
     int64:m = raw machine(s, x.ty);
     pick (x.op) {
         (EOp.Bad) { pass 0i64; },
+        (EOp.Pair) { pass raw complex_value(s, x); },
+        (EOp.Part) {
+            Place:p = raw place_of(s, e);
+            pass is (x.lval) : p.at : raw read_place(s, p);
+        },
         (EOp.Int, EOp.Flt) {
             if (m == M_PTR && x.v != 0u128) { pass raw op2(s, IOp.IToP, M_PTR, raw const_m(s, M_I64, x.v), 0i64); }
             pass raw const_m(s, m, x.v);
@@ -429,24 +464,28 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
             pass raw converted_m(s, v, s.exprs[x.a.i].ty, x.ty);
         },
         (EOp.Neg) {
+            if (m == M_NONE) { pass raw complex_value(s, x); }
             int64:v = raw value(s, x.a);
             if (raw is_float_m(m)) { pass raw op2(s, IOp.FNeg, m, v, 0i64); }
             pass raw worked_out(s, EOp.Sub, raw number_m(s, m, 0i64), v, x.ty);
         },
         (EOp.BitNot) {
+            if (m == M_NONE) { pass raw complex_value(s, x); }
             int64:v = raw value(s, x.a);
             pass raw fit_bits(s, raw op2(s, IOp.Xor, m, v, raw const_m(s, m, ~0u128)), x.ty);
         },
         (EOp.LogNot) {
-            int64:v = raw truth(s, raw value(s, x.a));
+            int64:v = raw truth_as(s, raw value(s, x.a), s.exprs[x.a.i].ty);
             pass raw as_int(s, raw op2(s, IOp.Xor, M_I1, v, raw number_m(s, M_I1, 1i64)), M_I32);
         },
         (EOp.Mul, EOp.Div, EOp.Rem, EOp.Add, EOp.Sub, EOp.Shl, EOp.Shr, EOp.BitAnd, EOp.BitXor, EOp.BitOr) {
+            if (m == M_NONE) { pass raw complex_value(s, x); }
             int64:a = raw value(s, x.a);
             int64:b = raw value(s, x.b);
             pass raw worked_out(s, x.op, a, b, x.ty);
         },
         (EOp.Eq, EOp.Ne, EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge) {
+            if (raw is_complex(s, s.exprs[x.a.i].ty) || raw is_complex(s, s.exprs[x.b.i].ty)) { pass raw complex_compared(s, x); }
             int64:a = raw value(s, x.a);
             int64:b = raw value(s, x.b);
             QT:of = s.exprs[x.a.i].ty;

@@ -31,7 +31,7 @@ func:plain_machine = int64(Session->:s, QT:t) never fails {
         (TKind.Pointer) { pass M_PTR; },
         (TKind.Float) { pass M_F32; },
         (TKind.Double) { pass M_F64; },
-        (TKind.Array, TKind.Record, TKind.Function, TKind.LDouble, TKind.Void) { pass M_NONE; },
+        (TKind.Array, TKind.Record, TKind.Function, TKind.LDouble, TKind.Complex, TKind.Void) { pass M_NONE; },
         (*) { }
     }
     if ((raw is_integer(s, t)) && (d.size == 1i64 || d.size == 2i64 || d.size == 4i64 || d.size == 8i64 || d.size == 16i64)) { pass d.size * 8i64; }
@@ -59,11 +59,14 @@ func:parts_of = List<Part>(Session->:s, TypeDesc:d) never fails {
     pass p;
 };
 
+// Things of one type, one after the other.
+func:is_row = bool(TKind:k) pure never fails { pass k == TKind.Array || k == TKind.Complex; };
+
 func:put_type = NIL(Session->:s, List<uint8>->:to, QT:t) never fails {
     TypeDesc:d = raw desc(s, t);
     int64:m = raw plain_machine(s, t);
     if (m != M_NONE) { pass raw put_text(to, raw machine_name(m)); }
-    if (d.kind == TKind.Array && d.len >= 0i64) {
+    if (raw is_row(d.kind) && d.len >= 0i64) {
         drop put_text(to, `[&{d.len} x `);
         drop put_type(s, to, d.elem);
         pass raw put_text(to, "]");
@@ -95,7 +98,7 @@ func:takes_address = bool(Session->:s, QT:t, int64:offset, int64:size) never fai
     int64:m = raw plain_machine(s, t);
     if (m != M_NONE) { pass offset == 0i64 && (m == M_PTR && size == 8i64 || m == size * 8i64); }
     TypeDesc:d = raw desc(s, t);
-    if (d.kind == TKind.Array && d.len > 0i64) {
+    if (raw is_row(d.kind) && d.len > 0i64) {
         int64:each = raw size_of(s, d.elem);
         pass each > 0i64 && raw takes_address(s, d.elem, offset % each, size);
     }
@@ -174,7 +177,7 @@ func:put_value = NIL(Session->:s, List<uint8>->:to, Init:v, int64->:next, int64:
     TypeDesc:d = raw desc(s, t);
     int64:size = raw size_of(s, t);
     if (raw all_zeros(s, v, <-next, from, size)) { pass raw put_text(to, "zeroinitializer"); }
-    if (d.kind == TKind.Array && raw plain_machine(s, d.elem) != 8i64) {
+    if (raw is_row(d.kind) && raw plain_machine(s, d.elem) != 8i64) {
         string:each = raw type_words(s, d.elem);
         int64:step = raw size_of(s, d.elem);
         drop put_text(to, "[");

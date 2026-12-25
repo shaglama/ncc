@@ -330,6 +330,7 @@ func:complete_enum = NIL(Session->:s, int64:t, QT:as_type) never fails {
 
 // The type with the size that a mode asks for, of the same sort.
 pub func:of_mode = QT(Session->:s, QT:ty, int64:bytes) never fails {
+    if (raw is_complex(s, ty)) { pass raw complex_of(s, raw of_mode(s, raw elem_of(s, ty), bytes)); }
     if (raw is_float(s, ty)) { pass raw plain(is (bytes == 4i64) : T_FLOAT : (is (bytes == 8i64) : T_DOUBLE : T_LDOUBLE)); }
     if (!(raw is_integer(s, ty))) { pass ty; }
     bool:uns = raw is_unsigned(s, ty);
@@ -348,6 +349,7 @@ struct:Words = {
     bool:short_one;
     bool:signed_one;
     bool:unsigned_one;
+    bool:cplx;
     int64:bits;         // a _BitInt's, or 0
 };
 
@@ -379,13 +381,17 @@ func:from_words = QT(Session->:s, Words->:w, Loc:loc) never fails {
         if (w.longs == 1i64) { t = T_LDOUBLE; }
     }
     else { fine = !u && !w.signed_one && !sized; }          // void, float, _Bool
-    if (!fine) { drop err(s, loc, SYN + 11i64, "these words don't make a type together"); }
-    pass raw plain(t);
+    if (w.cplx) {
+        if (b.i == 0i64 && !u && !w.signed_one && !sized) { t = T_DOUBLE; }             // GNU's: `_Complex` alone
+        fine = fine && b.i != T_VOID.i && b.i != T_BOOL.i;
+    }
+    if (!fine) { drop err(s, loc, SYN + 11i64, "these words don't make a type together"); pass raw plain(is (w.cplx) : T_BAD : t); }
+    pass is (w.cplx) : raw complex_of(s, raw plain(t)) : raw plain(t);
 };
 
 pub func:specifiers = Spec(Session->:s, bool:storage) {
     Spec:p = raw no_spec(s.tok.loc);
-    Words:w = Words{ base: NO_TYPE, longs: 0i64, short_one: false, signed_one: false, unsigned_one: false, bits: 0i64 };
+    Words:w = Words{ base: NO_TYPE, longs: 0i64, short_one: false, signed_one: false, unsigned_one: false, cplx: false, bits: 0i64 };
     bool:worded = false;                // a word that's part of a type has come
     int64:q = 0i64;
     words: while (true) unbounded {             // each turn reads a word
@@ -457,7 +463,8 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
                 worded = true;
                 continue;
             },
-            (Tok.KwComplex, Tok.KwImaginary) { relay wrong(s, 13i64, "ncc has no complex numbers"); },
+            (Tok.KwComplex) { w.cplx = true; worded = true; },
+            (Tok.KwImaginary) { relay wrong(s, 13i64, "ncc has no imaginary types: a _Complex has both parts"); },
             (Tok.KwFloat128) { relay wrong(s, 14i64, "ncc has no __float128"); },
             (Tok.KwStruct, Tok.KwUnion, Tok.KwEnum, Tok.KwTypeof, Tok.KwTypeofUnqual, Tok.KwAutoType) {
                 if (worded || p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }

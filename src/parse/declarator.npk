@@ -67,7 +67,7 @@ func:array_suffix = NIL(Session->:s) {
     }
     if (raw at(s, Tok.Star) && (raw peek(s)).kind == Tok.RBracket) { drop advance(s); }         // [*], in a prototype
     else if (!(raw at(s, Tok.RBracket))) {
-        ExprId:e = raw value_of(s, relay assignment(s));
+        ExprId:e = raw settled(s, raw value_of(s, relay assignment(s)), false);
         Loc:loc = s.exprs[e.i].loc;
         if (raw is_bad_expr(s, e)) { op.len = 1i64; }
         else if (!(raw is_integer(s, raw type_of(s, e)))) {

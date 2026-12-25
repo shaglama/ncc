@@ -74,6 +74,14 @@ pub func:int_of = ExprId(Session->:s, int64:v, TypeId:ty, Loc:loc) never fails {
 };
 
 pub func:is_int = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Int; };
+// A complex number of two parts.
+pub func:pair = ExprId(Session->:s, ExprId:re, ExprId:im, QT:ty, Loc:loc) never fails { pass raw add_expr(s, raw node(EOp.Pair, ty, re, im, loc)); };
+
+// A constant, or a complex number whose parts are.
+pub func:is_known_number = bool(Session->:s, ExprId:e) never fails {
+    pass raw is_constant(s, e) || s.exprs[e.i].op == EOp.Pair && raw is_constant(s, s.exprs[e.i].a) && raw is_constant(s, s.exprs[e.i].b);
+};
+
 pub func:is_constant = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Int || s.exprs[e.i].op == EOp.Flt; };
 
 // Would nobody notice if `e` were never worked out?
@@ -121,6 +129,11 @@ pub func:truth_of = Truth(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (x.op == EOp.Int) { pass is (x.v != 0u128) : Truth.Yes : Truth.No; }
     if (x.op == EOp.Flt) { pass is ((raw real_of(s, e)).class == Class.Zero) : Truth.No : Truth.Yes; }
+    if (x.op == EOp.Pair) {
+        Truth:a = raw truth_of(s, x.a);
+        Truth:b = raw truth_of(s, x.b);
+        if (a != Truth.Unknown && b != Truth.Unknown) { pass is (a == Truth.Yes) : a : b; }
+    }
     pass Truth.Unknown;
 };
 
@@ -153,11 +166,33 @@ func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     pass raw int_expr(s, w.value, ty, x.loc);
 };
 
+// To or from a complex number, where that needs no work when the program runs: C17 6.3.1.6 and 7. None if it does.
+func:cast_complex = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
+    Expr:x = s.exprs[e.i];
+    if (raw is_void(s, ty)) { pass NO_EXPR; }
+    if (raw is_complex(s, ty)) {
+        QT:part = raw elem_of(s, ty);
+        if (x.op == EOp.Pair) { pass raw pair(s, raw cast_to(s, x.a, part), raw cast_to(s, x.b, part), ty, x.loc); }
+        if (raw is_complex(s, x.ty)) { pass NO_EXPR; }
+        pass raw pair(s, raw cast_to(s, e, part), raw cast_to(s, raw int_of(s, 0i64, T_INT, x.loc), part), ty, x.loc);
+    }
+    if (x.op != EOp.Pair) { pass NO_EXPR; }
+    if (raw number_kind(s, ty) == TKind.Bool) {
+        Truth:t = raw truth_of(s, e);
+        pass is (t == Truth.Unknown) : NO_EXPR : raw int_of(s, is (t == Truth.Yes) : 1i64 : 0i64, ty.t, x.loc);
+    }
+    pass is (raw is_quiet(s, x.b)) : raw cast_to(s, x.a, ty) : NO_EXPR;
+};
+
 // `e`, which is a value, as a `ty`. Whether C allows that has been seen to.
 pub func:cast_to = ExprId(Session->:s, ExprId:e, QT:want) never fails {
     Expr:x = s.exprs[e.i];
     QT:ty = raw unqual(want);
     if (raw is_bad(x.ty) || raw is_bad(ty) || raw same(x.ty, ty)) { pass e; }
+    if (raw is_complex(s, ty) || raw is_complex(s, x.ty)) {
+        ExprId:c = raw cast_complex(s, e, ty);
+        pass is (c.i != 0i64) : c : raw add_expr(s, raw node(EOp.Cast, ty, e, NO_EXPR, x.loc));
+    }
     if (x.op == EOp.Int || x.op == EOp.Flt) {
         if (!(raw is_void(s, ty)) && !(raw is_record(s, ty))) {
             ExprId:c = raw cast_constant(s, e, ty);
@@ -256,9 +291,17 @@ pub func:common_type = QT(Session->:s, ExprId:a, ExprId:b) never fails {
     if (x == TKind.LDouble || y == TKind.LDouble) { pass raw plain(T_LDOUBLE); }
     if (x == TKind.Double || y == TKind.Double) { pass raw plain(T_DOUBLE); }
     if (x == TKind.Float || y == TKind.Float) { pass raw plain(T_FLOAT); }
-    QT:p = raw promoted_type(s, a);
-    QT:q = raw promoted_type(s, b);
-    if (p.t.i == q.t.i) { pass p; }
+    pass raw joined_type(s, raw promoted_type(s, a), raw promoted_type(s, b));
+};
+
+// The same for the parts of a complex number, or one number and the parts of another.
+pub func:joined_type = QT(Session->:s, QT:p, QT:q) never fails {
+    if (p.t.i == q.t.i) { pass raw unqual(p); }
+    if (raw is_float(s, p) || raw is_float(s, q)) {
+        if (!(raw is_float(s, q))) { pass raw unqual(p); }
+        if (!(raw is_float(s, p))) { pass raw unqual(q); }
+        pass raw unqual(is (raw size_of(s, p) > raw size_of(s, q)) : p : q);
+    }
     TypeDesc:d = raw desc(s, p);
     TypeDesc:e = raw desc(s, q);
     // A _BitInt ranks by its width, below a standard type that's as wide.
@@ -285,7 +328,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
     Expr:x = s.exprs[e.i];
     if (raw is_bad(x.ty) || raw is_bad(to)) { pass e; }
     TKind:t = raw kind_of(s, to);
-    if (raw is_number(s, x.ty) && raw is_number(s, to)) { pass raw cast_to(s, e, to); }
+    if (raw is_arithmetic(s, x.ty) && raw is_arithmetic(s, to)) { pass raw cast_to(s, e, to); }
     if (t == TKind.Record) {
         if (raw kind_of(s, x.ty) == TKind.Record && (raw desc(s, x.ty)).rec.i == (raw desc(s, to)).rec.i) { pass e; }
         drop err(s, x.loc, TYP + 2i64, `&{what} can't go &{raw both(s, x.ty, to)}`);

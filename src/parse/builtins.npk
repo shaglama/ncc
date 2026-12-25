@@ -9,6 +9,7 @@ use "../contracts/c_types.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../sema/complex_ops.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/softfloat.npk".*;
@@ -32,7 +33,7 @@ func:name_full = NIL(Session->:s, string:name, Builtin:b) never fails {
 };
 
 // v nothing, i int, l long, z size_t, u unsigned, U unsigned long, p void *, P const void *,
-// s char *, S const char *, d double, f float, L long double, I int *, D double *, F float *, `.` the rest
+// s char *, S const char *, d double, f float, L long double, I int *, D double *, F float *, C G X _Complex double, float and long double, `.` the rest
 func:library = NIL(Session->:s, string:name, string:kinds) never fails {
     drop name_it(s, name, Builtin.Library);
     SymId:sym = raw intern(s, "__builtin_" + name);
@@ -63,7 +64,17 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "islessequal", Builtin.IsLessEqual); drop name_it(s, "islessgreater", Builtin.IsLessGreater);
     drop name_it(s, "isunordered", Builtin.IsUnordered); drop name_it(s, "isnan", Builtin.IsNan); drop name_it(s, "isinf", Builtin.IsInf);
     drop name_it(s, "isfinite", Builtin.IsFinite); drop name_it(s, "isnormal", Builtin.IsNormal); drop name_it(s, "isinf_sign", Builtin.IsInfSign);
-    drop name_it(s, "fpclassify", Builtin.FpClassify);
+    drop name_it(s, "fpclassify", Builtin.FpClassify); drop name_it(s, "complex", Builtin.Complex);
+    string[3]:size = [ "", "f", "l" ];
+    for (int64:i in 0i64...3i64) {
+        drop name_it(s, "creal" + size[i], Builtin.Creal);
+        drop name_it(s, "cimag" + size[i], Builtin.Cimag);
+        drop name_it(s, "conj" + size[i], Builtin.Conj);
+    }
+    string[7]:lone = [ "csqrt", "cexp", "clog", "csin", "ccos", "ctan", "cproj" ];
+    for (int64:i in 0i64...7i64) { drop library(s, lone[i] + "", "CC"); drop library(s, lone[i] + "f", "GG"); drop library(s, lone[i] + "l", "XX"); }
+    drop library(s, "cabs", "dC"); drop library(s, "cabsf", "fG"); drop library(s, "cabsl", "LX"); drop library(s, "carg", "dC"); drop library(s, "cargf", "fG");
+    drop library(s, "cargl", "LX"); drop library(s, "cpow", "CCC"); drop library(s, "cpowf", "GGG"); drop library(s, "cpowl", "XXX");
     drop name_it(s, "add_overflow", Builtin.AddOverflow); drop name_it(s, "sub_overflow", Builtin.SubOverflow); drop name_it(s, "mul_overflow", Builtin.MulOverflow);
     drop name_it(s, "add_overflow_p", Builtin.AddOverflows); drop name_it(s, "sub_overflow_p", Builtin.SubOverflows); drop name_it(s, "mul_overflow_p", Builtin.MulOverflows);
     string[6]:kinds = [ "s", "sl", "sll", "u", "ul", "ull" ];
@@ -171,6 +182,7 @@ func:type_for = QT(Session->:s, uint8:c) never fails {
         (122u8, 85u8) { pass raw plain(T_ULONG); }, (117u8) { pass raw plain(T_UINT); }, (100u8) { pass raw plain(T_DOUBLE); },
         (102u8) { pass raw plain(T_FLOAT); }, (76u8) { pass raw plain(T_LDOUBLE); },
         (112u8) { pass raw pointer_to(s, raw plain(T_VOID)); }, (80u8) { pass raw pointer_to(s, QT{ t: T_VOID, q: Q_CONST }); },
+        (67u8) { pass raw complex_of(s, raw plain(T_DOUBLE)); }, (71u8) { pass raw complex_of(s, raw plain(T_FLOAT)); }, (88u8) { pass raw complex_of(s, raw plain(T_LDOUBLE)); },
         (115u8) { pass raw pointer_to(s, raw plain(T_CHAR)); }, (83u8) { pass raw pointer_to(s, QT{ t: T_CHAR, q: Q_CONST }); },
         (73u8) { pass raw pointer_to(s, raw plain(T_INT)); }, (68u8) { pass raw pointer_to(s, raw plain(T_DOUBLE)); },
         (*) { pass raw pointer_to(s, raw plain(T_FLOAT)); }
@@ -586,6 +598,27 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
         (Builtin.ClassifyType) {
             relay count_args(s, args, 1i64, 1i64, loc);
             pass raw int_of(s, raw classify(s, raw type_of(s, (<-args)[0i64])), T_INT, loc);
+        },
+        (Builtin.Creal, Builtin.Cimag, Builtin.Conj) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            // Which of the three it is, is in its last letter.
+            string:word = raw name_of(s, name);
+            uint8:last = word.ptr[word.len - 1i64];
+            bool:half = b == Builtin.Creal && last == 108u8 && word.ptr[word.len - 2i64] != 108u8;        // creal ends in an l of its own
+            TypeId:t = is (last == 102u8) : T_FLOAT : (is (last == 108u8 && !half) : T_LDOUBLE : T_DOUBLE);
+            drop converted(s, args, 0i64, raw complex_of(s, raw plain(t)));
+            ExprId:z = (<-args)[0i64];
+            if (raw is_bad_expr(s, z)) { pass z; }
+            pass is (b == Builtin.Conj) : raw complex_negative(s, z, true, loc) : raw part_of(s, z, is (b == Builtin.Creal) : 0i64 : 1i64, loc);
+        },
+        (Builtin.Complex) {
+            relay count_args(s, args, 2i64, 2i64, loc);
+            QT:part = raw joined_type(s, raw type_of(s, (<-args)[0i64]), raw type_of(s, (<-args)[1i64]));
+            if (!(raw is_float(s, raw type_of(s, (<-args)[0i64]))) || !(raw is_float(s, raw type_of(s, (<-args)[1i64])))) {
+                drop err(s, loc, TYP + 167i64, "this takes two floating-point numbers");
+                pass raw bad_expr(s, loc);
+            }
+            pass raw pair(s, raw cast_to(s, (<-args)[0i64], part), raw cast_to(s, (<-args)[1i64], part), raw complex_of(s, part), loc);
         },
         (Builtin.AssumeAligned) {
             relay count_args(s, args, 2i64, 3i64, loc);

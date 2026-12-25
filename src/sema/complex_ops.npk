@@ -1,0 +1,175 @@
+// Complex numbers: C17 6.3.1.6 to 8, 6.5.5p5 and Annex G, with GNU's whole ones.
+//
+// A real operand stays real: `2 * z` has two multiplications and not four, and no infinity
+// or minus zero is lost to a zero that nobody wrote.
+
+mod:complex_ops;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../parse/scope.npk".*;
+use "../source/intern.npk".*;
+use "./convert.npk".*;
+use "./operators.npk".*;
+use "./softfloat.npk".*;
+use "./types.npk".*;
+
+// The type of a part of it, or its own when it isn't complex.
+func:part_type = QT(Session->:s, ExprId:e) never fails {
+    QT:ty = raw type_of(s, e);
+    pass is (raw is_complex(s, ty)) : raw elem_of(s, ty) : raw promoted_type(s, e);
+};
+
+// The complex type that two numbers come to, one of which is complex already.
+pub func:complex_common = QT(Session->:s, ExprId:a, ExprId:b) never fails {
+    pass raw complex_of(s, raw joined_type(s, raw part_type(s, a), raw part_type(s, b)));
+};
+
+// `e` for work in the complex type `work`: as that, or as a part of it when it's real.
+pub func:complex_side = ExprId(Session->:s, ExprId:e, QT:work) never fails {
+    pass raw cast_to(s, e, is (raw is_complex(s, raw type_of(s, e))) : work : raw elem_of(s, work));
+};
+
+pub func:takes_complex = bool(Session->:s, EOp:op, ExprId:a, ExprId:b) never fails {
+    if (!(raw is_arithmetic(s, raw type_of(s, a))) || !(raw is_arithmetic(s, raw type_of(s, b)))) { pass false; }
+    pass op == EOp.Add || op == EOp.Sub || op == EOp.Mul || op == EOp.Div || op == EOp.Eq || op == EOp.Ne;
+};
+
+// Multiplying and dividing have cases with infinities that every compiler leaves to a function of
+// its support library, libgcc. This is that function, or 0 when the operator needs none.
+pub func:complex_helper = int64(Session->:s, EOp:op, QT:ty, Loc:loc) never fails {
+    QT:part = raw elem_of(s, ty);
+    if (op != EOp.Mul && op != EOp.Div || !(raw is_float(s, part))) { pass 0i64; }
+    string:size = is (part.t.i == T_FLOAT.i) : "s" : (is (part.t.i == T_DOUBLE.i) : "d" : "x");
+    SymId:name = raw intern(s, (is (op == EOp.Mul) : "__mul" : "__div") + size + "c3");
+    DeclId:was = s.syms[name.i].shared;
+    if (was.i != 0i64) { pass was.i; }
+    for (int64:i in 0i64...4i64) { drop list_push(@s.params, part); }
+    Decl:d = BLANK_DECL;
+    d.kind = DKind.Func;
+    d.name = name;
+    d.ty = raw function_of(s, ty, Proto.Fixed, 4i64);
+    d.loc = loc;
+    DeclId:known = s.syms[name.i].decl;
+    DeclId:f = raw declare_shared(s, d);
+    s.syms[name.i].decl = known;
+    pass f.i;
+};
+
+// --- constants ----------------------------------------------------------------------------------------
+
+func:sum_of = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
+    pass raw made(s, op, a, b, ty, loc);
+};
+
+// a*b and c*d, added or subtracted.
+func:two_products = ExprId(Session->:s, ExprId:a, ExprId:b, ExprId:c, ExprId:d, EOp:op, QT:ty, Loc:loc) never fails {
+    pass raw made(s, op, raw made(s, EOp.Mul, a, b, ty, loc), raw made(s, EOp.Mul, c, d, ty, loc), ty, loc);
+};
+
+func:is_nan = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Flt && (raw real_of(s, e)).class == Class.Nan; };
+
+// Can its square be worked out with nothing lost at either end of what the type holds?
+func:is_middling = bool(Session->:s, ExprId:e) never fails {
+    if (raw is_int(s, e)) { pass true; }
+    Real:r = raw real_of(s, e);
+    if (r.class == Class.Zero) { pass true; }
+    int64:far = is (raw size_of(s, raw type_of(s, e)) == 4i64) : 30i64 : 300i64;
+    pass r.class == Class.Finite && r.exp < far && r.exp > 0i64 - far;
+};
+
+// `a` op `b` when everything about them is known. None when it's better left to the program.
+func:fold_complex = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
+    if (!(raw is_known_number(s, a)) || !(raw is_known_number(s, b))) { pass NO_EXPR; }
+    QT:part = raw elem_of(s, ty);
+    bool:two_a = s.exprs[a.i].op == EOp.Pair;
+    bool:two_b = s.exprs[b.i].op == EOp.Pair;
+    ExprId:ar = is (two_a) : s.exprs[a.i].a : a;
+    ExprId:ai = is (two_a) : s.exprs[a.i].b : NO_EXPR;
+    ExprId:br = is (two_b) : s.exprs[b.i].a : b;
+    ExprId:bi = is (two_b) : s.exprs[b.i].b : NO_EXPR;
+    ExprId:none = raw cast_to(s, raw int_of(s, 0i64, T_INT, loc), part);
+    ExprId:re = NO_EXPR;
+    ExprId:im = NO_EXPR;
+    pick (op) {
+        (EOp.Add, EOp.Sub) {
+            re = raw made(s, op, ar, br, part, loc);
+            im = is (two_a && two_b) : raw made(s, op, ai, bi, part, loc) : (is (two_a) : ai : (is (op == EOp.Sub) : raw negative(s, bi, loc) : bi));
+        },
+        (EOp.Mul) {
+            if (two_a && two_b) {
+                re = raw two_products(s, ar, br, ai, bi, EOp.Sub, part, loc);
+                im = raw two_products(s, ar, bi, ai, br, EOp.Add, part, loc);
+                if (raw is_nan(s, re) && raw is_nan(s, im)) { pass NO_EXPR; }
+            }
+            else { re = raw made(s, op, ar, br, part, loc); im = raw made(s, op, is (two_a) : ai : ar, is (two_b) : bi : br, part, loc); }
+        },
+        (EOp.Div) {
+            if (!two_b) { re = raw made(s, op, ar, br, part, loc); im = raw made(s, op, ai, br, part, loc); }
+            else {
+                if (!two_a) { ai = none; }
+                if (!(raw is_middling(s, ar)) || !(raw is_middling(s, ai)) || !(raw is_middling(s, br)) || !(raw is_middling(s, bi)) || raw truth_of(s, b) != Truth.Yes) { pass NO_EXPR; }
+                ExprId:under = raw two_products(s, br, br, bi, bi, EOp.Add, part, loc);
+                re = raw made(s, op, raw two_products(s, ar, br, ai, bi, EOp.Add, part, loc), under, part, loc);
+                im = raw made(s, op, raw two_products(s, ai, br, ar, bi, EOp.Sub, part, loc), under, part, loc);
+            }
+        },
+        (*) {
+            ExprId:x = raw made(s, EOp.Eq, ar, br, raw plain(T_INT), loc);
+            ExprId:y = raw made(s, EOp.Eq, is (two_a) : ai : none, is (two_b) : bi : none, raw plain(T_INT), loc);
+            bool:equal = raw truth_of(s, x) == Truth.Yes && raw truth_of(s, y) == Truth.Yes;
+            pass raw int_of(s, is (equal == (op == EOp.Eq)) : 1i64 : 0i64, T_INT, loc);
+        }
+    }
+    if (!(raw is_constant(s, re)) || !(raw is_constant(s, im))) { pass NO_EXPR; }
+    pass raw pair(s, re, im, ty, loc);
+};
+
+// --- operators --------------------------------------------------------------------------------------------
+
+// `now` is whether its value has to be known here. A division is left to the program otherwise:
+// what libgcc makes of one can be another number in its last bit.
+pub func:complex_binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, bool:now, Loc:loc) never fails {
+    if (!(raw takes_complex(s, op, x, y))) { pass raw wrong_pair(s, op, x, y, loc); }
+    QT:work = raw complex_common(s, x, y);
+    ExprId:a = raw complex_side(s, x, work);
+    ExprId:b = raw complex_side(s, y, work);
+    bool:later = op == EOp.Div && !now && raw is_complex(s, raw type_of(s, y)) && raw is_float(s, raw elem_of(s, work));
+    ExprId:c = is (later) : NO_EXPR : raw fold_complex(s, op, a, b, work, loc);
+    if (c.i != 0i64) { pass c; }
+    Expr:e = raw node(op, is (op == EOp.Eq || op == EOp.Ne) : raw plain(T_INT) : work, a, b, loc);
+    e.n = raw complex_helper(s, op, work, loc);
+    pass raw add_expr(s, e);
+};
+
+// -a, or ~a: that's `a` with only its imaginary part negated.
+pub func:complex_negative = ExprId(Session->:s, ExprId:a, bool:half, Loc:loc) never fails {
+    Expr:x = s.exprs[a.i];
+    if (x.op == EOp.Pair) { pass raw pair(s, is (half) : x.a : raw negative(s, x.a, loc), raw negative(s, x.b, loc), x.ty, loc); }
+    pass raw add_expr(s, raw node(is (half) : EOp.BitNot : EOp.Neg, x.ty, a, NO_EXPR, loc));
+};
+
+// __real__ `e`, and __imag__ when `n` is 1. A thing's part is a thing too.
+pub func:part_of = ExprId(Session->:s, ExprId:e, int64:n, Loc:loc) never fails {
+    Expr:x = s.exprs[e.i];
+    if (raw is_bad(x.ty)) { pass e; }
+    if (!(raw is_complex(s, x.ty))) {
+        ExprId:v = raw value_of(s, e);
+        if (raw is_bad_expr(s, v)) { pass v; }
+        if (!(raw is_number(s, raw type_of(s, v)))) { pass raw wrong_operand(s, is (n == 0i64) : "__real__" : "__imag__", v, loc); }
+        if (n == 0i64) { pass e; }
+        ExprId:none = raw cast_to(s, raw int_of(s, 0i64, T_INT, loc), raw type_of(s, v));
+        pass is (raw is_quiet(s, v)) : none : raw add_expr(s, raw node(EOp.Comma, raw type_of(s, v), v, none, loc));
+    }
+    if (x.op == EOp.Pair) {
+        ExprId:other = is (n == 0i64) : x.b : x.a;
+        if (raw is_quiet(s, other)) { pass is (n == 0i64) : x.a : x.b; }
+    }
+    Expr:p = raw node(EOp.Part, raw qualified(s, raw elem_of(s, x.ty), x.ty.q & ~Q_ATOMIC & ~Q_ALIGN), e, NO_EXPR, loc);
+    p.n = n;
+    p.lval = x.lval;
+    pass raw add_expr(s, p);
+};

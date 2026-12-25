@@ -102,7 +102,7 @@ func:static_initializer = NIL(Session->:s, DeclId:d, bool:is_constexpr) {
     drop fill_static(s, d, first);
     if (is_constexpr) { drop settle(s, d, first, loc); }
     if (!s.decls[d.i].known && raw has_q(ty, Q_CONST) && !(raw has_q(ty, Q_VOLATILE)) && raw is_scalar(s, ty) && first > 0i64) {
-        ExprId:e = raw settled(s, s.items[first].e);
+        ExprId:e = raw settled(s, s.items[first].e, true);
         if (raw is_constant(s, e)) { s.decls[d.i].given = true; s.decls[d.i].v = s.exprs[e.i].v; }
     }
     pass NIL;

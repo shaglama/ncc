@@ -17,8 +17,10 @@ NCC = os.path.join(ROOT, "build", "ncc")
 PER_FILE = 50
 
 SCALARS = ["char", "signed char", "unsigned char", "short", "unsigned short", "int", "unsigned", "long", "unsigned long",
-           "long long", "float", "double", "long double", "_Bool", "void *", "__int128", "unsigned __int128", "enum small"]
-WEIGHTS = [3, 1, 2, 2, 2, 6, 2, 4, 2, 1, 5, 6, 2, 1, 2, 1, 1, 1]
+           "long long", "float", "double", "long double", "_Bool", "void *", "__int128", "unsigned __int128", "enum small",
+           "_Complex float", "_Complex double", "_Complex long double", "_Complex int", "_Complex char", "_Complex long"]
+WEIGHTS = [3, 1, 2, 2, 2, 6, 2, 4, 2, 1, 5, 6, 2, 1, 2, 1, 1, 1, 2, 2, 1, 1, 1, 1]
+WHOLE = {"signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16, "int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "long long": 64}
 
 
 # Bit-fields beside what goes in the other kind of register: where each half of these goes
@@ -59,6 +61,9 @@ class Maker:
                     self.fill(mt, "%s.%s" % (path, name), out, depth)
                 if t[1] == "union":
                     break
+        elif t.startswith("_Complex"):
+            for part in ("__real__", "__imag__"):
+                self.fill(t[9:], "%s %s" % (part, path), out, depth)
         elif t in ("float", "double", "long double"):
             out.append("%s = (%s)((int)(NEXT %% 20001) - 10000) / 8;" % (path, t))
         elif t == "void *":
@@ -84,6 +89,9 @@ class Maker:
                     self.show(mt, "%s.%s" % (path, name), out, depth)
                 if t[1] == "union":
                     break
+        elif t.startswith("_Complex"):
+            for part in ("__real__", "__imag__"):
+                self.show(t[9:], "%s %s" % (part, path), out, depth)
         elif t in ("float", "double"):
             out.append('printf(" %%.4f", (double)%s);' % path)
         elif t == "long double":
@@ -105,8 +113,8 @@ class Maker:
         for i in range(count):
             name = "m%d" % i
             t = same or self.type(0.25)
-            if isinstance(t, str) and t not in ("float", "double", "long double", "void *", "enum small", "__int128", "unsigned __int128", "char", "_Bool") and r.random() < 0.3:
-                bits = {"signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16, "int": 32, "unsigned": 32}.get(t, 64)
+            if isinstance(t, str) and t in WHOLE and r.random() < 0.3:
+                bits = WHOLE[t]
                 if r.random() < 0.12:
                     text.append("%s : %d;" % (t, r.choice([0, 0, r.randint(1, bits)])))
                 width = r.randint(1, bits)

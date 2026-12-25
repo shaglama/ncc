@@ -63,6 +63,8 @@ int GLUE(+, /);                 //~ error PP-018 SYN-*
 #pragma pack 1                  //~ warning PP-031
 #pragma push_macro(A)           //~ warning PP-030
 _Pragma(3)                      //~ error PP-016
+#ifdef A it's a lone quote      //~ warning PP-001
+#endif it's                     //~ warning PP-001
 #embed 3                        //~ error PP-062
 #embed <stdio.h> what(3)        //~ error PP-060
 int fine;

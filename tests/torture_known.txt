@@ -65,32 +65,6 @@ pr22061-4.c
 pr24135.c
 pr71494.c
 
-# ncc has no complex numbers
-20010605-2.c
-20020227-1.c
-20020411-1.c
-20030910-1.c
-20041124-1.c
-20041201-1.c
-20050121-1.c
-20070614-1.c
-960512-1.c
-complex-1.c
-complex-2.c
-complex-4.c
-complex-5.c
-complex-6.c
-complex-7.c
-ieee/cdivchkd.c
-ieee/cdivchkf.c
-ieee/cdivchkld.c
-pr104604.c
-pr19449.c
-pr38151.c
-pr38969.c
-pr42248.c
-pr49644.c
-pr56837.c
 
 # members whose length isn't constant, which Clang doesn't have either
 20020412-1.c

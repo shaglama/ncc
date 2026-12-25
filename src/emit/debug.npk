@@ -115,9 +115,12 @@ func:basic_words = string(Session->:s, TypeDesc:d, QT:t) never fails {
         (TKind.Char, TKind.SChar) { how = "DW_ATE_signed_char"; },
         (TKind.UChar) { how = "DW_ATE_unsigned_char"; },
         (TKind.Float, TKind.Double, TKind.LDouble) { how = "DW_ATE_float"; },
+        (TKind.Complex) { how = is (raw is_float(s, d.elem)) : "DW_ATE_complex_float" : "128"; },
         (*) { }
     }
-    pass `!DIBasicType(name: &{raw in_quotes(raw type_text(s, t))}, size: &{d.size * 8i64}, encoding: &{how})`;
+    string:name = raw type_text(s, t);
+    if (d.kind == TKind.Complex) { name = (string_slice(name, 9i64, name.len) ?| "") + ""; name = "complex " + name; }              // GCC's: "complex double"
+    pass `!DIBasicType(name: &{raw in_quotes(name)}, size: &{d.size * 8i64}, encoding: &{how})`;
 };
 
 func:member_node = int64(Session->:s, Member:m, int64:of, Loc:loc) never fails {

@@ -12,6 +12,7 @@ use "../contracts/session.npk".*;
 use "../parse/scope.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "./complex_ops.npk".*;
 use "./convert.npk".*;
 use "./softfloat.npk".*;
 use "./types.npk".*;
@@ -100,7 +101,7 @@ func:fold_floats = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:lo
 };
 
 // `a` op `b`, which are both of the type that the work is done in.
-func:made = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
+pub func:made = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
     if (raw is_int(s, a) && raw is_int(s, b)) {
         ExprId:c = raw fold_integers(s, op, a, b, raw type_of(s, a), loc);
         if (c.i != 0i64) { pass c; }
@@ -174,7 +175,7 @@ pub func:negative = ExprId(Session->:s, ExprId:a, Loc:loc) never fails {
     pass raw add_expr(s, raw node(EOp.Neg, ty, a, NO_EXPR, loc));
 };
 
-func:wrong_operand = ExprId(Session->:s, string:op, ExprId:a, Loc:loc) never fails {
+pub func:wrong_operand = ExprId(Session->:s, string:op, ExprId:a, Loc:loc) never fails {
     drop err(s, loc, TYP + 14i64, `"&{op}" can't take a "&{raw type_text(s, raw type_of(s, a))}"`);
     pass raw bad_expr(s, loc);
 };
@@ -182,13 +183,14 @@ func:wrong_operand = ExprId(Session->:s, string:op, ExprId:a, Loc:loc) never fai
 pub func:minus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
     if (raw is_bad_expr(s, a)) { pass a; }
+    if (raw is_complex(s, raw type_of(s, a))) { pass raw complex_negative(s, a, false, loc); }
     if (!(raw is_number(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "-", a, loc); }
     pass raw negative(s, raw promoted(s, a), loc);
 };
 
 pub func:plus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
-    if (raw is_bad_expr(s, a)) { pass a; }
+    if (raw is_bad_expr(s, a) || raw is_complex(s, raw type_of(s, a))) { pass a; }
     if (!(raw is_number(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "+", a, loc); }
     pass raw promoted(s, a);
 };
@@ -196,6 +198,7 @@ pub func:plus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
 pub func:inverted = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
     if (raw is_bad_expr(s, a)) { pass a; }
+    if (raw is_complex(s, raw type_of(s, a))) { pass raw complex_negative(s, a, true, loc); }         // GNU's: its conjugate
     if (!(raw is_integer(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "~", a, loc); }
     a = raw promoted(s, a);
     QT:ty = raw type_of(s, a);
@@ -206,7 +209,7 @@ pub func:inverted = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
 // A value that an `if` can ask about.
 pub func:condition = ExprId(Session->:s, ExprId:x) never fails {
     ExprId:a = raw value_of(s, x);
-    if (raw is_bad_expr(s, a) || raw is_scalar(s, raw type_of(s, a))) { pass a; }
+    if (raw is_bad_expr(s, a) || raw is_scalar(s, raw type_of(s, a)) || raw is_complex(s, raw type_of(s, a))) { pass a; }
     drop err(s, s.exprs[a.i].loc, TYP + 15i64, `a "&{raw type_text(s, raw type_of(s, a))}" is neither true nor false`);
     pass raw bad_expr(s, s.exprs[a.i].loc);
 };
@@ -255,7 +258,7 @@ pub func:address = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
 
 // --- two operands ------------------------------------------------------------------------------------------------
 
-func:wrong_pair = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
+pub func:wrong_pair = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
     drop err(s, loc, TYP + 20i64,
         `"&{raw op_text(op)}" can't take a "&{raw type_text(s, raw type_of(s, a))}" and a "&{raw type_text(s, raw type_of(s, b))}"`);
     pass raw bad_expr(s, loc);
@@ -344,6 +347,7 @@ pub func:binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never
         if (raw is_integer(s, q)) { pass raw moved(s, a, b, true, loc); }
         if (raw is_pointer(s, q)) { pass raw difference(s, a, b, loc); }
     }
+    if (raw is_complex(s, p) || raw is_complex(s, q)) { pass raw complex_binary(s, op, a, b, false, loc); }
     bool:compares = raw is_compare(op);
     if (compares && !(raw is_number(s, p) && raw is_number(s, q))) {
         if (raw is_scalar(s, p) && raw is_scalar(s, q)) { pass raw pointers_compared(s, op, a, b, loc); }
@@ -430,6 +434,7 @@ pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) nev
     QT:q = raw type_of(s, b);
     QT:ty = NO_QT;
     if (raw is_number(s, p) && raw is_number(s, q)) { ty = raw common_type(s, a, b); }
+    else if (raw is_arithmetic(s, p) && raw is_arithmetic(s, q)) { ty = raw complex_common(s, a, b); }
     else if (raw is_void(s, p) || raw is_void(s, q)) { ty = raw plain(T_VOID); }
     else if (raw is_record(s, p) && p.t.i == q.t.i) { ty = raw unqual(p); }
     else if (raw kind_of(s, p) == TKind.Nullptr && raw kind_of(s, q) == TKind.Nullptr) { ty = p; }
@@ -511,6 +516,14 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
     }
     // The left side's type once it's a value is what counts.
     ExprId:was = raw value_of(s, a);
+    if (raw is_complex(s, ty) || raw is_complex(s, raw type_of(s, b))) {
+        if (!(raw takes_complex(s, op, was, b))) { pass raw wrong_pair(s, op, was, b, loc); }
+        QT:both = raw complex_common(s, was, b);
+        e.ty2 = both.t;
+        e.b = raw complex_side(s, b, both);
+        e.n = raw complex_helper(s, op, both, loc);
+        pass raw add_expr(s, e);
+    }
     QT:work = raw number_type(s, op, was, b);
     if (work.t.i == 0i64) { pass raw wrong_pair(s, op, was, b, loc); }
     e.ty2 = work.t;
@@ -611,7 +624,8 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
             if (raw compatible(s, m, raw unqual(from))) { pass raw made_union(s, a, ty, m, loc); }
         }
     }
-    if (!(raw is_scalar(s, ty)) || !(raw is_scalar(s, from)) || raw is_pointer(s, ty) && raw is_float(s, from) || raw is_pointer(s, from) && raw is_float(s, ty)) {
+    bool:numbers = raw is_arithmetic(s, ty) && raw is_arithmetic(s, from);
+    if (!numbers && (!(raw is_scalar(s, ty)) || !(raw is_scalar(s, from))) || raw is_pointer(s, ty) && raw is_float(s, from) || raw is_pointer(s, from) && raw is_float(s, ty)) {
         drop err(s, loc, TYP + 31i64, `there's no cast &{raw both(s, from, ty)}`);
         pass raw bad_expr(s, loc);
     }
@@ -628,43 +642,51 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
 
 // --- once more ---------------------------------------------------------------------------------------------------------------
 
-// `e` where only a constant will do. What a const variable was given counts there, which
-// is GNU's; and what __builtin_constant_p couldn't say is a no.
-pub func:settled = ExprId(Session->:s, ExprId:e) never fails {
-    if (e.i == 0i64 || raw is_constant(s, e)) { pass e; }
+// `e` where only a constant will do. What __builtin_constant_p couldn't say is a no there. And
+// for what a variable starts with, `given`, it counts what a const variable was given, which is GNU's.
+pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
+    if (e.i == 0i64 || raw is_known_number(s, e)) { pass e; }
     Expr:x = s.exprs[e.i];
     pick (x.op) {
         (EOp.BuiltinCall) { if (x.bi == Builtin.ConstantP) { pass raw int_of(s, 0i64, T_INT, x.loc); } },
         (EOp.Load) {
             Expr:from = s.exprs[x.a.i];
-            if (from.op == EOp.Var && s.decls[from.n].given) {
+            if (given && from.op == EOp.Var && s.decls[from.n].given) {
                 Expr:c = raw node(is (raw is_float(s, x.ty)) : EOp.Flt : EOp.Int, x.ty, NO_EXPR, NO_EXPR, x.loc);
                 c.v = s.decls[from.n].v;
                 pass raw add_expr(s, c);
             }
         },
         (EOp.Cast) {
-            ExprId:a = raw settled(s, x.a);
-            if (raw is_constant(s, a)) { pass raw cast_to(s, a, x.ty); }
+            ExprId:a = raw settled(s, x.a, given);
+            if (raw is_known_number(s, a)) { pass raw cast_to(s, a, x.ty); }
+        },
+        (EOp.Pair) { pass raw pair(s, raw settled(s, x.a, given), raw settled(s, x.b, given), x.ty, x.loc); },
+        (EOp.Part) {
+            ExprId:a = raw settled(s, x.a, given);
+            if (raw is_known_number(s, a)) { pass raw part_of(s, a, x.n, x.loc); }
         },
         (EOp.Neg, EOp.BitNot, EOp.LogNot) {
-            ExprId:a = raw settled(s, x.a);
-            if (raw is_constant(s, a)) { pass is (x.op == EOp.Neg) : raw minus(s, a, x.loc) : (is (x.op == EOp.BitNot) : raw inverted(s, a, x.loc) : raw opposite(s, a, x.loc)); }
+            ExprId:a = raw settled(s, x.a, given);
+            if (raw is_known_number(s, a)) { pass is (x.op == EOp.Neg) : raw minus(s, a, x.loc) : (is (x.op == EOp.BitNot) : raw inverted(s, a, x.loc) : raw opposite(s, a, x.loc)); }
         },
         (EOp.Mul, EOp.Div, EOp.Rem, EOp.Add, EOp.Sub, EOp.Shl, EOp.Shr, EOp.BitAnd, EOp.BitXor, EOp.BitOr, EOp.Eq, EOp.Ne, EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge) {
-            ExprId:a = raw settled(s, x.a);
-            ExprId:b = raw settled(s, x.b);
+            ExprId:a = raw settled(s, x.a, given);
+            ExprId:b = raw settled(s, x.b, given);
+            if (raw is_known_number(s, a) && raw is_known_number(s, b) && (raw is_complex(s, raw type_of(s, a)) || raw is_complex(s, raw type_of(s, b)))) {
+                pass raw complex_binary(s, x.op, a, b, true, x.loc);
+            }
             if (raw is_constant(s, a) && raw is_constant(s, b)) { pass raw made(s, x.op, a, b, x.ty, x.loc); }
         },
         (EOp.LogAnd, EOp.LogOr) {
-            Truth:a = raw truth_of(s, raw settled(s, x.a));
+            Truth:a = raw truth_of(s, raw settled(s, x.a, given));
             if (a == (is (x.op == EOp.LogAnd) : Truth.No : Truth.Yes)) { pass raw yes_no(s, x.op == EOp.LogOr, x.loc); }
-            Truth:b = raw truth_of(s, raw settled(s, x.b));
+            Truth:b = raw truth_of(s, raw settled(s, x.b, given));
             if (a != Truth.Unknown && b != Truth.Unknown) { pass raw yes_no(s, b == Truth.Yes, x.loc); }
         },
         (EOp.Cond) {
-            Truth:a = raw truth_of(s, raw settled(s, x.a));
-            if (a != Truth.Unknown) { pass raw settled(s, is (a == Truth.Yes) : x.b : x.c); }
+            Truth:a = raw truth_of(s, raw settled(s, x.a, given));
+            if (a != Truth.Unknown) { pass raw settled(s, is (a == Truth.Yes) : x.b : x.c, given); }
         },
         (*) { }
     }

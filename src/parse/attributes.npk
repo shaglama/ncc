@@ -65,9 +65,9 @@ func:mode_size = NIL(Session->:s, Attrs->:a, SymId:name) never fails {
     a.mode = 0i64;
     if (raw sym_reads(s, name, "QI") || raw sym_reads(s, name, "__QI__") || raw sym_reads(s, name, "byte") || raw sym_reads(s, name, "__byte__")) { a.mode = 1i64; }
     if (raw sym_reads(s, name, "HI") || raw sym_reads(s, name, "__HI__")) { a.mode = 2i64; }
-    if (raw sym_reads(s, name, "SI") || raw sym_reads(s, name, "__SI__") || raw sym_reads(s, name, "SF") || raw sym_reads(s, name, "__SF__")) { a.mode = 4i64; }
-    if (raw sym_reads(s, name, "DI") || raw sym_reads(s, name, "__DI__") || raw sym_reads(s, name, "DF") || raw sym_reads(s, name, "__DF__") || raw sym_reads(s, name, "word") || raw sym_reads(s, name, "__word__") || raw sym_reads(s, name, "pointer") || raw sym_reads(s, name, "__pointer__")) { a.mode = 8i64; }
-    if (raw sym_reads(s, name, "TI") || raw sym_reads(s, name, "__TI__") || raw sym_reads(s, name, "XF") || raw sym_reads(s, name, "__XF__")) { a.mode = 16i64; }
+    if (raw sym_reads(s, name, "SI") || raw sym_reads(s, name, "__SI__") || raw sym_reads(s, name, "SF") || raw sym_reads(s, name, "__SF__") || raw sym_reads(s, name, "SC") || raw sym_reads(s, name, "__SC__")) { a.mode = 4i64; }
+    if (raw sym_reads(s, name, "DI") || raw sym_reads(s, name, "__DI__") || raw sym_reads(s, name, "DF") || raw sym_reads(s, name, "__DF__") || raw sym_reads(s, name, "DC") || raw sym_reads(s, name, "__DC__") || raw sym_reads(s, name, "word") || raw sym_reads(s, name, "__word__") || raw sym_reads(s, name, "pointer") || raw sym_reads(s, name, "__pointer__")) { a.mode = 8i64; }
+    if (raw sym_reads(s, name, "TI") || raw sym_reads(s, name, "__TI__") || raw sym_reads(s, name, "XF") || raw sym_reads(s, name, "__XF__") || raw sym_reads(s, name, "XC") || raw sym_reads(s, name, "__XC__")) { a.mode = 16i64; }
     if (a.mode == 0i64) { drop err(s, s.tok.loc, TYP + 51i64, `ncc doesn't know the mode "&{t}"`); }
     pass NIL;
 };

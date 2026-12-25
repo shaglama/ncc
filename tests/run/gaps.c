@@ -33,10 +33,16 @@ two:
 // What starts a volatile variable is there when something jumps back.
 static int once(int n) { volatile int v = 5, a[3] = { n, 2 }; v += a[0] + a[1] + a[2]; return v; }
 
+// Where a constant is needed, what isn't known yet is a no.
+static int asked(int x) { _Static_assert(!__builtin_constant_p(x), "no"); enum { A = __builtin_constant_p(x) ? 4 : 7 }; switch (x) { case A: return 20; } return __builtin_choose_expr(__builtin_constant_p(x), 1, 2); }
 int main(void) {
     printf("%s %d %d %d %d\n", w.t, w.t[3], flexible.p[1].b, flexible.p[2].a, flexible.p[2].b);
     printf("%x %x %lx %lx %lx\n", bitsf(narrow), bitsf(kept), bits(wide), bits(less), bits(more));
     printf("%zu %zu\n", sizeof(struct tight), sizeof(struct loose));
     printf("%d%d%d%d %d\n", labels(0), labels(1), labels(2), labels(3), once(1));
+    long double root, x87 = 2.25L; double angle; float four;
+    __asm__("fsqrt" : "=t"(root) : "0"(x87)); __asm__("fpatan" : "=t"(angle) : "0"(1.0), "u"(1.0) : "st(1)"); __asm__("sqrtss %1, %0" : "=x"(four) : "x"(16.0f));
+    printf("%Lg %.6f %g\n", root, angle, four);
+    printf("%d %d %d\n", asked(7), asked(1), (int)sizeof(char[__builtin_constant_p(angle) + 2]));
     return 0;
 }

@@ -28,6 +28,8 @@ class Maker:
             return ("int", self.r.choice(WHOLE))
         if k < .78:
             return ("real", self.r.choice(["float", "double", "long double"]))
+        if k < .82:
+            return ("complex", self.r.choice(["_Complex float", "_Complex double", "_Complex long double", "_Complex int"]))
         return ("pointer", self.r.choice(["char *", "int *", "const void *", "FN"]))
 
     def type(self, depth):
@@ -84,6 +86,8 @@ class Maker:
                 return f"(unsigned long)&bytes[{r.randrange(64)}]"
             high = (1 << (n - 1)) - 1
             return str(r.randint(-high, high)) + ("ll" if n > 32 else "") if "unsigned" not in t[1] else str(r.randint(0, high)) + ("ull" if n > 32 else "u")
+        if t[0] == "complex":
+            return r.choice(["0", "1.5", "-2.5 + 3.25i", "4i", "3 - 7i", "(1 + 2i) * (3 - 4i)", "~(5 + 6i) / 2", "-(1.0f - 2i)", "__imag__ (3 + 4i)", "(10 + 20i) / (1 + 3i)"])
         if t[0] == "real":
             return r.choice(["0", "1.5", "-0.0", "3.25e10", "-1e-3", "0x1.8p-3", "1e300 * 1e10", "7"]) + ""
         if t[0] == "pointer":

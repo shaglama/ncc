@@ -129,8 +129,12 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         },
         (Way.Pieces) { }
     }
-    // The pieces go in memory, which has room for whole ones.
-    int64:slot = raw slot_address(s, raw new_slot(s, 16i64, 16i64, 0i64, 0i64));
+    pass raw kept_pieces(s, r, back);
+};
+
+// The pieces that the call `r` returned go in memory, which has room for whole ones.
+pub func:kept_pieces = int64(Session->:s, int64:r, How:back) never fails {
+    int64:slot = raw slot_address(s, raw new_slot(s, is (back.size > 16i64) : back.size : 16i64, 16i64, 0i64, 0i64));
     int64:first = r;
     if (back.t2 != M_NONE) {
         first = raw extract(s, r, 0i64, back.t1);

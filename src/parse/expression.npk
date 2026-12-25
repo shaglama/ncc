@@ -10,6 +10,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../lex/literals.npk".*;
+use "../sema/complex_ops.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/softfloat.npk".*;
@@ -54,6 +55,19 @@ func:int_literal = ExprId(Session->:s, Token:t) never fails {
 };
 
 func:number = ExprId(Session->:s, Token:t) never fails {
+    for (int64:i in 1i64...t.len) {
+        uint8:c = s.text[t.at + i] | 32u8;
+        if (c != 105u8 && c != 106u8) { continue; }
+        // GNU's i or j, anywhere in the suffix: so much of an imaginary number. The rest of it is a number as others are.
+        Token:rest = t;
+        rest.at = s.text.count;
+        rest.len = t.len - 1i64;
+        for (int64:k in 0i64...t.len) { if (k != i) { drop list_push(@s.text, s.text[t.at + k]); } }
+        drop list_push(@s.text, 0u8);
+        ExprId:v = raw number(s, rest);
+        QT:ty = raw type_of(s, v);
+        pass raw pair(s, raw cast_to(s, raw int_of(s, 0i64, T_INT, t.loc), ty), v, raw complex_of(s, ty), t.loc);
+    }
     bool:hex = t.len > 1i64 && s.text[t.at] == 48u8 && (s.text[t.at + 1i64] | 32u8) == 120u8;
     bool:floats = false;
     for (int64:i in 0i64...t.len) {
@@ -525,6 +539,13 @@ pub func:unary = ExprId(Session->:s) {
                 (*) { pass e; }
             }
         },
+        (Tok.KwReal, Tok.KwImag) {
+            relay deeper(s);
+            drop advance(s);
+            ExprId:e = relay cast(s);
+            s.nest -= 1i64;
+            pass raw part_of(s, e, is (t.kind == Tok.KwReal) : 0i64 : 1i64, t.loc);
+        },
         (Tok.Inc, Tok.Dec) {
             relay deeper(s);
             drop advance(s);
@@ -647,7 +668,7 @@ pub func:expression = ExprId(Session->:s) {
 
 // The answer is an Int, whatever was there.
 pub func:constant = ExprId(Session->:s, string:what) {
-    ExprId:e = raw value_of(s, relay conditional(s));
+    ExprId:e = raw settled(s, raw value_of(s, relay conditional(s)), false);
     if (raw is_int(s, e) && raw is_integer(s, raw type_of(s, e))) { pass e; }
     if (!(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, CEV + 1i64, `&{what} has to be an integer that's known now, and this isn't`); }
     pass raw int_of(s, 1i64, T_INT, s.exprs[e.i].loc);

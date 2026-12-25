@@ -20,19 +20,22 @@ pub enum:EOp = {
     Bad;                // it was wrong, which has been said
     Int;                // `v`, for a pointer's type too
     Flt;                // `v` is its bits
+    Pair;               // a complex number: the real part `a` and the imaginary part `b`
     // things that have an address
     Str;                // `n` is a StrId's
     Var;                // `n` is a DeclId's
     Fun;                // and here
     Deref;              // what `a` points at
     Member;             // `n` is a MemberId's, `a` the record, which can be a value
+    Part;               // the real part of `a`, a complex number that can be a value, or its imaginary one if `n` is 1
     Compound;           // `n` is the variable's DeclId, `v` its first Item
     // values
     AddrOf;             // of `a`. An array or a function that became a pointer is one of these
     Load;               // what's in `a`
     Cast;               // `a`, as another type
     Neg; BitNot; LogNot;
-    Mul; Div; Rem; Add; Sub; Shl; Shr; BitAnd; BitXor; BitOr;
+    Mul; Div;           // of complex numbers, `n` is the DeclId of the library's function for the hard cases
+    Rem; Add; Sub; Shl; Shr; BitAnd; BitXor; BitOr;
     Eq; Ne; Lt; Le; Gt; Ge;
     PtrAdd;             // `a` + `b` * `n`: `b` is a long. `c` is the size when it isn't a constant
     PtrDiff;            // (`a` - `b`) / `n`, or `c`

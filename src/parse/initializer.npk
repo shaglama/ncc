@@ -288,7 +288,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
     if (!(raw is_aggregate(s, ty))) {
         if (raw at(s, Tok.RBrace)) {
             if (s.opt.std < 23i64) { drop warn(s, loc, TYP + 124i64, "there's nothing in these braces"); }
-            if (raw is_scalar(s, ty)) { drop put_item(s, f, whole, raw cast_to(s, raw int_of(s, 0i64, T_INT, loc), ty)); }
+            if (raw is_scalar(s, ty) || raw is_complex(s, ty)) { drop put_item(s, f, whole, raw cast_to(s, raw int_of(s, 0i64, T_INT, loc), ty)); }
         }
         else if (raw at(s, Tok.LBrace)) { discard(relay braced(s, f, ty, whole)); }
         else {

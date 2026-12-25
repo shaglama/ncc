@@ -1,0 +1,194 @@
+// Complex numbers as steps. One is in memory, like a struct: what stands for it is an address.
+// What's worked out is always the two parts, and those are read before anything else can change them.
+
+mod:halves;
+
+use "../abi/sysv.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "./build.npk".*;
+use "./calls.npk".*;
+use "./values.npk".*;
+
+// The two parts. A real number has no imaginary one: `im` is 0, which is no value's place.
+#[derive(Copy)]
+pub struct:Parts = { int64:re; int64:im; };
+
+pub func:parts_of = Parts(Session->:s, int64:v, QT:ty, int64:align, bool:is_volatile) never fails {
+    if (!(raw is_complex(s, ty))) { pass Parts{ re: v, im: 0i64 }; }
+    QT:part = raw elem_of(s, ty);
+    int64:m = raw machine(s, part);
+    int64:re = raw load_m(s, m, v, align, is_volatile);
+    int64:im = raw load_m(s, m, raw offset_m(s, v, raw size_of(s, part)), align, is_volatile);
+    pass Parts{ re: re, im: im };
+};
+
+// The parts of a value of the type `ty`, which is where values are: aligned.
+pub func:read_parts = Parts(Session->:s, int64:v, QT:ty) never fails { pass raw parts_of(s, v, ty, raw plain_align(s, ty), false); };
+
+pub func:plain_align = int64(Session->:s, QT:ty) never fails { pass (raw desc(s, ty)).align; };
+
+pub func:write_parts = NIL(Session->:s, int64:at, Parts:p, QT:ty, int64:align, bool:is_volatile) never fails {
+    drop store_m(s, at, p.re, align, is_volatile);
+    drop store_m(s, raw offset_m(s, at, raw size_of(s, raw elem_of(s, ty))), p.im, align, is_volatile);
+    pass NIL;
+};
+
+// Somewhere new with the two parts in it.
+pub func:kept_parts = int64(Session->:s, Parts:p, QT:ty) never fails {
+    int64:align = raw plain_align(s, ty);
+    int64:at = raw slot_address(s, raw new_slot(s, raw size_of(s, ty), align, 0i64, 0i64));
+    Parts:both = p;
+    if (both.im == 0i64) { both.im = raw const_m(s, raw machine(s, raw elem_of(s, ty)), 0u128); }
+    drop write_parts(s, at, both, ty, align, false);
+    pass at;
+};
+
+pub func:part_negated = int64(Session->:s, int64:v, QT:part) never fails {
+    int64:m = raw type_m(s, v);
+    if (raw is_float_m(m)) { pass raw op2(s, IOp.FNeg, m, v, 0i64); }
+    pass raw worked_out(s, EOp.Sub, raw number_m(s, m, 0i64), v, part);
+};
+
+// A call of libgcc's function for the hard cases, with all four parts.
+func:helped = Parts(Session->:s, int64:helper, Parts:a, Parts:b, QT:ty) never fails {
+    QT:part = raw elem_of(s, ty);
+    int64:m = raw machine(s, part);
+    int64:none = raw const_m(s, m, 0u128);
+    How:back = raw how(s, ty, true);
+    Ins:c = raw step(IOp.Call, back.t1, raw global_address(s, helper), 0i64);
+    int64[4]:given = [ a.re, is (a.im != 0i64) : a.im : none, b.re, is (b.im != 0i64) : b.im : none ];
+    c.n = s.cir.args.count;
+    c.count = 4i64;
+    c.sig.fixed_count = 4i64;
+    c.ty2 = back.t2;
+    for (int64:i in 0i64...4i64) { drop list_push(@s.cir.args, raw pass_of(given[i], m)); }
+    int64:r = raw add(s, c);
+    pass raw read_parts(s, raw kept_pieces(s, r, back), ty);
+};
+
+// `a` op `b`, whose parts are all of the type `part`. The result is of `ty`, a complex type.
+pub func:complex_worked_out = Parts(Session->:s, EOp:op, Parts:a, Parts:b, QT:ty, int64:helper) never fails {
+    QT:part = raw elem_of(s, ty);
+    if (op == EOp.Add || op == EOp.Sub) {
+        int64:re = raw worked_out(s, op, a.re, b.re, part);
+        if (a.im == 0i64 && b.im == 0i64) { pass Parts{ re: re, im: 0i64 }; }
+        if (b.im == 0i64) { pass Parts{ re: re, im: a.im }; }
+        if (a.im == 0i64) { pass Parts{ re: re, im: is (op == EOp.Sub) : raw part_negated(s, b.im, part) : b.im }; }
+        pass Parts{ re: re, im: raw worked_out(s, op, a.im, b.im, part) };
+    }
+    if (b.im == 0i64) {
+        int64:re = raw worked_out(s, op, a.re, b.re, part);
+        pass Parts{ re: re, im: raw worked_out(s, op, a.im, b.re, part) };
+    }
+    if (op == EOp.Div) {
+        if (helper != 0i64) { pass raw helped(s, helper, a, b, ty); }
+        Parts:x = a;
+        if (x.im == 0i64) { x.im = raw const_m(s, raw machine(s, part), 0u128); }
+        int64:under = raw two_products_m(s, b.re, b.re, b.im, b.im, EOp.Add, part);
+        int64:re = raw two_products_m(s, x.re, b.re, x.im, b.im, EOp.Add, part);
+        int64:im = raw two_products_m(s, x.im, b.re, x.re, b.im, EOp.Sub, part);
+        pass Parts{ re: raw worked_out(s, EOp.Div, re, under, part), im: raw worked_out(s, EOp.Div, im, under, part) };
+    }
+    if (a.im == 0i64) {
+        int64:re = raw worked_out(s, op, a.re, b.re, part);
+        pass Parts{ re: re, im: raw worked_out(s, op, a.re, b.im, part) };
+    }
+    int64:re = raw two_products_m(s, a.re, b.re, a.im, b.im, EOp.Sub, part);
+    int64:im = raw two_products_m(s, a.re, b.im, a.im, b.re, EOp.Add, part);
+    if (helper == 0i64) { pass Parts{ re: re, im: im }; }
+    // Two NaNs can hide an infinity: Annex G.5.1.
+    int64:kept = raw kept_parts(s, Parts{ re: re, im: im }, ty);
+    int64:maybe = raw new_block(s);
+    int64:hard = raw new_block(s);
+    int64:done = raw new_block(s);
+    drop go_if(s, raw compare_m(s, Test.Uno, re, re), maybe, done);
+    drop start_block(s, maybe);
+    drop go_if(s, raw compare_m(s, Test.Uno, im, im), hard, done);
+    drop start_block(s, hard);
+    drop write_parts(s, kept, raw helped(s, helper, a, b, ty), ty, raw plain_align(s, ty), false);
+    drop start_block(s, done);
+    pass raw read_parts(s, kept, ty);
+};
+
+func:two_products_m = int64(Session->:s, int64:a, int64:b, int64:c, int64:d, EOp:op, QT:part) never fails {
+    int64:x = raw worked_out(s, EOp.Mul, a, b, part);
+    int64:y = raw worked_out(s, EOp.Mul, c, d, part);
+    pass raw worked_out(s, op, x, y, part);
+};
+
+// `v` of the type `from` as a `to`, one of which is complex.
+pub func:complex_converted = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
+    Parts:p = raw read_parts(s, v, from);
+    QT:had = is (raw is_complex(s, from)) : raw elem_of(s, from) : from;
+    if (raw number_kind(s, to) == TKind.Bool) {
+        int64:either = raw op2(s, IOp.Or, M_I1, raw truth(s, p.re), raw truth(s, p.im));
+        pass raw as_int(s, either, M_I8);
+    }
+    if (!(raw is_complex(s, to))) { pass raw converted_m(s, p.re, had, to); }
+    QT:part = raw elem_of(s, to);
+    p.re = raw converted_m(s, p.re, had, part);
+    if (p.im != 0i64) { p.im = raw converted_m(s, p.im, had, part); }
+    pass raw kept_parts(s, p, to);
+};
+
+// A side of an operator: its parts, in the type that the work's parts have.
+func:side = Parts(Session->:s, ExprId:e) never fails {
+    int64:v = raw value(s, e);
+    pass raw read_parts(s, v, s.exprs[e.i].ty);
+};
+
+// == and != with a complex number on either side or both.
+pub func:complex_compared = int64(Session->:s, Expr:x) never fails {
+    Parts:a = raw side(s, x.a);
+    Parts:b = raw side(s, x.b);
+    int64:m = raw type_m(s, a.re);
+    int64:none = raw const_m(s, m, 0u128);
+    if (a.im == 0i64) { a.im = none; }
+    if (b.im == 0i64) { b.im = none; }
+    bool:equal = x.op == EOp.Eq;
+    Test:t = is (raw is_float_m(m)) : (is (equal) : Test.Oeq : Test.Une) : (is (equal) : Test.Eq : Test.Ne);
+    int64:re = raw compare_m(s, t, a.re, b.re);
+    int64:im = raw compare_m(s, t, a.im, b.im);
+    pass raw as_int(s, raw op2(s, is (equal) : IOp.And : IOp.Or, M_I1, re, im), M_I32);
+};
+
+// The value of an operator whose result is complex.
+pub func:complex_value = int64(Session->:s, Expr:x) never fails {
+    pick (x.op) {
+        (EOp.Pair) {
+            int64:re = raw value(s, x.a);
+            int64:im = raw value(s, x.b);
+            pass raw kept_parts(s, Parts{ re: re, im: im }, x.ty);
+        },
+        (EOp.Neg, EOp.BitNot) {
+            Parts:p = raw side(s, x.a);
+            QT:part = raw elem_of(s, x.ty);
+            if (x.op == EOp.Neg) { p.re = raw part_negated(s, p.re, part); }
+            p.im = raw part_negated(s, p.im, part);
+            pass raw kept_parts(s, p, x.ty);
+        },
+        (*) {
+            Parts:a = raw side(s, x.a);
+            Parts:b = raw side(s, x.b);
+            pass raw kept_parts(s, raw complex_worked_out(s, x.op, a, b, x.ty, x.n), x.ty);
+        }
+    }
+};
+
+// What `a` op= `b` leaves in `a`: `was` is what it had, of the type `ty`, and `b` the other side's value.
+pub func:complex_next = int64(Session->:s, Expr:x, int64:was, int64:b, QT:ty) never fails {
+    QT:work = raw plain(x.ty2);
+    Parts:a = raw read_parts(s, was, ty);
+    QT:had = is (raw is_complex(s, ty)) : raw elem_of(s, ty) : ty;
+    QT:part = raw elem_of(s, work);
+    a.re = raw converted_m(s, a.re, had, part);
+    if (a.im != 0i64) { a.im = raw converted_m(s, a.im, had, part); }
+    Parts:r = raw complex_worked_out(s, x.op2, a, raw read_parts(s, b, s.exprs[x.b.i].ty), work, x.n);
+    pass raw converted_m(s, raw kept_parts(s, r, work), work, ty);
+};

@@ -130,6 +130,20 @@ check("-dM of nothing", "#define __x86_64__ 1\n" in typed("", NCC, "-E", "-dM", 
 for limit, fine in (("999999999", True), ("1000000000", False), ("", False), ("1x", False), ("0", True)):
     code, out, err = run(folder, NCC, "-c", "o.c", "-ferror-limit=" + limit)
     check("-ferror-limit=" + limit, (code == 0) == fine and (fine or "needs a number" in err), err[:200])
+# Every word of a message, a note and where they're from.
+for name, text in (("in.h", "int twice;\n"), ("say.h", '#include "in.h"\n#define TWO(x) twice x\nextern char TWO(;)\n'), ("say.c", 'int z;\n#include "say.h"\n')):
+    open(folder + "/" + name, "w").write(text)
+said = run(folder, NCC, "-c", "say.c")[2]
+want = """in a file included from say.c:2:
+say.h:3:13: error: "twice" was a "int", and here it's a "char" [NCC-TYP-043]
+     3 | extern char TWO(;)
+       |             ^
+  in what the macro "TWO" stands for
+in.h:1:5: note: it was first declared here
+     1 | int twice;
+       |     ^
+"""
+check("the words of a message", said == want, "\n" + said)
 check("--version", run(folder, NCC, "--version")[1].startswith("ncc"))
 check("-dumpmachine", run(folder, NCC, "-dumpmachine")[1] == "x86_64-linux-gnu\n")
 shutil.rmtree(folder)

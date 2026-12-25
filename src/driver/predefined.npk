@@ -44,7 +44,7 @@ func:ones = string(string:names) never fails {
 
 pub func:predefined = string(Session->:s) never fails {
     // Not __SSE2__: a program that sees it includes <emmintrin.h>, and ncc has no vectors.
-    string:t = raw ones("__STDC__ __STDC_UTF_16__ __STDC_UTF_32__ __STDC_NO_COMPLEX__ __NCC__ _LP64 __LP64__ __x86_64__ __x86_64 __amd64__ __amd64 __k8 __k8__ __linux__ __linux __gnu_linux__ __unix__ __unix __ELF__ __SSE_MATH__ __SSE2_MATH__ __NO_MATH_INLINES");
+    string:t = raw ones("__STDC__ __STDC_UTF_16__ __STDC_UTF_32__ __NCC__ _LP64 __LP64__ __x86_64__ __x86_64 __amd64__ __amd64 __k8 __k8__ __linux__ __linux __gnu_linux__ __unix__ __unix __ELF__ __SSE_MATH__ __SSE2_MATH__ __NO_MATH_INLINES");
     // GNU's modes have names that a program could want for itself.
     if (s.opt.gnu) { t = t + raw ones("linux unix"); }
     else { t = t + raw ones("__STRICT_ANSI__"); }

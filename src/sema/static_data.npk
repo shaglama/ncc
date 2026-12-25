@@ -43,6 +43,7 @@ func:place = Fixed(Session->:s, ExprId:e) never fails {
         (EOp.Fun) { pass raw standing_on(Base.Decl, x.n); },
         (EOp.Str) { pass raw standing_on(Base.Str, x.n); },
         (EOp.Member) { pass raw further(raw place(s, x.a), s.members[x.n].offset); },
+        (EOp.Part) { pass raw further(raw place(s, x.a), x.n * raw size_of(s, x.ty)); },
         (EOp.Deref) { pass raw fixed_value(s, x.a); },
         (*) { pass NOT_FIXED; }
     }
@@ -134,7 +135,7 @@ func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first,
     while (i != 0i64 && !s.stopped) unbounded {             // the chain ends
         Item:it = s.items[i];
         i = it.next;
-        if (!(raw is_record(s, it.ty)) && s.exprs[it.e.i].op != EOp.Str) { it.e = raw settled(s, it.e); }
+        if (!(raw is_record(s, it.ty)) && s.exprs[it.e.i].op != EOp.Str) { it.e = raw settled(s, it.e, true); }
         int64:at = offset + it.offset;
         Expr:e = s.exprs[it.e.i];
         if (raw is_bad(e.ty)) { continue; }
@@ -161,6 +162,12 @@ func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first,
             continue;
         }
         int64:size = raw size_of(s, it.ty);
+        if (e.op == EOp.Pair) {
+            if (!(raw is_known_number(s, it.e))) { drop not_constant(s, it.e); continue; }
+            drop put_bytes(b, at, s.exprs[e.a.i].v, size / 2i64);
+            drop put_bytes(b, at + size / 2i64, s.exprs[e.b.i].v, size / 2i64);
+            continue;
+        }
         if (e.op == EOp.Int || e.op == EOp.Flt) { drop put_bytes(b, at, e.v, size); continue; }
         Fixed:f = raw fixed_value(s, it.e);
         if (!f.fine) { drop not_constant(s, it.e); continue; }
