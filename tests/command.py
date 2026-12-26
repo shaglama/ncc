@@ -111,10 +111,12 @@ check("a program with a library", run(folder, "./p")[1] == "7\n")
 code, out, err = run(folder, NPKCEE, "-E", "-P", "b h.h", "a.c")
 check("-E", code == 0 and "printf" in out and "#" not in out, err[:200])
 with open(folder + "/s.S", "w") as f:
-    f.write('.section .note.GNU-stack,"",@progbits\n a.b.c x..y 1.2 .5.e a.1\n#define M .foo\n#define N(x) -x+x 1.x x.x\n M.x -M N(+) N(-)\n')
+    f.write('.section .note.GNU-stack,"",@progbits\n a.b.c x..y 1.2 .5.e a.1\n#define M .foo\n#define N(x) -x+x 1.x x.x\n M.x -M N(+) N(-)\n'
+            '#define E(...) __VA_ARGS__\nE(.size a,\n   .-a;) x\ny E(1\n) z\n')
 code, out, err = run(folder, NPKCEE, "-E", "-P", "s.S")
 theirs = run(folder, "clang-20", "-E", "-P", "s.S")[1]
 check("-E of assembly", out.split() == theirs.split(), f"{out!r}, and Clang {theirs!r}")
+check("an argument on two lines, in assembly", " a, .-a; x\n" in out, f"{out!r}")
 # What -E writes has to be read as the same tokens again, whatever a macro has put beside what.
 marks = "+ - & | < > = # / % : * ! ^ . , ; ( ) [ ] { } ~ ? ... -> ++ -- << >> <= >= == != && || += -= *= /= %= &= ^= |= <<= >>= ## <: :> <% %> %: 1 .5 a 0x1p 2e 'c' \"s\" L u8".split()
 with open(folder + "/t.c", "w") as f:

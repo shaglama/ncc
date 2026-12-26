@@ -167,6 +167,8 @@ func:collect = bool(Session->:s, MacroId:m, Token:name) never fails {
             continue;
         }
         else if (t.kind == Tok.Ident && s.macros[s.syms[t.sym.i].macro_id.i].active) { t.flags |= NO_EXPAND; }
+        // What a macro stands for is on one line, wherever its arguments were. An assembler minds.
+        if ((t.flags & AT_BOL) != 0i64 && t.kind != Tok.PragmaLine) { t.flags = (t.flags & ~AT_BOL) | AFTER_WS; }
         drop list_push(@s.out, t);
     }
     if (s.contexts.count == 0i64) { s.outer_end = t.loc; }
