@@ -214,7 +214,7 @@ pub func:read_char = CharText(Session->:s, Token:t) never fails {
         else { drop err(s, t.loc, LEX + 20i64, "there's more than one character between these quotes"); }
     }
     if (prefix == Prefix.None) {
-        if (n == 1i64 && v > 127i64) { v -= 256i64; }                   // a `char` has a sign here
+        if (n == 1i64 && v > 127i64 && !s.opt.plain_unsigned) { v -= 256i64; }          // a `char` has a sign here
         else if (v > 2147483647i64) { v -= HALF; }
     }
     if (prefix == Prefix.Wide && v > 2147483647i64) { v -= HALF; }

@@ -71,6 +71,42 @@ pub func:global_name = string(Session->:s, int64:d) never fails {
     pass `@"&{raw quoted(raw name_of(s, name))}"`;
 };
 
+// What a function's body is called: see is_beside.
+pub func:body_name = string(Session->:s, int64:d) never fails {
+    string:t = raw global_name(s, d);
+    if (s.decls[d].beside != 1i64) { pass t; }
+    pass (string_slice(t, 0i64, t.len - 1i64) ?| "") + `.inline"`;
+};
+
+// Is the definition only for this file's use, with the real one somewhere else? C17 6.7.4p7,
+// and GNU's older rule, by which `extern inline` says so.
+pub func:only_here_too = bool(Session->:s, Decl:d) never fails {
+    if (d.kind != DKind.Func || d.linkage == Linkage.Internal || !d.is_inline) { pass false; }
+    if (d.by_gnu) { pass d.copy_only && !d.inline_alone; }
+    pass d.only_inline;
+};
+
+// The C library's headers have functions such as
+//
+//     extern inline int btowc(int c) { return is_easy(c) ? c : btowc_alias(c); }
+//
+// where `btowc_alias` is `btowc` to the linker: the real one. LLVM has one thing for each name,
+// so there the function would call itself for ever. The same happens when LLVM puts a call to
+// `strcpy` in place of the `__strcpy_chk` that this file's `strcpy` calls. So such a body gets a
+// name of its own. Calls go to it, and all else that says the name means the real one.
+func:is_beside = bool(Session->:s, int64:f) never fails {
+    Decl:d = s.decls[f];
+    if (!(raw only_here_too(s, d)) || !(s.opt.optimize || d.inline_always)) { pass false; }
+    if (d.inline_always) { pass true; }
+    for (int64:i in 0i64...s.cir.ins.count) {
+        Ins:x = s.cir.ins[i];
+        if (x.op == IOp.Global && x.n != f && s.decls[x.n].link_name.i == d.link_name.i) { pass true; }
+    }
+    string:name = raw name_of(s, d.link_name);
+    for (int64:i in 0i64...s.library.count) { if (raw s.library[i].name.eq(name)) { pass true; } }
+    pass false;
+};
+
 pub func:pair_name = string(int64:a, int64:b) never fails {
     if (b == M_NONE) { pass raw machine_name(a); }
     pass `&{"{"} &{raw machine_name(a)}, &{raw machine_name(b)} &{"}"}`;
@@ -106,7 +142,7 @@ func:operand = string(Session->:s, int64:v) never fails {
         (IOp.StrAddr) { drop names(s, true, x.n); pass `@.str.&{x.n}`; },
         (IOp.SlotAddr) { pass `%s&{x.n}`; },
         (IOp.Param) { pass `%p&{x.n}`; },
-        (IOp.LabelAddr) { pass `blockaddress(&{raw global_name(s, s.fun.i)}, %b&{x.n})`; },
+        (IOp.LabelAddr) { pass `blockaddress(&{raw body_name(s, s.fun.i)}, %b&{x.n})`; },
         (*) { pass `%v&{v}`; }
     }
 };
@@ -145,7 +181,13 @@ func:call_text = string(Session->:s, Ins:x) never fails {
         for (int64:i in 0i64...x.sig.fixed_count) { t = t + raw machine_name(s.cir.args[x.n + i].ty) + ", "; }
         t = t + "...) ";
     }
-    drop put(s, t + raw operand(s, x.a));
+    Ins:whom = s.cir.ins[x.a];
+    if (whom.op == IOp.Global && whom.n != s.fun.i && s.decls[whom.n].beside != 0i64) {
+        drop names(s, false, whom.n);
+        string:name = raw global_name(s, whom.n);
+        drop put(s, t + (string_slice(name, 0i64, name.len - 1i64) ?| "") + `.inline"`);
+    }
+    else { drop put(s, t + raw operand(s, x.a)); }
     drop put_arguments(s, x);
     t = "";
     if (x.sig.noreturn) { t = t + " noreturn"; }
@@ -206,6 +248,12 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
         (Intrin.Setjmp) { pass `call i32 @llvm.eh.sjlj.setjmp(&{a}) returns_twice`; },
         (Intrin.Longjmp) { pass `call void @llvm.eh.sjlj.longjmp(&{a})`; },
         (Intrin.Trap) { pass "call void @llvm.trap()"; },
+        (Intrin.DebugTrap) { pass "call void @llvm.debugtrap()"; },
+        (Intrin.Pause) { pass "call void @llvm.x86.sse2.pause()"; },
+        (Intrin.LoadFence) { pass "call void @llvm.x86.sse2.lfence()"; },
+        (Intrin.StoreFence) { pass "call void @llvm.x86.sse.sfence()"; },
+        (Intrin.FullFence) { pass "call void @llvm.x86.sse2.mfence()"; },
+        (Intrin.TimeStamp) { pass "call i64 @llvm.x86.rdtsc()"; },
         (Intrin.Bswap) { pass `call &{t} @llvm.bswap.&{t}(&{a})`; },
         (Intrin.Ctpop) { pass `call &{t} @llvm.ctpop.&{t}(&{a})`; },
         (Intrin.Ctlz) { pass `call &{t} @llvm.ctlz.&{t}(&{a}, i1 &{x.n == 0i64})`; },
@@ -389,10 +437,12 @@ func:mark_lines = NIL(Session->:s, int64:from, string:words) never fails {
 };
 
 pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
+    if (raw is_beside(s, f.i)) { s.decls[f.i].beside = 1i64; }
+    else if (s.decls[f.i].beside != 0i64) { s.decls[f.i].beside = 2i64; }
     Decl:d = s.decls[f.i];
     int64:at = s.code.count;
     int64:first = s.refs.count;
-    drop put(s, `&{raw ext_name(s.cir.ret_ext)}&{raw pair_name(s.cir.ret, s.cir.ret2)} &{raw global_name(s, f.i)}(`);
+    drop put(s, `&{raw ext_name(s.cir.ret_ext)}&{raw pair_name(s.cir.ret, s.cir.ret2)} &{raw body_name(s, f.i)}(`);
     for (int64:i in 0i64...s.cir.params.count) { drop put(s, `&{is (i > 0i64) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`); }
     if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put(s, is (s.cir.params.count > 0i64) : ", ..." : "..."); }
     drop put(s, ")");

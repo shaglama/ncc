@@ -206,7 +206,7 @@ for more in [], ["-fvisibility=hidden"], ["-fvisibility=default"]:
         told.append(sorted((r[7], r[5]) for r in rows if len(r) == 8 and r[4] == "GLOBAL"))
     check("who sees what " + " ".join(more), len(told[0]) >= 11 and told[0] == told[1], str(told))
 # What npkcee can't do is refused, and not left out without a word.
-for option in ("-m32", "-funsigned-char", "-fshort-enums", "-fexec-charset=latin1", "-mcmodel=large", "-fsanitize=address", "-fprofile-arcs", "-fpack-struct", "-ftrapv"):
+for option in ("-m32", "-fshort-enums", "-fexec-charset=latin1", "-mcmodel=large", "-fsanitize=address", "-fprofile-arcs", "-fpack-struct", "-ftrapv"):
     code, _, err = typed("int x;\n", NPKCEE, option, "-x", "c", "-c", "-", "-o", "no.o")
     check(option + " is refused", code != 0 and option in err and not os.path.exists(folder + "/no.o"), err)
 for option in ("-fexec-charset=UTF-8", "-mcmodel=small", "-march=native", "-fstack-protector-strong", "-ffunction-sections", "-O9"):
@@ -223,6 +223,89 @@ told = [[line.split(" = ")[1] for line in typed(LIKELY, k, "-O1", "-S", "-emit-l
 check("how likely each way is", len(told[0]) == 4 and told[0] == told[1], str(told))
 check("--version", run(folder, NPKCEE, "--version")[1].startswith("npkcee"))
 check("-dumpmachine", run(folder, NPKCEE, "-dumpmachine")[1] == "x86_64-linux-gnu\n")
+# What makefiles and configure scripts ask, wherever it stands among the other options.
+for words, wanted in ((["-w", "-dumpmachine", "-O2"], "x86_64-linux-gnu"), (["-O2", "-dumpversion"], "4.2.1"), (["-print-multiarch"], "x86_64-linux-gnu"), (["-print-multi-os-directory"], "../lib"),
+                      (["-print-file-name=libc.a"], "/usr/lib/x86_64-linux-gnu/libc.a"), (["-print-file-name=nothing.a"], "nothing.a"), (["-print-prog-name=nothing"], "nothing"), (["-print-sysroot"], "")):
+    check(" ".join(words), run(folder, NPKCEE, *words)[:2] == (0, wanted + "\n"), str(run(folder, NPKCEE, *words)))
+check("-print-libgcc-file-name", os.path.exists(run(folder, NPKCEE, "-print-libgcc-file-name")[1].strip()))
+check("-print-prog-name=ld", "LLD 20" in run(folder, run(folder, NPKCEE, "-print-prog-name=ld")[1].strip(), "--version")[1])
+check("-print-anything", run(folder, NPKCEE, "-print-anything")[0] != 0)
+check("-v and no file", (lambda r: r[0] == 0 and "Target: x86_64-linux-gnu" in r[2])(run(folder, NPKCEE, "-v")))
+
+
+def put(name, text):
+    os.makedirs(os.path.dirname(folder + "/" + name), exist_ok=True)
+    with open(folder + "/" + name, "w") as f:
+        f.write(text)
+
+
+def says(what, wanted, *words):
+    """That npkcee builds a program from these words, and what it prints. GCC has to agree."""
+    for compiler in "gcc", NPKCEE:
+        code, _, err = run(folder, compiler, *words, "-o", "said")
+        got = run(folder, "./said")[1] if code == 0 else err
+        check(f"{what} ({os.path.basename(compiler)})", code == 0 and got == wanted, got[:300])
+
+
+# -include looks in the folder npkcee is started in first, and -imacros takes only the macros. `@file` has more options.
+put("deep/er/first.h", "#define FIRST 6\n")
+put("first.h", "#define FIRST 5\n")
+put("only.h", "int nothing; int nothing(void);\n#define ONLY \"a b\"\n")
+put("deep/er/u.c", """int printf(const char *, ...);
+int main(void) { char c = (char)200; printf("%d %d %d %d\\n", c, FIRST, (int)sizeof ONLY, ("\\xff"[0] == 255) + ('\\xff' == 255) + (c == '\\xc8')
+#if '\\377' > 0 && defined __CHAR_UNSIGNED__
++ 10
+#endif
+); return 0; }
+""")
+put("options", "-O2 -imacros only.h '-include' first.h\n -DNEVER=\"\\\"\" -funsigned-char")
+says("-include, -imacros, @file, -funsigned-char", "200 5 4 13\n", "@options", "deep/er/u.c")
+says("-fsigned-char", "-56 5 4 1\n", "-imacros", "only.h", "-include", "first.h", "-funsigned-char", "-fsigned-char", "deep/er/u.c")
+# A folder that's named twice is looked in once, or #include_next would find the same file again.
+put("one/z.h", "int one;\n#include_next <z.h>\n")
+put("two/z.h", "int two;\n#include_next <z.h>\n")
+put("three/z.h", "int three;\n")
+for words in ["-Ione", "-Ione", "-Itwo", "-Ithree"], ["-Itwo", "-Ione", "-I./two/", "-Ithree"], ["-Itwo", "-I" + folder + "/two", "-Ione", "-isystem", "two", "-Ithree"], ["-Ione", "-isystem", "one", "-isystem", "one//", "-isystem", "three"]:
+    told = [re.findall("int (\\w+);", typed("#include <z.h>\n", k, *words, "-E", "-P", "-x", "c", "-", "-o", "-")[1]) for k in (NPKCEE, "clang-20")]
+    check("folders named twice " + " ".join(words), len(told[0]) > 1 and told[0] == told[1], str(told))
+check("-E and a header", "#define FIRST 5\n" in run(folder, NPKCEE, "-E", "-dM", "first.h")[1] and run(folder, NPKCEE, "-c", "first.h")[0] != 0)
+# Started by its name from here, whatever $PWD says.
+os.symlink(NPKCEE + "_core", folder + "/npkcee_core"); shutil.copy(NPKCEE, folder + "/npkcee"); put("bare.c", "int bare;\n")
+check("./npkcee", run(folder, "env", "PWD=/", "./npkcee", "-c", "bare.c")[0] == 0)
+# Ways to link, and what's for the linker.
+put("g.c", "int g(void) { return 7; }\n")
+put("m.c", "int printf(const char *, ...); int g(void);\nint main(void) { return printf(\"%d\\n\", g()) < 0; }\n")
+for c in "g", "m":
+    check(f"-c {c}.c", run(folder, NPKCEE, "-c", c + ".c")[0] == 0)
+check("-r", run(folder, NPKCEE, "-r", "g.o", "m.o", "-o", "both.o")[0] == 0)
+for words in ["-static-pie"], ["-static"], ["-static-libgcc", "-z", "now", "-u", "main"]:
+    says("both, with " + " ".join(words), "7\n", *words, "both.o")
+check("a static program that can be anywhere", run(folder, NPKCEE, "-static-pie", "both.o", "-o", "sp")[0] == 0 and "DYN" in run(folder, "readelf", "-h", "sp")[1] and "INTERP" not in run(folder, "readelf", "-l", "sp")[1])
+run(folder, NPKCEE, "-Wp,-MMD,rule.d,-DX=1", "-c", "g.c")
+check("-Wp,-MMD,FILE", rules(open(folder + "/rule.d").read()).get("g.o") == (["g.c"], False))
+# What makes a program harder to misuse: the same as in Clang's code, wherever Clang puts it.
+HARD = """#include <string.h>
+int g(char *); int f(int n) { char a[64]; g(a); return a[n & 63]; } int h(int x) { return x + 1; } int big(void) { char a[40000]; return g(a); }
+int at_nothing(int *p) { int v = *p; return p ? v : 9; }
+int (*fp)(int) = h; int nothing(const char *s) { return strlen("abc") + (s != 0); }
+"""
+for words in ["-fstack-protector"], ["-fstack-protector-strong"], ["-fstack-protector-all"], ["-fcf-protection"], ["-fcf-protection=branch"], ["-fcf-protection=none"], ["-fstack-clash-protection"], ["-fno-delete-null-pointer-checks"], \
+        ["-fstack-protector-all", "-fno-stack-protector"], ["-fno-builtin-strlen"]:
+    told = []
+    for k in NPKCEE, "clang-20":
+        text = typed(HARD, k, "-O2", "-fno-stack-protector", *words, "-x", "c", "-S", "-", "-o", "-")[1].replace(".addrsig_sym __stack_chk_fail", "")
+        told.append([text.count(w) for w in ("endbr64", "__stack_chk_fail", "$4096", "testq", "strlen")])
+    check("protection " + " ".join(words), told[0] == told[1], str(told))
+# Signed numbers go round when they're asked to, whichever way that's said.
+ROUND = "int f(int x) { return x + 1 > x; }\n"
+for words, goes in (["-fwrapv"], True), (["-fno-strict-overflow"], True), (["-fwrapv", "-fno-wrapv"], False), ([], False):
+    check("overflow " + " ".join(words), ("$1, %eax" not in typed(ROUND, NPKCEE, "-O2", *words, "-x", "c", "-S", "-", "-o", "-")[1]) == goes)
+sizes = [len(re.findall(r"\n\s+(?!\.)\w", typed("int f(int *a, int n) { int s = 0; for (int i = 0; i < n; i++) s += a[i] * 7; return s; }\n", NPKCEE, o, "-x", "c", "-S", "-", "-o", "-")[1])) for o in ("-O2", "-Os", "-Oz")]
+check("-Os and -Oz are smaller", sizes[0] > sizes[1] >= sizes[2], str(sizes))
+check("__OPTIMIZE_SIZE__", ["1" in typed("__OPTIMIZE_SIZE__\n", NPKCEE, o, "-E", "-P", "-x", "c", "-", "-o", "-")[1] for o in ("-O2", "-Os", "-Oz")] == [False, True, True])
+# The C library's checks of lengths stop a program that writes past the end.
+put("past.c", '#include <string.h>\n#include <stdlib.h>\nint main(int n, char **v) { char a[4]; strcpy(a, v[1]); return a[0] == 0; }\n')
+check("_FORTIFY_SOURCE", run(folder, NPKCEE, "-O2", "-D_FORTIFY_SOURCE=2", "past.c", "-o", "past")[0] == 0 and [run(folder, "./past", w)[0] for w in ("abc", "abcdefgh")] == [0, -6])
 shutil.rmtree(folder)
 
 for b in bad:

@@ -81,7 +81,9 @@ func:first_letter = string(string:t) never fails { pass (string_slice(t, 0i64, 1
 pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "va_start", Builtin.VaStart); drop name_it(s, "va_end", Builtin.VaEnd); drop name_it(s, "va_copy", Builtin.VaCopy);
     drop name_it(s, "expect", Builtin.Expect); drop name_it(s, "expect_with_probability", Builtin.ExpectWithProbability);
-    drop name_it(s, "constant_p", Builtin.ConstantP); drop name_it(s, "unreachable", Builtin.Unreachable); drop name_it(s, "trap", Builtin.Trap);
+    drop name_it(s, "constant_p", Builtin.ConstantP); drop name_it(s, "unreachable", Builtin.Unreachable); drop name_it(s, "trap", Builtin.Trap); drop name_it(s, "debugtrap", Builtin.DebugTrap);
+    drop name_it(s, "ia32_pause", Builtin.Pause); drop name_it(s, "ia32_lfence", Builtin.LoadFence); drop name_it(s, "ia32_sfence", Builtin.StoreFence);
+    drop name_it(s, "ia32_mfence", Builtin.FullFence); drop name_it(s, "ia32_rdtsc", Builtin.TimeStamp);
     drop name_it(s, "bswap16", Builtin.Bswap16); drop name_it(s, "bswap32", Builtin.Bswap32); drop name_it(s, "bswap64", Builtin.Bswap64);
     drop name_it(s, "clz", Builtin.Clz); drop name_it(s, "clzl", Builtin.Clzl); drop name_it(s, "clzll", Builtin.Clzll);
     drop name_it(s, "ctz", Builtin.Ctz); drop name_it(s, "ctzl", Builtin.Ctzl); drop name_it(s, "ctzll", Builtin.Ctzll);
@@ -688,6 +690,14 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
                 pass raw call_builtin(s, b, args, raw plain(T_INT), T_VOID, loc);
             }
             pass raw int_of(s, is (raw is_known(s, (<-args)[0i64])) : 1i64 : 0i64, T_INT, loc);
+        },
+        (Builtin.TimeStamp) {
+            relay count_args(s, args, 0i64, 0i64, loc);
+            pass raw call_builtin(s, b, args, raw plain(T_ULLONG), T_VOID, loc);
+        },
+        (Builtin.DebugTrap, Builtin.Pause, Builtin.LoadFence, Builtin.StoreFence, Builtin.FullFence) {
+            relay count_args(s, args, 0i64, 0i64, loc);
+            pass raw call_builtin(s, b, args, none, T_VOID, loc);
         },
         (Builtin.Unreachable, Builtin.Trap, Builtin.SyncSynchronize) {
             pass raw call_builtin(s, b, args, none, T_VOID, loc);

@@ -127,7 +127,7 @@ func:basic_words = string(Session->:s, TypeDesc:d, QT:t) never fails {
     if (d.uns) { how = "DW_ATE_unsigned"; }
     pick (d.kind) {
         (TKind.Bool) { how = "DW_ATE_boolean"; },
-        (TKind.Char, TKind.SChar) { how = "DW_ATE_signed_char"; },
+        (TKind.Char, TKind.SChar) { how = is (d.uns) : "DW_ATE_unsigned_char" : "DW_ATE_signed_char"; },
         (TKind.UChar) { how = "DW_ATE_unsigned_char"; },
         (TKind.Float, TKind.Double, TKind.LDouble) { how = "DW_ATE_float"; },
         (TKind.Complex) { how = is (raw is_float(s, d.elem)) : "DW_ATE_complex_float" : "128"; },

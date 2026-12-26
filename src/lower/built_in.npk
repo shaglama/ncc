@@ -388,6 +388,12 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
             drop copy_bytes(s, to, raw arg(s, x, 1i64), 24i64, 8i64, false);
         },
         (Builtin.Unreachable) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); },
+        (Builtin.TimeStamp) { pass raw intrinsic(s, Intrin.TimeStamp, M_I64, 0i64, 0i64, 0i64); },
+        (Builtin.DebugTrap) { discard(raw intrinsic(s, Intrin.DebugTrap, M_NONE, 0i64, 0i64, 0i64)); },
+        (Builtin.Pause) { discard(raw intrinsic(s, Intrin.Pause, M_NONE, 0i64, 0i64, 0i64)); },
+        (Builtin.LoadFence) { discard(raw intrinsic(s, Intrin.LoadFence, M_NONE, 0i64, 0i64, 0i64)); },
+        (Builtin.StoreFence) { discard(raw intrinsic(s, Intrin.StoreFence, M_NONE, 0i64, 0i64, 0i64)); },
+        (Builtin.FullFence) { discard(raw intrinsic(s, Intrin.FullFence, M_NONE, 0i64, 0i64, 0i64)); },
         (Builtin.Trap) {
             discard(raw intrinsic(s, Intrin.Trap, M_NONE, 0i64, 0i64, 0i64));
             drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64));

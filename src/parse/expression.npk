@@ -137,6 +137,9 @@ func:named = ExprId(Session->:s, Token:t) {
         if (s.syms[t.sym.i].builtin != Builtin.None) { pass relay builtin_name(s, t); }
         if (raw at(s, Tok.LParen) && s.scope > 0i64) {
             if (raw is_alloca(s, t.sym)) { pass relay builtin_name(s, t); }
+            string:called = raw name_of(s, t.sym) + "";
+            bool:meant = called.len > 10i64 && raw (string_slice(called, 0i64, 10i64) ?| "").eq("__builtin_");
+            if (meant) { drop err(s, t.loc, TYP + 100i64, `npkcee has no "&{called}"`); pass NO_EXPR; }
             if (s.opt.std < 23i64) {
                 drop warn(s, t.loc, TYP + 100i64, `the function "&{raw name_of(s, t.sym)}" hasn't been declared`);
                 pass raw function_node(s, raw implicit_function(s, t.sym, t.loc), t.loc);

@@ -29,7 +29,7 @@ pub func:fill_types = NIL(Session->:s) never fails {
     drop basic(s, TKind.None, 0i64, false);
     drop basic(s, TKind.Void, 0i64, false);
     drop basic(s, TKind.Bool, 1i64, true);
-    drop basic(s, TKind.Char, 1i64, false);
+    drop basic(s, TKind.Char, 1i64, s.opt.plain_unsigned);
     drop basic(s, TKind.SChar, 1i64, false);
     drop basic(s, TKind.UChar, 1i64, true);
     drop basic(s, TKind.Short, 2i64, false);

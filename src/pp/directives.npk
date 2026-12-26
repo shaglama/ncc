@@ -113,6 +113,11 @@ pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:nex
     SymId:folder = s.files[s.now.file.i].folder;
     int64:from = is (next) : s.files[s.now.file.i].root + 1i64 : 0i64;
     if (quoted && !next) {
+        // -include looks where npkcee was started, and only then beside the file.
+        if (s.now.file.i == s.main_file.i && s.now.pos - s.files[s.main_file.i].at < s.before) {
+            FoundFile:f = raw look_at(name, -1i64, false);
+            if (f.found) { pass f; }
+        }
         FoundFile:f = raw look_at(raw name_of(s, folder) + name, s.files[s.now.file.i].root, s.files[s.now.file.i].system);
         if (f.found) { pass f; }
     }

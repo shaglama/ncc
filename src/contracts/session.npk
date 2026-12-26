@@ -45,6 +45,14 @@ pub struct:Options = {
     bool:debug;
     string:folder;              // where npkcee was started, for a debugger to find the files
     bool:no_builtin;            // a function called memcpy can be anyone's
+    string:not_built_in;        // what -fno-builtin-NAME says, as attributes of LLVM's
+    bool:plain_unsigned;        // -funsigned-char: `char` has no negative values
+    bool:null_is_place;         // -fno-delete-null-pointer-checks: there can be something at address 0
+    int64:small;                // 1 for -Os, 2 for -Oz
+    string:protector;           // -fstack-protector and its stronger kinds, as an attribute of LLVM's
+    bool:probes;                // -fstack-clash-protection
+    bool:guards_jumps;          // -fcf-protection=branch
+    bool:guards_returns;        // -fcf-protection=return
     string:date;                // what __DATE__ and __TIME__ say
     string:time;
 };
@@ -74,6 +82,7 @@ pub struct:Session = {
 
     // reading
     FileId:main_file;
+    int64:before;               // how much of the main file's text is npkcee's own, for -include
     Input:now;
     List<Input>:outer;         // the readers that are waiting for this one
     List<Cond>:conds;
@@ -177,7 +186,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", no_builtin: false, date: "Jan  1 1970", time: "00:00:00"
+        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", no_builtin: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, date: "Jan  1 1970", time: "00:00:00"
     };
 };
 
@@ -203,7 +212,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64),
         lines: raw list_init::<int64>(16384i64), notes: raw list_init::<LineNote>(16i64),
         roots: raw list_init::<Root>(8i64),
-        main_file: NO_FILE,
+        main_file: NO_FILE, before: 0i64,
         now: Input{ file: NO_FILE, pos: 0i64, stop: 0i64, start: 0i64, bol: true, conds: 0i64, guard: Fence.No, guard_name: NO_SYM, guard_cond: 0i64 },
         outer: raw list_init::<Input>(16i64), conds: raw list_init::<Cond>(16i64), in_directive: false, keep_unknown: false,
         macros: raw list_init::<Macro>(1024i64), macro_params: raw list_init::<SymId>(1024i64),

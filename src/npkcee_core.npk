@@ -41,6 +41,7 @@ struct:Job = {
     bool:deps_only;             // and nothing else is wanted
     string:setup;               // -D and -U, as directives
     List<string>:before;        // -include
+    List<string>:macros_of;     // -imacros
 };
 
 func:starts = bool(string:t, string:with_what) never fails {
@@ -99,19 +100,34 @@ func:number_after = int64(Session->:s, string:a, int64:from) never fails {
 
 // These change what a program means, so doing nothing about them would be wrong.
 func:is_beyond = bool(string:a) never fails {
-    string[36]:known = [
-        "-funsigned-char", "-fno-signed-char", "-fshort-enums", "-finstrument-functions", "-fpack-struct", "-fsanitize", "-fopenmp", "-fopenacc",
+    string[34]:known = [
+        "-fshort-enums", "-finstrument-functions", "-fpack-struct", "-fsanitize", "-fopenmp", "-fopenacc",
         "-fnested-functions", "-fshort-wchar", "-m32", "-mx32", "-m16", "-mlong-double", "-ftrapv", "-funsigned-bitfields", "-fno-signed-bitfields",
         "-fprofile", "-fcoverage", "-fsplit-stack", "-fno-asm", "-fgnu-tm", "-fblocks", "-mno-sse", "-msoft-float", "-mregparm", "-mrtd", "-mstackrealign",
         "-fleading-underscore", "-fsingle-precision-constant", "-fpcc-struct-return", "-freg-struct-return", "-fsso-struct", "-fcheck-pointer-bounds",
         "-fno-dollars-in-identifiers", "-fwide-exec-charset" ];
-    for (int64:i in 0i64...36i64) { if (raw starts(a, known[i])) { pass true; } }
+    for (int64:i in 0i64...34i64) { if (raw starts(a, known[i])) { pass true; } }
     if (raw starts(a, "-mcmodel=")) { pass !(raw a.eq("-mcmodel=small")); }
     if (raw starts(a, "-fexec-charset=") || raw starts(a, "-finput-charset=")) {
         string:t = raw part(a, is (raw starts(a, "-fe")) : 15i64 : 16i64, a.len);
         pass !(raw t.eq("utf-8")) && !(raw t.eq("UTF-8")) && !(raw t.eq("utf8")) && !(raw t.eq("UTF8"));
     }
     pass false;
+};
+
+// The same folder by one name: from the root, without `//`, `/./` or a last `/`. `..` stays, because
+// of links.
+func:plain_path = string(string:path, string:here) never fails {
+    string:t = is (path.len > 0i64 && path.ptr[0i64] == 47u8) : path + "" : here + "/" + path;
+    string:r = "";
+    int64:from = 0i64;
+    for (int64:i in 0i64..t.len) {
+        if (i < t.len && t.ptr[i] != 47u8) { continue; }
+        string:one = raw part(t, from, i);
+        from = i + 1i64;
+        if (one.len > 0i64 && !(raw one.eq("."))) { r = r + "/" + one; }
+    }
+    pass r;
 };
 
 func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
@@ -122,22 +138,23 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
         i += 1i64;
         // Options with a value, which can be part of the word or the next one.
-        string[8]:valued = [ "-iquote", "-isystem", "-include", "-I", "-D", "-U", "-o", "-x" ];
-        int64:which = -1i64;
+        string[9]:valued = [ "-imacros", "-iquote", "-isystem", "-include", "-I", "-D", "-U", "-o", "-x" ];
+        int64:which = -2i64;
         string:value = "";
-        for (int64:k in 0i64...8i64) {
-            if (which < 0i64 && raw starts(a, valued[k]) && (k > 2i64 || a.len == valued[k].len || true)) {
-                which = k;
+        for (int64:k in 0i64...9i64) {
+            if (which < -1i64 && raw starts(a, valued[k])) {
+                which = k - 1i64;
                 value = raw part(a, valued[k].len, a.len);
             }
         }
-        if (which >= 0i64) {
+        if (which >= -1i64) {
             if (value.len == 0i64) {
                 if (i >= argv.len) { drop complain(s, `"&{a}" needs something after it`); pass NIL; }
                 value = string_from_bytes(argv[i].ptr, argv[i].len) + "";
                 i += 1i64;
             }
             pick (which) {
+                (-1i64) { drop list_push(@job.macros_of, move(value)); },
                 (0i64) { drop list_push(@roots, Root{ path: move(value), kind: RootKind.Quote }); },
                 (1i64) { drop list_push(@roots, Root{ path: move(value), kind: RootKind.System }); },
                 (2i64) { drop list_push(@job.before, move(value)); },
@@ -167,8 +184,26 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-fdebug-compilation-dir=")) { s.opt.folder = raw part(a, 24i64, a.len); }
         else if (raw a.eq("-ansi")) { drop set_standard(s, "ansi"); }
         else if (raw starts(a, "-std=")) { drop set_standard(s, raw part(a, 5i64, a.len)); }
-        else if (raw starts(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); }
-        else if (raw a.eq("-fwrapv")) { s.opt.wrapv = true; }
+        else if (raw starts(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); s.opt.small = is (raw a.eq("-Os")) : 1i64 : (is (raw a.eq("-Oz")) : 2i64 : 0i64); }
+        else if (raw a.eq("-fwrapv") || raw a.eq("-fno-strict-overflow")) { s.opt.wrapv = true; }
+        else if (raw a.eq("-fno-wrapv") || raw a.eq("-fstrict-overflow")) { s.opt.wrapv = false; }
+        else if (raw a.eq("-funsigned-char") || raw a.eq("-fno-signed-char")) { s.opt.plain_unsigned = true; }
+        else if (raw a.eq("-fsigned-char") || raw a.eq("-fno-unsigned-char")) { s.opt.plain_unsigned = false; }
+        else if (raw a.eq("-fno-delete-null-pointer-checks")) { s.opt.null_is_place = true; }
+        else if (raw a.eq("-fdelete-null-pointer-checks")) { s.opt.null_is_place = false; }
+        else if (raw a.eq("-fstack-protector")) { s.opt.protector = " ssp"; }
+        else if (raw a.eq("-fstack-protector-strong")) { s.opt.protector = " sspstrong"; }
+        else if (raw a.eq("-fstack-protector-all")) { s.opt.protector = " sspreq"; }
+        else if (raw a.eq("-fno-stack-protector")) { s.opt.protector = ""; }
+        else if (raw a.eq("-fstack-clash-protection")) { s.opt.probes = true; }
+        else if (raw a.eq("-fno-stack-clash-protection")) { s.opt.probes = false; }
+        else if (raw a.eq("-fcf-protection") || raw starts(a, "-fcf-protection=")) {
+            string:t = raw part(a, 15i64, a.len);
+            bool:all = t.len == 0i64 || raw t.eq("=full");
+            s.opt.guards_jumps = all || raw t.eq("=branch");
+            s.opt.guards_returns = all || raw t.eq("=return");
+            if (!all && !s.opt.guards_jumps && !s.opt.guards_returns && !(raw t.eq("=none"))) { drop complain(s, `npkcee doesn't know the "&{t}" in "&{a}"`); }
+        }
         else if (raw a.eq("-fgnu89-inline")) { s.opt.gnu_inline = true; }
         else if (raw starts(a, "-fvisibility=")) {
             s.opt.hides = raw a.eq("-fvisibility=hidden") || raw a.eq("-fvisibility=internal");
@@ -178,8 +213,11 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-mred-zone")) { s.opt.no_red_zone = false; }
         else if (raw a.eq("-fms-extensions") || raw a.eq("-fplan9-extensions")) { s.opt.ms = true; }
         else if (raw a.eq("-fcommon")) { s.opt.common = true; }
+        else if (raw a.eq("-fno-common")) { s.opt.common = false; }
         else if (raw a.eq("-ffreestanding")) { s.opt.freestanding = true; s.opt.no_builtin = true; }
         else if (raw a.eq("-fno-builtin")) { s.opt.no_builtin = true; }
+        else if (raw a.eq("-fbuiltin")) { s.opt.no_builtin = false; }
+        else if (raw starts(a, "-fno-builtin-")) { s.opt.not_built_in = s.opt.not_built_in + ` "no-builtin-&{raw part(a, 13i64, a.len)}"`; }
         else if (raw a.eq("-fpic") || raw a.eq("-fPIC")) { s.opt.pic = true; s.opt.pie = false; }
         else if (raw a.eq("-fpie") || raw a.eq("-fPIE")) { s.opt.pic = true; s.opt.pie = true; }
         else if (raw a.eq("-fno-pic") || raw a.eq("-fno-PIC") || raw a.eq("-fno-pie") || raw a.eq("-fno-PIE")) { s.opt.pic = false; s.opt.pie = false; }
@@ -194,7 +232,21 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else { job.input = move(a); }
     }
     RootKind[3]:order = [ RootKind.Quote, RootKind.Angle, RootKind.System ];
-    for (int64:k in 0i64...3i64) { for (int64:j in 0i64...roots.count) { if (roots[j].kind == order[k]) { drop add_root(s, roots[j].path, roots[j].kind); } } }
+    // A folder is looked in once, where it's named first. But the system's stay where they are, so that
+    // `-I/usr/include` doesn't put them before others.
+    List<string>:plain = raw list_init::<string>(8i64);
+    for (int64:j in 0i64...roots.count) { drop list_push(@plain, raw plain_path(roots[j].path, s.opt.folder)); }
+    for (int64:k in 0i64...3i64) {
+        for (int64:j in 0i64...roots.count) {
+            if (roots[j].kind != order[k]) { continue; }
+            bool:again = false;
+            for (int64:i in 0i64...roots.count) {
+                bool:first = i < j && roots[i].kind == roots[j].kind || roots[i].kind == RootKind.System && roots[j].kind == RootKind.Angle;
+                if (first && raw plain[i].eq(plain[j])) { again = true; }
+            }
+            if (!again) { drop add_root(s, roots[j].path, roots[j].kind); }
+        }
+    }
     pass NIL;
 };
 
@@ -219,7 +271,7 @@ func:start = NIL(Session->:s, Job->:job) never fails {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", deps_own: false, deps_phony: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", deps_own: false, deps_phony: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.input.len == 0i64) {
         nio_line(@s.err, USAGE) ?! CannotWrite;
@@ -239,8 +291,10 @@ func:main = int32(cstring[]:argv) {
         string:lines = "";
         for (int64:i in 0i64...job.before.count) { lines = lines + `#include "&{job.before[i]}"` + "\n"; }
         // They come first, and the file still starts at line 1.
+        s.before = lines.len;
         content = lines + "#line 1\n" + content;
     }
+    for (int64:i in 0i64...job.macros_of.count) { drop read_setup(@s, "<command line>", `#include "&{job.macros_of[i]}"` + "\n"); }
     SymId:name = raw intern(@s, is (job.called.len > 0i64) : job.called + "" : job.input + "");
     s.opt.keep_pragmas = job.only_pp;
     drop start_main(@s, raw add_file(@s, name, name, content, -1i64, false, NO_LOC));

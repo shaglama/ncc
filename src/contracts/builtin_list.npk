@@ -6,7 +6,7 @@ mod:builtin_list;
 pub enum:Builtin = {
     None;
     VaStart; VaEnd; VaCopy;
-    Expect; ExpectWithProbability; ConstantP; Unreachable; Trap;
+    Expect; ExpectWithProbability; ConstantP; Unreachable; Trap; DebugTrap; Pause; LoadFence; StoreFence; FullFence; TimeStamp;
     Bswap16; Bswap32; Bswap64;
     Clz; Clzl; Clzll; Ctz; Ctzl; Ctzll; Popcount; Popcountl; Popcountll; Ffs; Ffsl; Ffsll; Parity; Parityl; Parityll;
     HugeVal; HugeValf; HugeVall; Inf; Inff; Infl; Nan; Nanf; Nanl; Nans; Nansf; Nansl;

@@ -279,7 +279,7 @@ func:write_piece = NIL(Session->:s, NioW->:out, Init:v, Piece:p) {
     pass relay nio_put(out, "\"");
 };
 
-func:block_name = string(Session->:s, Reloc:r, int64:block) never fails { pass `blockaddress(&{raw global_name(s, r.fun.i)}, %b&{block})`; };
+func:block_name = string(Session->:s, Reloc:r, int64:block) never fails { pass `blockaddress(&{raw body_name(s, r.fun.i)}, %b&{block})`; };
 
 func:address_text = string(Session->:s, Reloc:r) never fails {
     string:base = "null";

@@ -9,6 +9,7 @@ mod:npkcee;
 use "../.nitpick/lib/nfs.npk".*;
 use "../.nitpick/lib/nio.npk".*;
 use "../.nitpick/lib/nproc.npk".*;
+use "../.nitpick/lib/nsys.npk".sys_cwd;
 
 error:Failed;                       // it has been said why
 
@@ -82,6 +83,9 @@ struct:Work = {
     string:deps_for;                // -MT and -MQ
     bool:musl;
     bool:no_headers;                // -nostdinc
+    bool:only_joined;               // -r
+    bool:own_libgcc;                // -static-libgcc
+    string:question;                // -dumpmachine, -print-file-name=... and the like
     List<string>:core;              // options for npkcee_core
     List<string>:files;
     List<string>:kinds;             // what -x said of each, or nothing
@@ -122,6 +126,13 @@ func:setting = string(Work->:w, string:name) never fails {
         if (raw starts(w.env[i], name) && w.env[i].len > name.len && w.env[i].ptr[name.len] == 61u8) { pass raw part(w.env[i], name.len + 1i64, w.env[i].len); }
     }
     pass "";
+};
+
+// Where npkcee was started. $PWD can be another folder's name, when a program and not a shell started it.
+func:here = string(Work->:w) never fails {
+    Result<string>:r = sys_cwd();
+    if (r.is_error) { pass raw setting(w, "PWD"); }
+    pass r.value + "";
 };
 
 // Looks for a program where a shell would.
@@ -167,6 +178,40 @@ func:language_of = string(string:path, string:said) never fails {
     pass "link";
 };
 
+// The words of `@file`, which can stand in quotes or have a backslash before a character.
+func:words_of = NIL(string:t, List<cstring>->:to) {
+    string:word = "";
+    bool:begun = false;
+    uint8:quote = 0u8;
+    int64:i = 0i64;
+    while (i <= t.len) decreases t.len - i + 1i64 {
+        uint8:c = is (i < t.len) : t.ptr[i] : 10u8;
+        i += 1i64;
+        if (c == 92u8 && i < t.len) { word = word + raw part(t, i, i + 1i64); begun = true; i += 1i64; }
+        else if (quote != 0u8 && i <= t.len) { if (c == quote) { quote = 0u8; } else { word = word + raw part(t, i - 1i64, i); } }
+        else if (c == 34u8 || c == 39u8) { quote = c; begun = true; }
+        else if (c == 32u8 || c >= 9u8 && c <= 13u8) {
+            if (begun) { drop list_push(to, relay to_cstring(word)); }
+            word = "";
+            begun = false;
+        }
+        else { word = word + raw part(t, i - 1i64, i); begun = true; }
+    }
+    pass NIL;
+};
+
+// The options, with those in a file that `@file` names put in its place.
+func:read_all_words = NIL(Work->:w, cstring[]:argv) {
+    List<cstring>:all = raw list_init::<cstring>(32i64);
+    for (int64:i in 0i64...argv.len) {
+        string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
+        string:path = is (a.len > 1i64) : raw part(a, 1i64, a.len) : "";
+        if (i > 0i64 && raw starts(a, "@") && raw exists(path)) { relay words_of(raw whole_file(path), @all); }
+        else { drop list_push(@all, relay to_cstring(a)); }
+    }
+    pass relay read_words(w, all[0i64...all.count]);
+};
+
 func:read_words = NIL(Work->:w, cstring[]:argv) {
     int64:i = 1i64;
     bool:typed = false;         // the program is what's typed in, and nothing says that it's C
@@ -206,12 +251,38 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             if (!(raw starts(t, "x86_64-")) || !(raw stops(t, "-linux-gnu") || raw stops(t, "-linux-musl"))) { drop say(`npkcee: it's only for x86_64-linux-gnu and x86_64-linux-musl, and not "&{t}"`); fail Failed; }
         }
         else if (raw a.eq("-nostdinc")) { w.no_headers = true; }
+        else if (raw starts(a, "-print-") || raw starts(a, "-dump") || raw starts(a, "--print-")) { w.question = is (raw starts(a, "--")) : raw part(a, 1i64, a.len) : a + ""; }
+        else if (raw a.eq("-static-pie")) { w.is_static = true; w.pie = true; }
+        else if (raw a.eq("-static-libgcc")) { w.own_libgcc = true; }
+        else if (raw a.eq("-shared-libgcc")) { w.own_libgcc = false; }
+        else if (raw a.eq("-r")) { w.only_joined = true; w.no_libraries = true; w.no_start = true; }
+        else if (raw a.eq("-u") || raw a.eq("-z") || raw a.eq("-T")) {
+            string:value = relay next_word(argv, @i, a);
+            drop list_push(@w.link, move(a));
+            drop list_push(@w.link, move(value));
+        }
+        else if (raw starts(a, "-T") || raw starts(a, "-u") && !(raw starts(a, "-un"))) { drop list_push(@w.link, move(a)); }
+        else if (raw a.eq("--param")) { string:unread = relay next_word(argv, @i, a); }                  // for GCC's own optimizer
+        else if (raw starts(a, "--param=") || raw a.eq("-Qunused-arguments") || raw a.eq("-pass-exit-codes")) { }
+        else if (raw starts(a, "-Wp,") || raw a.eq("-Xpreprocessor")) {
+            string:all = is (raw a.eq("-Xpreprocessor")) : relay next_word(argv, @i, a) : raw part(a, 4i64, a.len);
+            List<string>:words = raw list_init::<string>(4i64);
+            int64:from = 0i64;
+            for (int64:k in 0i64..all.len) { if (k == all.len || all.ptr[k] == 44u8) { drop list_push(@words, raw part(all, from, k)); from = k + 1i64; } }
+            // Here the file for the rules comes right after -MD, and not as -MF.
+            bool:is_file = false;
+            for (int64:k in 0i64...words.count) {
+                if (is_file) { w.deps_file = words[k] + ""; is_file = false; }
+                else if (raw words[k].eq("-MD") || raw words[k].eq("-MMD")) { w.deps = true; w.deps_own = raw words[k].eq("-MMD"); is_file = true; }
+                else { drop list_push(@w.core, words[k] + ""); }
+            }
+        }
         else if (raw a.eq("-shared")) { w.shared = true; }
         else if (raw a.eq("-static")) { w.is_static = true; w.pie = false; }
         else if (raw a.eq("-pie")) { w.pie = true; }
         else if (raw a.eq("-no-pie") || raw a.eq("-nopie")) { w.pie = false; }
         else if (raw a.eq("-nostdlib")) { w.no_libraries = true; w.no_start = true; }
-        else if (raw a.eq("-nodefaultlibs")) { w.no_libraries = true; }
+        else if (raw a.eq("-nodefaultlibs") || raw a.eq("-nolibc")) { w.no_libraries = true; }
         else if (raw a.eq("-nostartfiles")) { w.no_start = true; }
         else if (raw a.eq("-pthread")) { drop list_push(@w.core, "-D_REENTRANT"); drop list_push(@w.link, "-lpthread"); }
         else if (raw a.eq("-rdynamic")) { drop list_push(@w.link, "--export-dynamic"); }
@@ -229,7 +300,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             if (raw w.level.eq("fast") || a.len > 2i64 && a.ptr[2] >= 52u8 && a.ptr[2] <= 57u8) { w.level = "3"; }          // -O9 is as much as there is
             drop list_push(@w.core, move(a));
         }
-        else if (raw a.eq("-I") || raw a.eq("-D") || raw a.eq("-U") || raw a.eq("-include") || raw a.eq("-isystem") || raw a.eq("-iquote") || raw a.eq("-idirafter")) {
+        else if (raw a.eq("-I") || raw a.eq("-D") || raw a.eq("-U") || raw a.eq("-include") || raw a.eq("-imacros") || raw a.eq("-isystem") || raw a.eq("-iquote") || raw a.eq("-idirafter")) {
             string:value = relay next_word(argv, @i, a);
             drop list_push(@w.core, move(a));
             drop list_push(@w.core, move(value));
@@ -313,7 +384,7 @@ func:for_make = string(string:t) never fails {
 async func:front = NIL(Work->:w, string:path, string:to) {
     List<string>:words = raw list_init::<string>(32i64);
     for (int64:i in 0i64...w.core.count) { drop list_push(@words, w.core[i] + ""); }
-    drop list_push(@words, "-fdebug-compilation-dir=" + raw setting(w, "PWD"));
+    drop list_push(@words, "-fdebug-compilation-dir=" + raw here(w));
     drop include_words(w, @words);
     string:from = path + "";
     if (raw path.eq("-")) {
@@ -398,6 +469,10 @@ func:result_name = string(Work->:w, string:path, string:ending) never fails {
 // One file as far as it has to go. The answer is what to link.
 async func:compile = string(Work->:w, string:path, string:said) {
     string:kind = raw language_of(path, said);
+    if (raw stops(path, ".h") && raw kind.eq("link")) {
+        if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop say(`npkcee: "&{path}" is a header, and npkcee doesn't make anything of those in advance`); fail Failed; }
+        kind = "c";
+    }
     if (raw kind.eq("link")) { pass path + ""; }
     if (w.stage == Stage.Preprocess || w.stage == Stage.Check) {
         if (!(raw kind.eq("c") || raw kind.eq("i") || raw kind.eq("S"))) { pass ""; }
@@ -455,8 +530,13 @@ async func:link = NIL(Work->:w, List<string>->:made) {
     if (w.musl && !(raw exists(lib + "crti.o"))) { drop say("npkcee: musl isn't on this machine (musl-tools has it)"); fail Failed; }
     List<string>:words = raw list_init::<string>(32i64);
     string[4]:always = [ "--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64" ];
-    for (int64:i in 0i64...4i64) { drop list_push(@words, always[i] + ""); }
-    if (w.shared) { drop list_push(@words, "-shared"); }
+    for (int64:i in (is (w.only_joined) : 2i64 : 0i64)...4i64) { drop list_push(@words, always[i] + ""); }
+    if (w.only_joined) { drop list_push(@words, "-r"); }
+    else if (w.shared) { drop list_push(@words, "-shared"); }
+    else if (w.is_static && w.pie) {
+        string[5]:both = [ "-static", "-pie", "--no-dynamic-linker", "-z", "text" ];
+        for (int64:i in 0i64...5i64) { drop list_push(@words, both[i] + ""); }
+    }
     else if (w.is_static) { drop list_push(@words, "-static"); }
     else {
         if (w.pie) { drop list_push(@words, "-pie"); }
@@ -466,9 +546,9 @@ async func:link = NIL(Work->:w, List<string>->:made) {
     drop list_push(@words, "-o");
     drop list_push(@words, is (w.output.len > 0i64) : w.output + "" : "a.out");
     if (!w.no_start) {
-        if (!w.shared) { drop list_push(@words, lib + (is (w.pie) : "Scrt1.o" : "crt1.o")); }
+        if (!w.shared) { drop list_push(@words, lib + (is (w.pie && w.is_static) : "rcrt1.o" : (is (w.pie) : "Scrt1.o" : "crt1.o"))); }
         drop list_push(@words, lib + "crti.o");
-        drop list_push(@words, gcc + (is (w.is_static) : "/crtbeginT.o" : (is (w.pie || w.shared) : "/crtbeginS.o" : "/crtbegin.o")));
+        drop list_push(@words, gcc + (is (w.is_static && !w.pie) : "/crtbeginT.o" : (is (w.pie || w.shared) : "/crtbeginS.o" : "/crtbegin.o")));
     }
     drop list_push(@words, "-L" + gcc);
     if (w.musl) { drop list_push(@words, "-L/usr/lib/x86_64-linux-musl"); }
@@ -483,7 +563,7 @@ async func:link = NIL(Work->:w, List<string>->:made) {
         string[7]:group = [ "--start-group", "-lgcc", "-lgcc_eh", "-lc", "--end-group", "", "" ];
         string[7]:plain = [ "-lgcc", "--as-needed", "-lgcc_s", "--no-as-needed", "-lc", "-lgcc", "" ];
         for (int64:i in 0i64...7i64) {
-            string:one = is (w.is_static || w.musl) : group[i] + "" : plain[i] + "";
+            string:one = is (w.is_static || w.musl || w.own_libgcc) : group[i] + "" : plain[i] + "";
             if (one.len > 0i64) { drop list_push(@words, move(one)); }
         }
     }
@@ -542,7 +622,7 @@ func:read_settings = NIL(Work->:w, cstring[]:argv) never fails {
     w.home = raw setting(w, "NPKCEE_HOME");
     if (w.home.len == 0i64) {
         w.home = raw folder_of(me);
-        if (!(raw starts(w.home, "/"))) { w.home = raw setting(w, "PWD") + "/" + w.home; }
+        if (!(raw starts(w.home, "/"))) { w.home = raw here(w) + "/" + w.home; }
     }
     pass NIL;
 };
@@ -595,7 +675,43 @@ async func:verify = NIL(Work->:w, List<string>->:made) {
     pass relay await run(w, report, @third);
 };
 
+// What makefiles and configure scripts ask of a compiler.
+func:answer = string(Work->:w, string:q) never fails {
+    string:lib = is (w.musl) : "/usr/lib/x86_64-linux-musl" : "/usr/lib/x86_64-linux-gnu";
+    string:gcc = raw gcc_folder();
+    if (raw q.eq("-dumpmachine") || raw q.eq("-print-multiarch")) { pass is (w.musl) : "x86_64-linux-musl" : "x86_64-linux-gnu"; }
+    if (raw q.eq("-dumpversion") || raw q.eq("-dumpfullversion")) { pass "4.2.1"; }
+    if (raw q.eq("-print-libgcc-file-name")) { pass gcc + "/libgcc.a"; }
+    if (raw q.eq("-print-search-dirs")) { pass `install: &{gcc}/` + "\n" + `programs: =&{w.home}:/usr/bin` + "\n" + `libraries: =&{gcc}/:&{lib}/`; }
+    if (raw q.eq("-print-multi-directory")) { pass "."; }
+    if (raw q.eq("-print-multi-lib")) { pass ".;"; }
+    if (raw q.eq("-print-multi-os-directory")) { pass "../lib"; }
+    if (raw q.eq("-print-sysroot")) { pass ""; }
+    if (raw starts(q, "-print-file-name=")) {
+        string:name = raw part(q, 17i64, q.len);
+        string[4]:folders = [ gcc + "", lib + "", "/lib/x86_64-linux-gnu", w.home + "/../include/npkcee" ];
+        if (raw name.eq("include")) { pass folders[3i64] + ""; }
+        for (int64:i in 0i64...3i64) { if (raw exists(folders[i] + "/" + name)) { pass folders[i] + "/" + name; } }
+        pass name;
+    }
+    if (raw starts(q, "-print-prog-name=")) {
+        string:name = raw part(q, 17i64, q.len);
+        string:path = raw find_program(w, is (raw name.eq("ld")) : "ld.lld-20" : name + "");
+        if (path.len == 0i64 && raw name.eq("ld")) { path = raw find_program(w, "ld.lld"); }
+        pass is (path.len > 0i64) : path + "" : name + "";
+    }
+    pass "?";
+};
+
 async func:all_of_it = NIL(Work->:w) {
+    if (w.question.len > 0i64) {
+        string:t = raw answer(w, w.question);
+        if (raw t.eq("?")) { drop say(`npkcee doesn't know the option "&{w.question}"`); fail Failed; }
+        NioW:o = raw nio_stdout();
+        relay nio_line(@o, t);
+        pass relay nio_end(@o);
+    }
+    if (w.show) { drop say(VERSION); if (w.files.count == 0i64) { pass NIL; } }
     if (w.files.count == 0i64) { drop say("npkcee: which file?"); fail Failed; }
     if (w.output.len > 0i64 && w.files.count > 1i64 && w.stage != Stage.Program && w.stage != Stage.Verify) { drop say("npkcee: there's one name for what comes of several files"); fail Failed; }
     List<string>:made = raw list_init::<string>(8i64);
@@ -614,19 +730,19 @@ async func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "", entry: "main", sarif: "", deps: false, deps_only: false, deps_own: false, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "", entry: "main", sarif: "", deps: false, deps_only: false, deps_own: false, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, question: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }
     string:first = string_from_bytes(argv[1i64].ptr, argv[1i64].len) + "";
-    if (raw first.eq("--version") || raw first.eq("--help") || raw first.eq("-dumpversion") || raw first.eq("-dumpmachine")) {
+    if (raw first.eq("--version") || raw first.eq("--help")) {
         NioW:o = raw nio_stdout();
-        nio_line(@o, is (raw first.eq("--version")) : VERSION + "" : (is (raw first.eq("--help")) : USAGE + "" : (is (raw first.eq("-dumpversion")) : "4.2.1" : "x86_64-linux-gnu"))) ?! Failed;
+        nio_line(@o, is (raw first.eq("--version")) : VERSION + "" : USAGE + "") ?! Failed;
         nio_end(@o) ?! Failed;
         exit 0i32;
     }
     drop read_settings(@w, argv);
-    Result<NIL>:read = read_words(@w, argv);
+    Result<NIL>:read = read_all_words(@w, argv);
     if (read.is_error) { exit 2i32; }
     Result<NIL>:room = make_room(@w);
     if (room.is_error) { exit 2i32; }

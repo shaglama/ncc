@@ -81,11 +81,13 @@ pub func:predefined = string(Session->:s) never fails {
     t = t + raw integer("INT_FAST8", "signed char", "127", "8") + raw integer("UINT_FAST8", "unsigned char", "255", "");
     string[3]:fast = [ "16", "32", "64" ];
     for (int64:i in 0i64...3i64) { t = t + raw integer(`INT_FAST&{fast[i]}`, "long int", big, "64") + raw integer(`UINT_FAST&{fast[i]}`, "long unsigned int", huge, ""); }
+    if (s.opt.plain_unsigned) { t = t + raw ones("__CHAR_UNSIGNED__"); }
     // floating point
     t = t + raw floating("FLT", "F", "6", "24", "(-125)", "(-37)", "128", "38", "3.40282347e+38", "1.17549435e-38", "1.19209290e-7", "1.40129846e-45") + raw def("__FLT_DECIMAL_DIG__", "9");
     t = t + raw floating("DBL", "", "15", "53", "(-1021)", "(-307)", "1024", "308", "1.7976931348623157e+308", "2.2250738585072014e-308", "2.2204460492503131e-16", "4.9406564584124654e-324") + raw def("__DBL_DECIMAL_DIG__", "17");
     t = t + raw floating("LDBL", "L", "18", "64", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176502e+4932", "3.36210314311209350626e-4932", "1.08420217248550443401e-19", "3.64519953188247460253e-4951") + raw def("__LDBL_DECIMAL_DIG__", "21");
     if (s.opt.pic) { t = t + raw def("__pic__", "2") + raw def("__PIC__", "2") + (is (s.opt.pie) : raw def("__pie__", "2") + raw def("__PIE__", "2") : ""); }
+    if (s.opt.small > 0i64) { t = t + raw ones("__OPTIMIZE_SIZE__"); }
     if (s.opt.optimize) { t = t + raw def("__OPTIMIZE__", "1"); } else { t = t + raw def("__NO_INLINE__", "1"); }
     pass t;
 };

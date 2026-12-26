@@ -116,7 +116,7 @@ pub enum:Order = { None; Relaxed; Consume; Acquire; Release; AcqRel; SeqCst; };
 #[derive(Copy)]
 pub enum:Intrin = {
     None;
-    VaStart; VaEnd; VaCopy; Trap; DebugTrap; Bswap; Ctpop; Ctlz; Cttz; Fabs; Copysign; Expect; ExpectSo; ReturnAddress; FrameAddress; Prefetch; IsConstant; ObjectSize; Setjmp; Longjmp;
+    VaStart; VaEnd; VaCopy; Trap; DebugTrap; Pause; LoadFence; StoreFence; FullFence; TimeStamp; Bswap; Ctpop; Ctlz; Cttz; Fabs; Copysign; Expect; ExpectSo; ReturnAddress; FrameAddress; Prefetch; IsConstant; ObjectSize; Setjmp; Longjmp;
     SAddO; UAddO; SSubO; USubO; SMulO; UMulO;
     // what a Rmw does
     Xchg; FetchAdd; FetchSub; FetchAnd; FetchOr; FetchXor; FetchNand;

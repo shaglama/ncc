@@ -86,3 +86,6 @@ pr88347
 # a constant that only GCC's optimizer would know
 pr38789
 
+
+# __builtin_va_arg_pack, which Clang refuses as well
+pr37669
