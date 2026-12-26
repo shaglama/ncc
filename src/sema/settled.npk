@@ -280,7 +280,13 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
         },
         (EOp.Cast) {
             ExprId:a = raw settled(s, x.a, given);
-            if (raw is_known_number(s, a)) { pass raw cast_to(s, a, x.ty); }
+            if (raw is_known_number(s, a)) {
+                bool:rounds = s.rounds;
+                s.rounds = false;               // a constant is rounded to the nearest
+                ExprId:c = raw cast_to(s, a, x.ty);
+                s.rounds = rounds;
+                pass c;
+            }
         },
         (EOp.Pair) { pass raw pair(s, raw settled(s, x.a, given), raw settled(s, x.b, given), x.ty, x.loc); },
         (EOp.Part) {
@@ -302,7 +308,13 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
                 bool:minus_one = x.op == EOp.Shr && !(raw is_unsigned(s, x.ty)) && (s.exprs[a.i].v =>! int128) < 0i128;
                 pass raw int_expr(s, is (minus_one) : ~0u128 : 0u128, x.ty, x.loc);
             }
-            if (raw is_constant(s, a) && raw is_constant(s, b)) { pass raw made(s, x.op, a, b, x.ty, x.loc); }
+            if (raw is_constant(s, a) && raw is_constant(s, b)) {
+                bool:rounds = s.rounds;
+                s.rounds = false;
+                ExprId:c = raw made(s, x.op, a, b, x.ty, x.loc);
+                s.rounds = rounds;
+                pass c;
+            }
             if ((x.op == EOp.Eq || x.op == EOp.Ne) && raw is_pointer(s, raw type_of(s, a)) && raw is_pointer(s, raw type_of(s, b))) {
                 Truth:same = raw same_place(s, raw fixed_value(s, a), raw fixed_value(s, b));
                 if (same != Truth.Unknown) { pass raw yes_no(s, (same == Truth.Yes) == (x.op == EOp.Eq), x.loc); }

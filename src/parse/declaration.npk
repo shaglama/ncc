@@ -98,7 +98,10 @@ func:sound_type = QT(Session->:s, Decl:v, bool:defines) never fails {
 func:static_initializer = NIL(Session->:s, DeclId:d, bool:is_constexpr) {
     Loc:loc = s.tok.loc;
     QT:ty = s.decls[d.i].ty;
+    bool:rounds = s.rounds;
+    s.rounds = false;                   // it's worked out before the program starts
     int64:first = relay initializer(s, @ty);
+    s.rounds = rounds;
     s.decls[d.i].ty = ty;
     drop fill_static(s, d, first);
     if (is_constexpr) { drop settle(s, d, first, loc); }
@@ -446,8 +449,11 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     for (int64:i in 0i64...op.size_count) { drop link(s, @c, s.param_sizes[op.sizes + i]); }
     int64:errors = s.errors;
     int64:nest = s.nest;
+    bool:rounds = s.rounds;
+    s.rounds_somewhere = rounds;
     drop advance(s);
     Result<StmtId>:r = block_items(s);
+    s.rounds = rounds;
     drop close_scope(s, mark);
     if (!r.is_error) {
         drop link(s, @c, r ?! Syntax);

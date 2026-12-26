@@ -66,7 +66,7 @@ Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed
 ## What it doesn't do
 
 - AVX, functions inside functions, decimal floating point.
-- Options that change what a program does, such as `-m32`, `-fshort-enums` or `-fsanitize`: they're refused, and not left out without a word. `-frounding-math` is the exception: the optimizer always counts on rounding to the nearest.
+- Options that change what a program does, such as `-m32`, `-fshort-enums` or `-fsanitize`: they're refused, and not left out without a word.
 - Most of what `-pedantic-errors` asks for: extensions are taken without a word.
 - `_BitInt` with more than 64 bits.
 - Anything but x86-64 Linux.

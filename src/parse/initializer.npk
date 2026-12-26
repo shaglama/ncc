@@ -541,8 +541,11 @@ pub func:compound_literal = ExprId(Session->:s, QT:given, Spec->:p, Loc:loc) {
         drop skip_brackets(s);
         pass raw bad_expr(s, loc);
     }
-    int64:first = relay initializer(s, @ty);
     bool:lasts = s.scope == 0i64 || p.storage == Storage.Static || p.tls;
+    bool:rounds = s.rounds;
+    s.rounds = rounds && !lasts;
+    int64:first = relay initializer(s, @ty);
+    s.rounds = rounds;
     if (!lasts) { drop fits_the_stack(s, ty, loc); }
     DeclId:v = raw hidden_variable(s, ty, loc);
     if (p.storage == Storage.Register && s.scope > 0i64) { s.decls[v.i].is_register = true; }

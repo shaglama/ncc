@@ -513,8 +513,18 @@ func:pragma = NIL(Session->:s) never fails {
             if (w == Word.SystemHeader) { s.files[s.now.file.i].system = true; }
             if (w == Word.Visibility) { drop visibility(s); }
         },
-        (*) { }
+        (*) { if (t.kind == Tok.Ident && raw sym_reads(s, t.sym, "STDC")) { drop standard_pragma(s); } }
     }
+    pass NIL;
+};
+
+// #pragma STDC FENV_ACCESS ON: C17 7.6.1. The other two say what's so anyway, or what npkcee doesn't do.
+func:standard_pragma = NIL(Session->:s) never fails {
+    Token:what = raw lex(s);
+    if (what.kind != Tok.Ident || !(raw sym_reads(s, what.sym, "FENV_ACCESS"))) { pass NIL; }
+    Token:how = raw lex(s);
+    s.rounds = how.kind == Tok.Ident && (raw sym_reads(s, how.sym, "ON") || raw sym_reads(s, how.sym, "DEFAULT") && s.opt.rounding);
+    if (s.rounds) { s.rounds_somewhere = true; }
     pass NIL;
 };
 

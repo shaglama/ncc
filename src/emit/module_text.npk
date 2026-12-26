@@ -354,7 +354,9 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     }
     string:asks = (is (s.opt.null_is_place) : " null_pointer_is_valid" : "") + (is (s.opt.small == 2i64) : " minsize optsize" : (is (s.opt.small == 1i64) : " optsize" : ""));
     asks = asks + (is (s.opt.no_builtin) : ` "no-builtins"` : s.opt.not_built_in + "") + (is (s.opt.probes) : ` "probe-stack"="inline-asm"` : "");
-    relay nio_put(out, "\n" + `attributes #0 = { nounwind uwtable&{is (s.opt.no_red_zone) : " noredzone" : ""} "no-trapping-math"="true" "target-cpu"="x86-64"&{is (s.opt.optimize) : "" : ` "frame-pointer"="all"`}&{asks} }` + "\n");
+    asks = `"target-cpu"="x86-64"&{is (s.opt.optimize) : "" : ` "frame-pointer"="all"`}&{asks} }` + "\n";
+    string:same = `= { nounwind uwtable&{is (s.opt.no_red_zone) : " noredzone" : ""} `;
+    relay nio_put(out, "\n" + `attributes #0 &{same}"no-trapping-math"="true" &{asks}` + `attributes #1 &{same}&{asks}`);
     string:flags = `!0 = !{i32 1, !"wchar_size", i32 4}` + "\n" + `!1 = !{i32 7, !"uwtable", i32 2}` + "\n";
     string:list = "!0, !1";
     if (s.opt.pic) { flags = flags + `!2 = !{i32 8, !"PIC Level", i32 2}` + "\n"; list = list + ", !2"; }

@@ -229,6 +229,28 @@ func:cast_complex = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
 };
 
 // `e`, which is a value, as a `ty`. Whether C allows that has been seen to.
+// Is this in a function where the rounding can be changed, or errors asked for, and not in a constant?
+pub func:rounds_here = bool(Session->:s) never fails { pass s.rounds && s.fun.i != 0i64; };
+
+// Is the constant `c`, made of `e`, another number?
+func:changes = bool(Session->:s, ExprId:e, ExprId:c) never fails {
+    QT:from = s.exprs[e.i].ty;
+    if (!(raw is_float(s, from)) && !(raw is_float(s, s.exprs[c.i].ty)) || raw number_kind(s, s.exprs[c.i].ty) == TKind.Bool) { pass false; }
+    if (s.exprs[e.i].op == EOp.Flt && s.exprs[c.i].op == EOp.Int && (raw real_of(s, e)).class != Class.Nan) {
+        // What's after the point goes, however it rounds: (int)2.5 is 2. A number that's too large is another matter.
+        QT:ty = s.exprs[c.i].ty;
+        Real:r = raw real_of(s, e);
+        Whole:w = raw to_integer(r);
+        if (w.fits && raw fitted(s, w.value, ty) == w.value && !(raw is_unsigned(s, ty) && r.neg && w.value != 0u128)) { pass false; }
+    }
+    if (s.exprs[e.i].op == EOp.Int) {
+        Whole:w = raw to_integer(raw real_of(s, c));
+        pass !w.fits || w.value != s.exprs[e.i].v;
+    }
+    ExprId:back = raw cast_constant(s, c, from);
+    pass back.i == 0i64 || s.exprs[back.i].op != s.exprs[e.i].op || s.exprs[back.i].v != s.exprs[e.i].v;
+};
+
 pub func:cast_to = ExprId(Session->:s, ExprId:e, QT:want) never fails {
     Expr:x = s.exprs[e.i];
     QT:ty = raw unqual(want);
@@ -241,7 +263,7 @@ pub func:cast_to = ExprId(Session->:s, ExprId:e, QT:want) never fails {
     if (x.op == EOp.Int || x.op == EOp.Flt) {
         if (!(raw is_void(s, ty)) && !(raw is_record(s, ty))) {
             ExprId:c = raw cast_constant(s, e, ty);
-            if (c.i != 0i64) { pass c; }
+            if (c.i != 0i64 && !(raw rounds_here(s) && raw changes(s, e, c))) { pass c; }
         }
     }
     // Whether something is there is known of what has an address of its own.

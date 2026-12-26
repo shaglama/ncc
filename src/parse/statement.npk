@@ -397,6 +397,7 @@ pub func:block_items = StmtId(Session->:s) {
 pub func:block = StmtId(Session->:s) {
     relay deeper(s);
     Stmt:st = raw new_stmt(SOp.Block, s.tok.loc);
+    bool:rounds = s.rounds;             // what's said in the block about FENV_ACCESS ends with it
     relay expect(s, Tok.LBrace, `"{"`);
     int64:mark = raw open_scope(s);
     int64:labels = s.labels.count;
@@ -407,6 +408,7 @@ pub func:block = StmtId(Session->:s) {
     st.s1 = r ?! Syntax;
     // Labels declared here with __label__ are nobody else's.
     if (own) { for (int64:i in labels...s.labels.count) { if (s.labels[i].own != 0i64) { s.labels[i].gone = true; } } }
+    s.rounds = rounds;
     drop advance(s);
     s.nest -= 1i64;
     pass raw add_stmt(s, st);

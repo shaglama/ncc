@@ -47,6 +47,7 @@ pub struct:Options = {
     string:folder;              // where npkcee was started, for a debugger to find the files
     bool:direct;                // a few bytes are cleared without a call
     bool:keep_defines;          // -dD: and #define and #undef too
+    bool:rounding;              // FENV_ACCESS is on until someone says OFF
     bool:no_builtin;            // a function called memcpy can be anyone's
     string:not_built_in;        // what -fno-builtin-NAME says, as attributes of LLVM's
     bool:plain_unsigned;        // -funsigned-char: `char` has no negative values
@@ -126,6 +127,8 @@ pub struct:Session = {
     // and what #pragma GCC visibility does
     Visibility:shown;
     List<Visibility>:shown_stack;
+    bool:rounds;                // the rounding can be changed here, and someone asks for errors: FENV_ACCESS is on
+    bool:rounds_somewhere;      // and in the function that's read now, it is somewhere
 
     // the parser: the token it's at, and those it has looked at beyond that one
     Token:tok;
@@ -192,7 +195,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", no_builtin: false, direct: false, keep_defines: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, date: "Jan  1 1970", time: "00:00:00"
+        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", no_builtin: false, rounding: false, direct: false, keep_defines: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, date: "Jan  1 1970", time: "00:00:00"
     };
 };
 
@@ -227,7 +230,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         pool: raw list_init::<Token>(256i64), out: raw list_init::<Token>(256i64), args: raw list_init::<Arg>(32i64),
         has_unread: false, unread: NO_TOKEN, hold: 0i64, collecting: 0i64, carry: 0i64, depth: 0i64, steps: 0i64,
         outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64), blob_at: 0i64, blob_stop: 0i64, blob_comma: false, blob_loc: NO_LOC, digits: 0i64,
-        pack: 0i64, pack_stack: raw list_init::<int64>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64),
+        pack: 0i64, pack_stack: raw list_init::<int64>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64), rounds: false, rounds_somewhere: false,
         tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), nest: 0i64,
         types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),
         records: raw list_init::<Record>(64i64), members: raw list_init::<Member>(256i64), decls: raw list_init::<Decl>(1024i64),

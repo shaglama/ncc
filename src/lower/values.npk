@@ -527,6 +527,7 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
             int64:b = raw value(s, x.b);
             QT:of = s.exprs[x.a.i].ty;
             int64:yes = raw compare_m(s, raw test_for(x.op, raw elem_m(raw type_m(s, a)), raw is_unsigned(s, of)), a, b);
+            if (s.cir.ins[yes].op == IOp.FCmp && x.op != EOp.Eq && x.op != EOp.Ne) { s.cir.ins[yes].wraps = true; }
             pass is (raw lanes_m(m) > 0i64) : raw resized(s, yes, m, false) : raw as_int(s, yes, M_I32);
         },
         (EOp.PtrAdd) {

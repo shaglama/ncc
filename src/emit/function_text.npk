@@ -192,6 +192,7 @@ func:call_text = string(Session->:s, Ins:x) never fails {
     t = "";
     if (x.sig.noreturn) { t = t + " noreturn"; }
     if (x.sig.returns_twice) { t = t + " returns_twice"; }
+    if (s.rounds_somewhere) { t = t + " strictfp"; }
     pass t;
 };
 
@@ -354,12 +355,43 @@ func:end_text = string(Session->:s, Ins:x) never fails {
     }
 };
 
+// How LLVM's names for functions have a type: f64, i32, v4f32.
+func:suffix_m = string(int64:m) never fails {
+    int64:e = raw elem_m(m);
+    string:one = is (raw is_float_m(e)) : raw float_suffix(e) : `i&{e}`;
+    if (raw lanes_m(m) > 0i64) { pass `v&{raw lanes_m(m)}` + one; }
+    pass one;
+};
+
+// The same work with floating numbers where the rounding can be changed and errors are asked for. "" for other work.
+func:rounded_text = string(Session->:s, Ins:x) never fails {
+    if (!s.rounds_somewhere) { pass ""; }
+    string:t = raw machine_name(x.ty);
+    string:errors = `metadata !"fpexcept.strict") strictfp`;
+    string:rounding = `metadata !"round.dynamic", ` + errors;
+    string:call = `call &{t} @llvm.experimental.constrained.`;
+    pick (x.op) {
+        (IOp.FAdd, IOp.FSub, IOp.FMul, IOp.FDiv) { pass call + `&{raw two_name(x.op)}.&{raw suffix_m(x.ty)}(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, ` + rounding; },
+        (IOp.FTrunc, IOp.SToF, IOp.UToF) { pass call + `&{raw two_name(x.op)}.&{raw suffix_m(x.ty)}.&{raw suffix_m(s.cir.ins[x.a].ty)}(&{raw typed(s, x.a)}, ` + rounding; },
+        (IOp.FExt, IOp.FToS, IOp.FToU) { pass call + `&{raw two_name(x.op)}.&{raw suffix_m(x.ty)}.&{raw suffix_m(s.cir.ins[x.a].ty)}(&{raw typed(s, x.a)}, ` + errors; },
+        (IOp.FCmp) {
+            pass call + (is (x.wraps) : "fcmps" : "fcmp") + `.&{raw suffix_m(s.cir.ins[x.a].ty)}(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, metadata !"&{raw test_name(x.test)}", ` + errors;
+        },
+        (*) { pass ""; }
+    }
+};
+
 func:write_step = NIL(Session->:s, int64:n) never fails {
     Ins:x = s.cir.ins[n];
     string:vol = is (x.is_volatile) : "volatile " : "";
     string:made = "  ";
     if (x.ty != M_NONE) { made = `  %v&{n} = `; }
-    string:t = "";
+    string:t = raw rounded_text(s, x);
+    if (t.len > 0i64) {
+        drop put(s, made);
+        drop put(s, t);
+        pass raw put(s, "\n");
+    }
     pick (x.op) {
         (IOp.None, IOp.Const, IOp.Null, IOp.Global, IOp.StrAddr, IOp.SlotAddr, IOp.Param, IOp.LabelAddr) { pass NIL; },
         (IOp.Load) {
@@ -487,7 +519,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put(s, " inlinehint"); }
     if (d.noreturn) { drop put(s, " noreturn"); }
     if (!d.unprotected && !d.naked) { drop put(s, s.opt.protector); }
-    drop put(s, raw not_called_words(s, d) + " #0" + raw place_words(s, d) + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
+    drop put(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp #1" : " #0") + raw place_words(s, d) + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
     for (int64:k in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[k];
         if (!s.cir.blocks[b].reached) { continue; }

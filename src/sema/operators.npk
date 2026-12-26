@@ -107,7 +107,9 @@ pub func:made = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) 
         ExprId:c = raw fold_integers(s, op, a, b, raw type_of(s, a), loc);
         if (c.i != 0i64) { pass raw loosened(s, c, raw is_loose(s, a) || raw is_loose(s, b)); }
     }
-    if (s.exprs[a.i].op == EOp.Flt && s.exprs[b.i].op == EOp.Flt) {
+    // Where the rounding can be another when the program gets there, it's worked out there.
+    bool:later = raw rounds_here(s) && (op == EOp.Add || op == EOp.Sub || op == EOp.Mul || op == EOp.Div);
+    if (!later && s.exprs[a.i].op == EOp.Flt && s.exprs[b.i].op == EOp.Flt) {
         ExprId:c = raw fold_floats(s, op, a, b, raw type_of(s, a), loc);
         if (c.i != 0i64) { pass raw loosened(s, c, true); }
     }
