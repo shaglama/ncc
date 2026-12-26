@@ -40,6 +40,10 @@ pub struct:SourceFile = {
     Loc:included_at;
 };
 
+// A file that was gone into, or come back to: -E says so, even if nothing in it is written.
+#[derive(Copy)]
+pub struct:Passage = { Loc:loc; int64:which; };         // 0: the program's own file starts, 1: into one, 2: back to one
+
 // A folder that headers are looked for in.
 #[derive(Copy)]
 pub enum:RootKind = { Quote; Angle; System; };

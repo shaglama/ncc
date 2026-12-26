@@ -116,7 +116,8 @@ func:paste = Pasted(Session->:s, Token:l, Token:r) never fails {
     t.loc = l.loc;
     bool:fine = t.at == at && t.len == len;
     // After a comma there's nothing to glue, and nothing is said of it: GCC and Clang take it that way too.
-    if (!fine && l.kind != Tok.Comma) {
+    // In assembly they stay two, side by side: `.##name` is how it writes a section's.
+    if (!fine && l.kind != Tok.Comma && !s.opt.assembly) {
         drop err(s, l.loc, PP + 18i64, `"&{raw spelling(s, l)}" and "&{raw spelling(s, r)}" don't make one token when ## glued them`);
     }
     pass Pasted{ fine: fine, t: t };

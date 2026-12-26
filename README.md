@@ -44,7 +44,7 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | Long programs | with 20,000 cases, `else if`s, functions, strings or members in one go: right, and in seconds |
 | Which operator goes first | 45,000 random expressions with few brackets are read as Clang reads them |
 | Vectors | 40,000 random statements give what Clang's do, and vectors go in and out of 8,000 random functions as Clang's and GCC's do |
-| SSE and SSE2 | [each of the 322 functions](tests/sse.py) in `<xmmintrin.h>` and `<emmintrin.h>` gives what Clang's gives, for 15,000 values. Those that go by way of MMX's registers aren't there |
+| MMX, SSE to SSE4.2, AES | [each of the 536 functions](tests/sse.py) gives what Clang's gives |
 | Ways out of a block | break, continue, goto and return in 1,200 random functions with cleanups and arrays of variable length do what Clang's and GCC's do, in the same order |
 | Structs, unions, arrays and pointers | 700 random programs about them do what Clang's and GCC's do, at `-O0` and `-O2` |
 | Values for designators | 550 random programs give the same bytes as Clang's or GCC's |
@@ -63,7 +63,7 @@ Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed
 
 ## What it doesn't do
 
-- SSE3 and later, functions inside functions, decimal floating point.
+- AVX, functions inside functions, decimal floating point.
 - Options that change what a program does, such as `-m32`, `-fshort-enums` or `-fsanitize`: they're refused, and not left out without a word. `-frounding-math` is the exception: the optimizer always counts on rounding to the nearest.
 - Most of what `-pedantic-errors` asks for: extensions are taken without a word.
 - `_BitInt` with more than 64 bits.

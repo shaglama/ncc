@@ -122,7 +122,7 @@ func:key = NIL(Session->:s, string:name, Tok:k) never fails {
 
 pub func:fill_words = NIL(Session->:s) never fails {
     drop word(s, "define", Word.Define); drop word(s, "undef", Word.Undef); drop word(s, "include", Word.Include);
-    drop word(s, "include_next", Word.IncludeNext); drop word(s, "if", Word.If); drop word(s, "ifdef", Word.Ifdef);
+    drop word(s, "include_next", Word.IncludeNext); drop word(s, "import", Word.Import); drop word(s, "if", Word.If); drop word(s, "ifdef", Word.Ifdef);
     drop word(s, "ifndef", Word.Ifndef); drop word(s, "elif", Word.Elif); drop word(s, "elifdef", Word.Elifdef);
     drop word(s, "elifndef", Word.Elifndef); drop word(s, "else", Word.Else); drop word(s, "endif", Word.Endif);
     drop word(s, "line", Word.Line); drop word(s, "error", Word.Err); drop word(s, "warning", Word.Warn);
@@ -160,8 +160,8 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop known(s, "no_sanitize"); drop known(s, "no_sanitize_address"); drop word_both(s, "unavailable", Word.Unavailable); drop known(s, "flatten");
     drop known(s, "bounded"); drop known(s, "nonstring"); drop known(s, "error"); drop known(s, "warning");
     drop word_both(s, "no_stack_protector", Word.Unprotected); drop known(s, "sysv_abi"); drop known(s, "gcc_struct"); drop word_both(s, "ifunc", Word.Ifunc);
-    drop word_both(s, "ms_abi", Word.Beyond); drop word_both(s, "ms_struct", Word.Beyond); drop word_both(s, "vectorcall", Word.Beyond); drop word_both(s, "naked", Word.Beyond);
-    drop word_both(s, "interrupt", Word.Beyond); drop word_both(s, "scalar_storage_order", Word.Beyond); drop word_both(s, "address_space", Word.Beyond); drop word_both(s, "symver", Word.Beyond);
+    drop word_both(s, "ms_abi", Word.Beyond); drop word_both(s, "ms_struct", Word.Beyond); drop word_both(s, "vectorcall", Word.Beyond); drop word_both(s, "naked", Word.Naked);
+    drop word_both(s, "interrupt", Word.Beyond); drop word_both(s, "scalar_storage_order", Word.Beyond); drop word_both(s, "address_space", Word.Beyond); drop word_both(s, "symver", Word.Symver);
     drop known(s, "externally_visible");
     drop known(s, "unsequenced"); drop known(s, "reproducible"); drop known(s, "no_reorder"); drop known(s, "target");
     drop word(s, "memory", Word.Memory); drop word(s, "cc", Word.Cc);

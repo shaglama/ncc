@@ -68,7 +68,7 @@ func:set_standard = NIL(Session->:s, string:name) never fails {
     s.opt.trigraphs = !s.opt.gnu;
     s.opt.c89 = false;
     s.opt.c94 = raw name.eq("iso9899:199409");
-    s.opt.gnu_inline = false;
+    s.opt.gnu_inline = s.opt.old_inline;
     if (raw name.eq("c23") || raw name.eq("c2x") || raw name.eq("gnu23") || raw name.eq("gnu2x")) { s.opt.std = 23i64; s.opt.trigraphs = false; }
     else if (raw name.eq("c17") || raw name.eq("c18") || raw name.eq("gnu17") || raw name.eq("gnu18") || raw name.eq("iso9899:2017") || raw name.eq("iso9899:2018")) { s.opt.std = 17i64; }
     else if (raw name.eq("c11") || raw name.eq("gnu11") || raw name.eq("iso9899:2011")) { s.opt.std = 11i64; }
@@ -243,7 +243,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             s.opt.guards_returns = all || raw t.eq("=return");
             if (!all && !s.opt.guards_jumps && !s.opt.guards_returns && !(raw t.eq("=none"))) { drop complain(s, `npkcee doesn't know the "&{t}" in "&{a}"`); }
         }
-        else if (raw a.eq("-fgnu89-inline")) { s.opt.gnu_inline = true; }
+        else if (raw a.eq("-fgnu89-inline")) { s.opt.gnu_inline = true; s.opt.old_inline = true; }
         else if (raw starts(a, "-fvisibility=")) {
             s.opt.hides = raw a.eq("-fvisibility=hidden") || raw a.eq("-fvisibility=internal");
             if (!s.opt.hides && !(raw a.eq("-fvisibility=default"))) { drop complain(s, `npkcee doesn't do what "&{a}" asks for`); }

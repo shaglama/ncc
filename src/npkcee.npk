@@ -576,8 +576,8 @@ async func:link = NIL(Work->:w, List<string>->:made) {
     string:lib = is (w.musl) : "/usr/lib/x86_64-linux-musl/" : "/usr/lib/x86_64-linux-gnu/";
     if (w.musl && !(raw exists(lib + "crti.o"))) { drop say("npkcee: musl isn't on this machine (musl-tools has it)"); fail Failed; }
     List<string>:words = raw list_init::<string>(32i64);
-    string[4]:always = [ "--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64" ];
-    for (int64:i in (is (w.only_joined) : 2i64 : 0i64)...4i64) { drop list_push(@words, always[i] + ""); }
+    string[5]:always = [ "--undefined-version", "--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64" ];
+    for (int64:i in (is (w.only_joined) : 3i64 : 0i64)...5i64) { drop list_push(@words, always[i] + ""); }
     if (w.only_joined) { drop list_push(@words, "-r"); }
     else if (w.shared) { drop list_push(@words, "-shared"); }
     else if (w.is_static && w.pie) {

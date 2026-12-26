@@ -41,6 +41,10 @@ typedef _Atomic long atomic_long;
 typedef _Atomic unsigned long atomic_ulong;
 typedef _Atomic long long atomic_llong;
 typedef _Atomic unsigned long long atomic_ullong;
+#if __STDC_VERSION__ > 201710L
+#define ATOMIC_CHAR8_T_LOCK_FREE 2
+typedef _Atomic __CHAR8_TYPE__ atomic_char8_t;
+#endif
 typedef _Atomic __CHAR16_TYPE__ atomic_char16_t;
 typedef _Atomic __CHAR32_TYPE__ atomic_char32_t;
 typedef _Atomic __WCHAR_TYPE__ atomic_wchar_t;
@@ -66,23 +70,24 @@ typedef _Atomic __SIZE_TYPE__ atomic_size_t;
 typedef _Atomic __PTRDIFF_TYPE__ atomic_ptrdiff_t;
 typedef _Atomic __INTMAX_TYPE__ atomic_intmax_t;
 typedef _Atomic __UINTMAX_TYPE__ atomic_uintmax_t;
-/* What's in *object, which can be a struct: the type without _Atomic. */
+/* What's in *object, which can be a struct: the type without _Atomic. A type that's worked out when
+   the program runs is worked out each time, so `object` itself has been once, before. */
 #define __npkcee_atomic_value(object) __typeof__((void)0, *(object))
 #define atomic_store_explicit(object, desired, order) \
-    __extension__({ __npkcee_atomic_value(object) __npkcee_new = (desired); __atomic_store(object, &__npkcee_new, order); })
+    __extension__({ __auto_type __npkcee_at = (object); __npkcee_atomic_value(__npkcee_at) __npkcee_new = (desired); __atomic_store(__npkcee_at, &__npkcee_new, order); })
 #define atomic_store(object, desired) atomic_store_explicit(object, desired, __ATOMIC_SEQ_CST)
 #define atomic_load_explicit(object, order) \
-    __extension__({ __npkcee_atomic_value(object) __npkcee_old; __atomic_load(object, &__npkcee_old, order); __npkcee_old; })
+    __extension__({ __auto_type __npkcee_at = (object); __npkcee_atomic_value(__npkcee_at) __npkcee_old; __atomic_load(__npkcee_at, &__npkcee_old, order); __npkcee_old; })
 #define atomic_load(object) atomic_load_explicit(object, __ATOMIC_SEQ_CST)
 #define atomic_exchange_explicit(object, desired, order) \
-    __extension__({ __npkcee_atomic_value(object) __npkcee_new = (desired), __npkcee_old; __atomic_exchange(object, &__npkcee_new, &__npkcee_old, order); __npkcee_old; })
+    __extension__({ __auto_type __npkcee_at = (object); __npkcee_atomic_value(__npkcee_at) __npkcee_new = (desired), __npkcee_old; __atomic_exchange(__npkcee_at, &__npkcee_new, &__npkcee_old, order); __npkcee_old; })
 #define atomic_exchange(object, desired) atomic_exchange_explicit(object, desired, __ATOMIC_SEQ_CST)
 #define atomic_compare_exchange_strong_explicit(object, expected, desired, yes, no) \
-    __extension__({ __npkcee_atomic_value(object) __npkcee_new = (desired); __atomic_compare_exchange(object, expected, &__npkcee_new, 0, yes, no); })
+    __extension__({ __auto_type __npkcee_at = (object); __npkcee_atomic_value(__npkcee_at) __npkcee_new = (desired); __atomic_compare_exchange(__npkcee_at, expected, &__npkcee_new, 0, yes, no); })
 #define atomic_compare_exchange_strong(object, expected, desired) \
     atomic_compare_exchange_strong_explicit(object, expected, desired, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)
 #define atomic_compare_exchange_weak_explicit(object, expected, desired, yes, no) \
-    __extension__({ __npkcee_atomic_value(object) __npkcee_new = (desired); __atomic_compare_exchange(object, expected, &__npkcee_new, 1, yes, no); })
+    __extension__({ __auto_type __npkcee_at = (object); __npkcee_atomic_value(__npkcee_at) __npkcee_new = (desired); __atomic_compare_exchange(__npkcee_at, expected, &__npkcee_new, 1, yes, no); })
 #define atomic_compare_exchange_weak(object, expected, desired) \
     atomic_compare_exchange_weak_explicit(object, expected, desired, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)
 #define atomic_fetch_add_explicit(object, operand, order) __atomic_fetch_add(object, operand, order)

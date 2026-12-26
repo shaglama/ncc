@@ -293,4 +293,5 @@ __NPKCEE_SSE void _mm_lfence(void) { __asm__ __volatile__("lfence" : : : "memory
 __NPKCEE_SSE void _mm_mfence(void) { __asm__ __volatile__("mfence" : : : "memory"); }
 __NPKCEE_SSE void _mm_clflush(const void *__p) { __asm__ __volatile__("clflush %0" : : "m"(*(const char *)__p) : "memory"); }
 
+#include <mmintrin.h>
 #endif

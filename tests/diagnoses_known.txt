@@ -310,7 +310,6 @@ c90-float-1
 c99-const-expr-13
 c99-float-1
 cwsc1
-inline-19
 noreturn-8
 pr100619
 pr104786
@@ -693,7 +692,6 @@ cleanup-13
 cleanup-5
 cleanup-8
 cleanup-9
-pr93615
 # Clang's program fails as well, or never ends: a function only GCC has, a layout like Windows', or what only GCC's optimizer does
 addr_equal-1
 alias-14

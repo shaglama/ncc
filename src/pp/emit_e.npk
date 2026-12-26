@@ -12,9 +12,9 @@ use "../source/source_map.npk".*;
 use "./macro_expand.npk".*;
 use "./pp_lexer.npk".*;
 
-func:mark_line = NIL(Session->:s, NioW->:out, Place:p) {
+func:mark_line = NIL(Session->:s, NioW->:out, Place:p, string:which) {
     string:system = is (s.files[p.file.i].system) : " 3" : "";
-    pass relay nio_put(out, `# &{p.line} "&{raw name_of(s, p.name)}"&{system}` + "\n");
+    pass relay nio_put(out, `# &{p.line} "&{raw name_of(s, p.name)}"&{which}&{system}` + "\n");
 };
 
 // Would these two be read as something else with nothing between them?
@@ -72,12 +72,21 @@ pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
     Token:last = NO_TOKEN;
     while (true) unbounded {                    // each turn writes a token
         Token:t = raw pp_next(s);
+        for (int64:i in 0i64...(is (marks) : s.passages.count : 0i64)) {
+            Passage:way = s.passages[i];
+            Place:p = raw place_of(s, way.loc);
+            if (!fresh) { relay nio_put(out, "\n"); fresh = true; }
+            relay mark_line(s, out, p, is (way.which == 0i64) : "" : ` &{way.which}`);
+            line = p.physical;
+            file = p.file;
+        }
+        drop list_clear(@s.passages);
         if (t.kind == Tok.Eof) { break; }
         if ((t.flags & AT_BOL) != 0i64 || t.kind == Tok.PragmaLine) {
             Place:p = raw place_of(s, t.loc);
             if (!fresh) { relay nio_put(out, "\n"); line += 1i64; }
             if (p.file.i != file.i || p.physical < line || p.physical > line + 8i64) {
-                if (marks) { relay mark_line(s, out, p); }
+                if (marks) { relay mark_line(s, out, p, ""); }
                 line = p.physical;
                 file = p.file;
             }

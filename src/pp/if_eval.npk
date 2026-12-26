@@ -86,7 +86,8 @@ func:has_header = Num(Session->:s, Reading->:r, bool:next, bool:is_embed) {
 func:has_name = Num(Session->:s, Reading->:r, Word:which) {
     Token:t = raw next_plain(s);
     if (t.kind != Tok.LParen) { relay wrong(s, t.loc, PP + 42i64, "this needs a ( after it"); }
-    t = raw next_plain(s);
+    // What a macro stands for, as GCC has it.
+    t = raw pp_next(s);
     if (t.kind != Tok.Ident) { relay wrong(s, t.loc, PP + 40i64, `a name belongs here, not "&{raw spelling(s, t)}"`); }
     Symbol:y = s.syms[t.sym.i];
     int64:v = 0i64;
@@ -100,7 +101,7 @@ func:has_name = Num(Session->:s, Reading->:r, Word:which) {
             (Word.Noreturn) { v = 202202i64; standard = true; },
             (Word.Packed, Word.Aligned, Word.Unused, Word.Used, Word.Section, Word.Alias, Word.Visibility, Word.Constructor, Word.Destructor,
              Word.ReturnsTwice, Word.Weak, Word.AlwaysInline, Word.NoInline, Word.GnuInline, Word.Common, Word.NoCommon,
-             Word.KnownAttribute, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias, Word.Weakref, Word.Ifunc, Word.Unprotected, Word.VectorSize, Word.Const, Word.TlsModel) { v = 1i64; },
+             Word.KnownAttribute, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias, Word.Weakref, Word.Ifunc, Word.Naked, Word.Symver, Word.Unprotected, Word.VectorSize, Word.Const, Word.TlsModel) { v = 1i64; },
             (*) { }                 // nothing else is an attribute that means something to npkcee
         }
         if (which == Word.HasAttribute) { v = is (v > 0i64) : 1i64 : 0i64; }
@@ -245,6 +246,10 @@ func:choice = Num(Session->:s, Reading->:r, bool:live) {
     drop step(s, r);
     bool:first = c.bits != 0u64;
     Num:a = relay choice(s, r, live && first);
+    while (r.t.kind == Tok.Comma) unbounded {               // each turn reads one more
+        drop step(s, r);
+        a = relay choice(s, r, live && first);
+    }
     if (r.t.kind != Tok.Colon) { relay wrong(s, r.t.loc, PP + 49i64, `a : belongs here, not "&{raw spelling(s, r.t)}"`); }
     drop step(s, r);
     Num:b = relay choice(s, r, live && !first);

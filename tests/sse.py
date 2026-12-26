@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""npkcee's <xmmintrin.h> and <emmintrin.h> against Clang's: does everything in them give the same?
+"""npkcee's headers for MMX, SSE to SSE4.2 and AES against Clang's: does everything in them give the same?
 
     tests/sse.py [ROUNDS] [SEED]
 
@@ -14,9 +14,22 @@ NOT_THESE = {"undefined_ps", "undefined_pd", "undefined_si128", "sfence", "lfenc
 MACROS = {"shuffle_ps": ("__m128", ["__m128", "__m128"], range(0, 256, 5)), "shuffle_pd": ("__m128d", ["__m128d", "__m128d"], range(4)),
           "shuffle_epi32": ("__m128i", ["__m128i"], range(0, 256, 7)), "shufflelo_epi16": ("__m128i", ["__m128i"], range(0, 256, 7)),
           "shufflehi_epi16": ("__m128i", ["__m128i"], range(0, 256, 7)), "slli_si128": ("__m128i", ["__m128i"], range(18)), "srli_si128": ("__m128i", ["__m128i"], range(18)),
-          "bslli_si128": ("__m128i", ["__m128i"], (0, 3, 16, 255)), "bsrli_si128": ("__m128i", ["__m128i"], (0, 3, 16, 255))}
-NUMBERS = {"int": "((int *)in)[%d]", "long long": "((long long *)in)[%d]", "short": "((short *)in)[%d]", "char": "((char *)in)[%d]", "float": "((float *)in)[%d]", "double": "((double *)in)[%d]"}
-WIDTH = {"int": 4, "long long": 8, "short": 2, "char": 1, "float": 4, "double": 8}
+          "bslli_si128": ("__m128i", ["__m128i"], (0, 3, 16, 255)), "bsrli_si128": ("__m128i", ["__m128i"], (0, 3, 16, 255)),
+          "alignr_epi8": ("__m128i", ["__m128i", "__m128i"], range(0, 40, 3)), "blend_epi16": ("__m128i", ["__m128i", "__m128i"], range(0, 256, 9)),
+          "blend_ps": ("__m128", ["__m128", "__m128"], range(16)), "blend_pd": ("__m128d", ["__m128d", "__m128d"], range(4)),
+          "dp_ps": ("__m128", ["__m128", "__m128"], range(1, 256, 17)), "dp_pd": ("__m128d", ["__m128d", "__m128d"], range(1, 64, 5)),
+          "insert_ps": ("__m128", ["__m128", "__m128"], range(0, 256, 11)), "mpsadbw_epu8": ("__m128i", ["__m128i", "__m128i"], range(8)),
+          "round_ps": ("__m128", ["__m128"], range(12)), "round_pd": ("__m128d", ["__m128d"], range(12)),
+          "round_ss": ("__m128", ["__m128", "__m128"], range(12)), "round_sd": ("__m128d", ["__m128d", "__m128d"], range(12)),
+          "aeskeygenassist_si128": ("__m128i", ["__m128i"], (0, 1, 27, 54, 255)), "clmulepi64_si128": ("__m128i", ["__m128i", "__m128i"], (0, 1, 16, 17)),
+          "shuffle_pi16": ("__m64", ["__m64"], range(0, 256, 7))}
+for _k in "imacosz":                    # text: a mask, a place, or one of the flags
+    MACROS["cmpistr" + _k] = ("__m128i" if _k == "m" else "int", ["__m128i", "__m128i"], range(0, 128, 3))
+    MACROS["cmpestr" + _k] = ("__m128i" if _k == "m" else "int", ["__m128i", 5, "__m128i", 11], range(0, 128, 3))
+MACROS["test_all_zeros"] = MACROS["test_mix_ones_zeros"] = ("int", ["__m128i", "__m128i"], ("",))
+NUMBERS = {"int": "((int *)in)[%d]", "long long": "((long long *)in)[%d]", "short": "((short *)in)[%d]", "char": "((char *)in)[%d]", "float": "((float *)in)[%d]", "double": "((double *)in)[%d]",
+           "unsigned": "((unsigned *)in)[%d]", "unsigned char": "((unsigned char *)in)[%d]", "unsigned short": "((unsigned short *)in)[%d]", "unsigned long long": "((unsigned long long *)in)[%d]"}
+WIDTH = {"int": 4, "long long": 8, "short": 2, "char": 1, "float": 4, "double": 8, "unsigned": 4, "unsigned char": 1, "unsigned short": 2, "unsigned long long": 8}
 BLOCKS = 64
 
 
@@ -38,7 +51,7 @@ def bits(r):
 
 
 def found():
-    for h in ("xmmintrin.h", "emmintrin.h"):
+    for h in ("xmmintrin.h", "emmintrin.h", "mmintrin.h", "pmmintrin.h", "tmmintrin.h", "smmintrin.h", "popcntintrin.h", "wmmintrin.h"):
         text = open(f"{ROOT}/include/npkcee/{h}").read()
         for ret, name, args in re.findall(r"^__NPKCEE_SSE (.*?) ?_mm_(\w+)\((.*?)\) \{", text, re.M):
             if name not in NOT_THESE:
@@ -46,7 +59,7 @@ def found():
 
 
 def program(r, rounds):
-    out = ["#include <emmintrin.h>", "#include <stdio.h>", "#include <string.h>",
+    out = ["#include <smmintrin.h>", "#include <wmmintrin.h>", "#include <stdio.h>", "#include <string.h>",
            "#if defined __clang__ && !defined __NPKCEE__          // GCC's names",
            *(f"#define _mm_{n} _mm_{n.replace('si64x', 'si64')}" for _, n, _ in found() if "si64x" in n), "#endif", "_Alignas(16) unsigned char data[] = {"]
     for _ in range(BLOCKS):
@@ -57,11 +70,11 @@ def program(r, rounds):
     for ret, name, args in found():
         lines = []
         shift = args[1:] == ["int"] and re.match(r"s[lr][la]i_", name)
-        lane = name in ("extract_epi16", "insert_epi16")
+        lane = re.match("(extract|insert)_", name)
         for k in range(rounds if args else 1):
-            for n in ((0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 100, -1) if shift else range(8) if lane else [None]):
+            for n in ((0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 100, -1) if shift else range({"8": 16, "6": 8, "2": 4, "4": 2, "s": 4}[name[-1]] >> ("pi" in name and "epi" not in name)) if lane else [None]):
                 given, after = [], ""
-                loose = "loadu" in name or "storeu" in name or name[-3:] in ("_ss", "_sd", "_pi") or re.search("^load1_p|^load_p[sd]1|l_epi64|[lh]_pd", name)
+                loose = "loadu" in name or "storeu" in name or name[-3:] in ("_ss", "_sd", "_pi") or re.search("^load1_p|^load_p[sd]1|l_epi64|[lh]_pd|lddqu|loaddup", name)
                 for i, a in enumerate(args):
                     last = i == len(args) - 1
                     if n is not None and last:
@@ -83,8 +96,8 @@ def program(r, rounds):
     for name, (ret, args, all_n) in MACROS.items():
         out.append(f"static __attribute__((noinline)) void t_{name}(void) {{")
         for n in all_n:
-            given = ", ".join(f"*(const {a} *)(data + {16 * r.randrange(BLOCKS)})" for a in args)
-            out.append(f"{{ {ret} x = _mm_{name}({given}, {n}); say(\"{name}\", &x, 16); }}")
+            given = ", ".join(str(a) if isinstance(a, int) else f"*(const {a} *)(data + {16 * r.randrange(BLOCKS)})" for a in args)
+            out.append(f"{{ {ret} x = _mm_{name}({given}{', ' * (n != "")}{n}); say(\"{name}\", &x, sizeof x); }}")
         out.append("}")
         body.append(f"t_{name}();")
     # How the processor rounds, and the bits it keeps of what went wrong.
@@ -105,7 +118,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         open(tmp + "/a.c", "w").write(program(r, rounds))
         ways = ((ROOT + "/build/npkcee", "-O0"), (ROOT + "/build/npkcee", "-O2"), ("clang-20", "-O0"))
-        started = [subprocess.Popen([*cc, "-w", "-ffp-contract=off", "a.c", "-o", f"a{i}"], cwd=tmp, stderr=subprocess.PIPE, text=True) for i, cc in enumerate(ways)]
+        started = [subprocess.Popen([*cc, *(["-msse4.2", "-maes", "-mpclmul"] if cc[0] == "clang-20" else []), "-w", "-ffp-contract=off", "a.c", "-o", f"a{i}"], cwd=tmp, stderr=subprocess.PIPE, text=True) for i, cc in enumerate(ways)]
         said = []
         for i, p in enumerate(started):
             err = p.communicate()[1]

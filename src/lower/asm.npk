@@ -50,6 +50,18 @@ func:twice = int64(Session->:s, AsmStmt:x) never fails {
     pass n;
 };
 
+// The one of them that comes after `skip` others.
+func:both_named = int64(Session->:s, AsmStmt:x, int64:skip) never fails {
+    int64:left = skip;
+    for (int64:k in 0i64...x.outs) {
+        AsmOperand:o = s.asm_operands[x.first + k];
+        bool:both = false;
+        for (int64:i in 0i64...o.len) { if (s.text[o.at + i] == 43u8) { both = true; } }
+        if (both) { if (left == 0i64) { pass k; } left -= 1i64; }
+    }
+    pass 0i64;
+};
+
 // The template, in LLVM's spelling. The labels come after `before` operands there.
 func:template_text = string(Session->:s, AsmStmt:x, int64:before, Loc:loc) never fails {
     string:t = "";
@@ -88,9 +100,10 @@ func:template_text = string(Session->:s, AsmStmt:x, int64:before, Loc:loc) never
         else if (raw digits_at(c)) {
             n = (c - 48u8) => int64;
             while (i < x.len && raw digits_at(s.text[x.at + i])) decreases x.len - i { if (n < 1000i64) { n = n * 10i64 + ((s.text[x.at + i] - 48u8) => int64); } i += 1i64; }
-            if (n >= x.outs + x.ins && (n < labels || n >= labels + x.label_count)) { drop err(s, loc, SYN + 94i64, `this asm has no operand &{n}`); }
+            if (n >= labels + x.label_count) { drop err(s, loc, SYN + 94i64, `this asm has no operand &{n}`); }
         }
         else { continue; }
+        if (n < labels && n >= x.outs + x.ins) { n = raw both_named(s, x, n - x.outs - x.ins); }
         if (n >= labels) { n = n - labels + before; }
         t = t + (is (how_shown.len > 0i64) : `$&{"{"}&{n}:&{how_shown}&{"}"}` : `$&{n}`);
     }
@@ -145,7 +158,7 @@ func:is_condition = bool(string:name) never fails {
 };
 
 // One operand's constraint. `loc` is for a message.
-func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never fails {
+func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:loc) never fails {
     Wanted:w = Wanted{ text: "", memory: false, both: false, tied: false };
     bool:reg = false;
     bool:immediate = false;
@@ -169,6 +182,14 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
         if (raw digits_at(c)) {
             w.tied = true;
             w.text = raw text_of(s, o.at + i - 1i64, 1i64);
+            continue;
+        }
+        if (c == 91u8 && !is_out) {                                          // "[name]": where that operand is
+            int64:from = i;
+            while (i < o.len && s.text[o.at + i] != 93u8) decreases o.len - i { i += 1i64; }
+            w.tied = true;
+            w.text = `&{raw operand_called(s, x, o.at + from, i - from, loc)}`;
+            i += 1i64;
             continue;
         }
         if ((raw register_name(c)).len > 0i64) { w.text = raw register_name(c); reg = true; continue; }
@@ -239,7 +260,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     List<Place>:to = raw list_init::<Place>(4i64);              // where each result goes
     for (int64:i in 0i64...x.outs) {
         AsmOperand:o = s.asm_operands[x.first + i];
-        Wanted:w = raw constraint(s, o, true, s.exprs[o.e.i].loc);
+        Wanted:w = raw constraint(s, x, o, true, s.exprs[o.e.i].loc);
         Place:p = raw place_of(s, o.e);
         int64:m = raw asm_machine(s, p.ty);
         if (list.len > 0i64) { list = list + ","; }
@@ -264,7 +285,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     }
     for (int64:i in 0i64...x.ins) {
         AsmOperand:o = s.asm_operands[x.first + x.outs + i];
-        Wanted:w = raw constraint(s, o, false, s.exprs[o.e.i].loc);
+        Wanted:w = raw constraint(s, x, o, false, s.exprs[o.e.i].loc);
         if (list.len > 0i64) { list = list + ","; }
         list = list + w.text;
         if (w.memory) {

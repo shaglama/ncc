@@ -166,7 +166,7 @@ pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
         h.at2 = 16i64;
         pass h;
     }
-    if (!cplx && s.records[(raw desc(s, ty)).rec.i].transparent) {
+    if (!cplx && s.records[(raw desc(s, ty)).rec.i].transparent && s.records[(raw desc(s, ty)).rec.i].count > 0i64) {
         // As its first member goes.
         How:one = raw how(s, s.members[s.records[(raw desc(s, ty)).rec.i].first].ty, returned);
         one.way = Way.Pieces;

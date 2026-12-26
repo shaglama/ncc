@@ -71,9 +71,18 @@ func:start_reading = NIL(Session->:s, FileId:f) never fails {
     pass NIL;
 };
 
+func:note_passage = NIL(Session->:s, int64:which) never fails {
+    if (!s.opt.keep_pragmas) { pass NIL; }
+    // What comes next, after a #include, is on the line after it.
+    int64:at = s.now.pos + (is (which == 2i64 && s.now.pos < s.now.stop && s.text[s.now.pos] == 10u8) : 1i64 : 0i64);
+    drop list_push(@s.passages, Passage{ loc: raw loc_in_file(s.now.file, at - s.files[s.now.file.i].at), which: which });
+    pass NIL;
+};
+
 pub func:enter_file = NIL(Session->:s, FileId:f) never fails {
     drop list_push(@s.outer, s.now);
     drop start_reading(s, f);
+    drop note_passage(s, 1i64);
     pass NIL;
 };
 
@@ -84,7 +93,7 @@ func:leave_file = NIL(Session->:s) never fails {
         drop err(s, c.loc, PP + 2i64, "there's no #endif for this");
     }
     if (s.now.guard == Fence.Closed) { s.files[s.now.file.i].guard = s.now.guard_name; }
-    if (s.outer.count > 0i64) { s.now = raw list_pop(@s.outer); }
+    if (s.outer.count > 0i64) { s.now = raw list_pop(@s.outer); drop note_passage(s, 2i64); }
     pass NIL;
 };
 
@@ -177,7 +186,7 @@ pub func:header_name = HeaderName(Session->:s, Token:first) never fails {
     pass HeaderName{ fine: false, quoted: false, name: "" };
 };
 
-func:include = NIL(Session->:s, Token:hash, bool:next) never fails {
+func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
     HeaderName:h = raw header_name(s, raw lex_header(s));
     if (!h.fine) {
         drop err(s, hash.loc, PP + 3i64, "#include needs a \"file\" or a <file>");
@@ -203,11 +212,12 @@ func:include = NIL(Session->:s, Token:hash, bool:next) never fails {
         if (raw same_as_once(s, id)) { s.files[id.i].once = true; pass NIL; }
     }
     else {
-        if (s.files[id.i].once) { pass NIL; }
+        if (s.files[id.i].once || once) { s.files[id.i].once = true; pass NIL; }
         SymId:guard = s.files[id.i].guard;
         if (guard.i != 0i64 && s.syms[guard.i].macro_id.i != 0i64) { pass NIL; }
         s.files[id.i].included_at = hash.loc;
     }
+    if (once) { s.files[id.i].once = true; }
     pass raw enter_file(s, id);
 };
 
@@ -349,7 +359,7 @@ func:macro_name = SymId(Session->:s, string:directive) never fails {
         pass NO_SYM;
     }
     Word:w = s.syms[t.sym.i].word;
-    if (w == Word.Defined || w == Word.VaArgs || w == Word.VaOpt) {
+    if (w == Word.Defined && !(raw directive.eq("#ifdef") || raw directive.eq("#ifndef")) || w == Word.VaArgs || w == Word.VaOpt) {
         drop err(s, t.loc, PP + 7i64, `"&{raw name_of(s, t.sym)}" can't be a macro`);
         pass NO_SYM;
     }
@@ -685,8 +695,9 @@ func:directive = Token(Session->:s, Token:hash) never fails {
             if (name.i != 0i64) { s.syms[name.i].macro_id = NO_MACRO; drop nothing_after(s, "the name"); }
             else { drop finish_line(s); }
         },
-        (Word.Include) { drop include(s, hash, false); },
-        (Word.IncludeNext) { drop include(s, hash, true); },
+        (Word.Include) { drop include(s, hash, false, false); },
+        (Word.Import) { drop include(s, hash, false, true); },
+        (Word.IncludeNext) { drop include(s, hash, true, false); },
         (Word.If, Word.Ifdef, Word.Ifndef) {
             SymId:guard_name = NO_SYM;
             if (guard == Fence.Start) { guard_name = raw guarded_by(s, w); }
@@ -814,5 +825,6 @@ pub func:read_setup = NIL(Session->:s, string:name, string:content) never fails 
 
 pub func:start_main = NIL(Session->:s, FileId:f) never fails {
     s.main_file = f;
-    pass raw start_reading(s, f);
+    drop start_reading(s, f);
+    pass raw note_passage(s, 0i64);
 };

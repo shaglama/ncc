@@ -285,6 +285,18 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     relay nio_put(out, `target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"` + "\n");
     relay nio_put(out, `target triple = "x86_64-unknown-linux-gnu"` + "\n\n");
     for (int64:i in 0i64...s.file_asm.count) { relay nio_put(out, `module asm "&{raw quoted(raw name_of(s, s.file_asm[i]))}"` + "\n"); }
+    for (int64:i in 0i64...s.globals.count) {
+        Decl:d = s.decls[s.globals[i].i];
+        if (d.symver.i == 0i64 || !d.defined) { continue; }
+        string:names = raw name_of(s, d.symver) + "";
+        int64:from = 0i64;
+        for (int64:k in 0i64...names.len) {
+            if (names.ptr[k] != 10u8) { continue; }
+            string:one = raw quoted(raw name_of(s, d.link_name)) + ", " + raw quoted((string_slice(names, from, k - from) ?| "") + "");
+            relay nio_put(out, `module asm ".symver &{one}"` + "\n");
+            from = k + 1i64;
+        }
+    }
     for (int64:i in 1i64...s.strs.count) {
         StrLit:x = s.strs[i];
         if (!x.used) { continue; }

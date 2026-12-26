@@ -39,6 +39,7 @@ pub struct:Options = {
     bool:c89;                   // no __STDC_VERSION__
     bool:gnu_inline;            // `inline` as GNU had it before C99
     bool:hides;                 // -fvisibility=hidden
+    bool:old_inline;            // -fgnu89-inline: that, whatever -std= says
     bool:no_red_zone;           // for code that interrupts can stop anywhere, as in a kernel
     bool:ms;                    // -fms-extensions: a struct with a tag or a typedef's name can be an unnamed member
     bool:common;                // a variable without a value can be in several files
@@ -88,6 +89,7 @@ pub struct:Session = {
     int64:before;               // how much of the main file's text is npkcee's own, for -include
     Input:now;
     List<Input>:outer;         // the readers that are waiting for this one
+    List<Passage>:passages;     // for -E, until it writes them
     List<Cond>:conds;
     bool:in_directive;          // the end of the line is a token
     bool:keep_unknown;          // a lone quote is no error: this text may be skipped
@@ -189,7 +191,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", no_builtin: false, direct: false, keep_defines: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, date: "Jan  1 1970", time: "00:00:00"
+        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", no_builtin: false, direct: false, keep_defines: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, date: "Jan  1 1970", time: "00:00:00"
     };
 };
 
@@ -217,7 +219,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         roots: raw list_init::<Root>(8i64),
         main_file: NO_FILE, before: 0i64,
         now: Input{ file: NO_FILE, pos: 0i64, stop: 0i64, start: 0i64, bol: true, conds: 0i64, guard: Fence.No, guard_name: NO_SYM, guard_cond: 0i64 },
-        outer: raw list_init::<Input>(16i64), conds: raw list_init::<Cond>(16i64), in_directive: false, keep_unknown: false,
+        outer: raw list_init::<Input>(16i64), passages: raw list_init::<Passage>(4i64), conds: raw list_init::<Cond>(16i64), in_directive: false, keep_unknown: false,
         macros: raw list_init::<Macro>(1024i64), macro_params: raw list_init::<SymId>(1024i64),
         macro_body: raw list_init::<Token>(4096i64), pushed: raw list_init::<PushedMacro>(8i64),
         exps: raw list_init::<Expansion>(1024i64), contexts: raw list_init::<Context>(32i64),

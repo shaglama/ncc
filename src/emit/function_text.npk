@@ -475,11 +475,12 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     for (int64:i in 0i64...s.cir.params.count) { drop put(s, `&{is (i > 0i64) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`); }
     if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put(s, is (s.cir.params.count > 0i64) : ", ..." : "..."); }
     drop put(s, ")");
-    if (d.inline_always) { drop put(s, " alwaysinline"); }
-    if (d.inline_never && !d.inline_always) { drop put(s, " noinline"); }
-    if (d.is_inline && !d.inline_always && !d.inline_never) { drop put(s, " inlinehint"); }
+    if (d.inline_always && !d.naked) { drop put(s, " alwaysinline"); }
+    if (d.inline_never && !d.inline_always || d.naked) { drop put(s, " noinline"); }
+    if (d.naked) { drop put(s, " naked"); }
+    if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put(s, " inlinehint"); }
     if (d.noreturn) { drop put(s, " noreturn"); }
-    if (!d.unprotected) { drop put(s, s.opt.protector); }
+    if (!d.unprotected && !d.naked) { drop put(s, s.opt.protector); }
     drop put(s, " #0" + raw place_words(s, d) + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
     for (int64:k in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[k];

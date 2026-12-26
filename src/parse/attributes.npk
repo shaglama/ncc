@@ -103,6 +103,17 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
             if (raw at(s, Tok.LParen) && raw which.eq("scalar_storage_order")) { usual = raw (raw name_of(s, relay string_argument(s))).eq("little-endian"); }
             if (!usual) { drop err(s, name.loc, TYP + 52i64, `npkcee can't do what the attribute "&{which}" asks for`); }
         },
+        (Word.Naked) { a.d.naked = true; },
+        (Word.Symver) {
+            relay expect(s, Tok.LParen, `"("`);
+            while (!(raw at(s, Tok.RParen))) unbounded {                // each turn reads a string
+                SymId:v = relay string_name(s);
+                a.d.symver = raw intern(s, raw name_of(s, a.d.symver) + raw name_of(s, v) + "\n");
+                discard(raw accept(s, Tok.Comma));
+            }
+            a.d.used = true;
+            pass relay expect(s, Tok.RParen, `")"`);
+        },
         (Word.Weakref) {
             a.weakref = true;
             if (raw at(s, Tok.LParen)) { a.d.alias = relay string_argument(s); }
@@ -212,6 +223,8 @@ pub func:asm_name = NIL(Session->:s, Attrs->:a) {
 pub func:merge_attrs = NIL(Attrs->:to, Attrs->:from) never fails {
     if (from.d.align > to.d.align) { to.d.align = from.d.align; }
     to.d.noreturn = to.d.noreturn || from.d.noreturn;
+    to.d.naked = to.d.naked || from.d.naked;
+    if (from.d.symver.i != 0i64) { to.d.symver = from.d.symver; }
     to.d.unused = to.d.unused || from.d.unused;
     to.d.used = to.d.used || from.d.used;
     to.d.weak = to.d.weak || from.d.weak;

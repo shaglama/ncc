@@ -86,19 +86,32 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         int64:p = raw new_param(s, M_PTR);
         s.cir.params[0i64].sret = back.size;
         s.cir.params[0i64].align = back.align;
-        s.cir.back = raw new_slot(s, 8i64, 8i64, M_PTR, 0i64);
-        drop store_m(s, raw slot_address(s, s.cir.back), p, 8i64, false);
+        if (!s.decls[f.i].naked) {
+            s.cir.back = raw new_slot(s, 8i64, 8i64, M_PTR, 0i64);
+            drop store_m(s, raw slot_address(s, s.cir.back), p, 8i64, false);
+        }
     }
     s.cir.ret = is (back.way == Way.Memory || back.way == Way.Nothing) : M_NONE : back.t1;
     s.cir.ret2 = is (back.way == Way.Pieces) : back.t2 : M_NONE;
     s.cir.ret_ext = back.ext;
     Left:left = raw all_registers(back.way == Way.Memory);
-    for (int64:i in 0i64...s.param_count) { drop receive(s, s.pdecls[s.first_param + i], @left, s.decls[f.i].old_style); }
+    if (s.decls[f.i].naked) {
+        // They're where the caller put them, and the assembly takes them from there.
+        for (int64:i in 0i64...s.param_count) {
+            How:h = raw take(@left, raw how(s, raw unqual(s.decls[s.pdecls[s.first_param + i].i].ty), false));
+            if (h.way == Way.Nothing) { continue; }
+            discard(raw new_param(s, is (h.way == Way.Memory) : M_PTR : h.t1));
+            if (h.way == Way.Pieces && h.t2 != M_NONE) { discard(raw new_param(s, h.t2)); }
+        }
+    }
+    else { for (int64:i in 0i64...s.param_count) { drop receive(s, s.pdecls[s.first_param + i], @left, s.decls[f.i].old_style); } }
     drop prepare_labels(s, body);
     drop statements(s, body);
     // Off the end: main returns 0, and for others there's no telling, so it's 0 too.
     s.cir.here = s.tok.loc;                 // the last }
-    if (s.cir.now != 0i64) { drop return_value(s, NO_EXPR); }
+    if (s.cir.now != 0i64) {
+        if (s.decls[f.i].naked) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); } else { drop return_value(s, NO_EXPR); }
+    }
     if (s.stopped) { pass NIL; }
     // A label whose address is taken can be in a part that's never lowered: `1 ? 1 : ({ a: 1; })`.
     for (int64:i in 1i64...s.labels.count) {

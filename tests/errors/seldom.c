@@ -36,7 +36,7 @@ int far(int) __attribute__((ms_abi));       //~ error TYP-052
 struct __attribute__((ms_struct)) laid { char a; long b : 3; };      //~ error TYP-052
 struct __attribute__((scalar_storage_order("big-endian"))) other_way { int a; };         //~ error TYP-052
 struct __attribute__((scalar_storage_order("little-endian"))) same_way { int a; };
-__attribute__((naked)) void nothing_on(void) { __asm__("ret"); }     //~ error TYP-052
+__attribute__((interrupt)) void nothing_on(void *frame) { }     //~ error TYP-052
 struct no_type { a; };                      //~ error SYN-015
 int in_brackets((void));                    //~ error SYN-015
 int with_linkage;

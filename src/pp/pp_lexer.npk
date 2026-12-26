@@ -129,6 +129,7 @@ func:number_token = Token(Session->:s, int64:flags, int64:at) never fails {
             continue;
         }
         if (c == 39u8 && s.opt.std >= 23i64 && raw in_name(s.text[p + 1i64])) { p += 2i64; continue; }
+        if (raw universal(s, p) > 0i64) { p += raw universal(s, p); continue; }
         break;
     }
     pass raw made(s, Tok.Number, flags, NO_SYM, at, p - at);
@@ -225,7 +226,8 @@ func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
             } else { p = q + 2i64; }
             flags |= AFTER_WS;
         }
-        else if (c == 47u8 && s.text[p + 1i64] == 47u8) {
+        // `a //**/ b` divides in C90, which has only the other kind.
+        else if (c == 47u8 && s.text[p + 1i64] == 47u8 && !(s.opt.c89 && !s.opt.gnu && s.text[p + 2i64] == 42u8)) {
             while (s.text[p] != 10u8 && p < s.now.stop) decreases s.now.stop - p { p += 1i64; }
             flags |= AFTER_WS;
         }

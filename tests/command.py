@@ -284,6 +284,27 @@ put("three/z.h", "int three;\n")
 for words in ["-Ione", "-Ione", "-Itwo", "-Ithree"], ["-Itwo", "-Ione", "-I./two/", "-Ithree"], ["-Itwo", "-I" + folder + "/two", "-Ione", "-isystem", "two", "-Ithree"], ["-Ione", "-isystem", "one", "-isystem", "one//", "-isystem", "three"]:
     told = [re.findall("int (\\w+);", typed("#include <z.h>\n", k, *words, "-E", "-P", "-x", "c", "-", "-o", "-")[1]) for k in (NPKCEE, "clang-20")]
     check("folders named twice " + " ".join(words), len(told[0]) > 1 and told[0] == told[1], str(told))
+# Where the text is from: each file that's gone into, even if none of its text is written, and where it goes on after it.
+def places(cc, *words):
+    found = [m.groups()[:3] for m in re.finditer(r'^# (\d+) "(.*?)"( [12])?', run(folder, cc, "-E", *words)[1], re.M)]
+    return [(name, line if which == " 2" else "", which) for line, name, which in found if which and not re.search("stdc-predef|features.h|lib/gcc|npkcee", name) and name[0] != "<"]
+
+
+for name in ("a.c", "b h.h"):
+    check(f"-E's lines for {name}", places(NPKCEE, name) == places("gcc", name) != [], str(list(zip(places(NPKCEE, name), places("gcc", name)))[:8]))
+with open(folder + "/twice.c", "w") as f:
+    f.write('#import "first.h"\n#import "first.h"\n#include "first.h"\nint x = 1\\u00c0;\n')
+said = run(folder, NPKCEE, "-E", "-P", "twice.c")
+check("#import", said[0] == 0 and said[1].count("before") <= 1 and "1\\u00c0" in said[1], said[2])
+check("## in assembly", typed("#define T(n) .text.##n\nT(a)\n", NPKCEE, "-E", "-P", "-x", "assembler-with-cpp", "-")[1].strip() == ".text.a")
+said = [typed("extern inline int f(void) { return 1; }\nint g(void) { return f(); }\nint f(void) { return 2; }\n", NPKCEE, *words, "-c", "-x", "c", "-", "-o", "g.o")[0] for words in (["-fgnu89-inline", "-std=gnu99"], ["-std=gnu99", "-fgnu89-inline"], ["-std=gnu99"])]
+check("-fgnu89-inline", said == [0, 0, 1], str(said))
+with open(folder + "/versions.c", "w") as f:
+    f.write('__attribute__((symver("f@V_1"))) int old(void) { return 1; }\n__attribute__((__symver__("f@@V_2"))) int new(void) { return 2; }\n')
+with open(folder + "/versions.map", "w") as f:
+    f.write("V_1 { global: f; g; local: *; };\nV_2 { } V_1;\n")
+said = run(folder, NPKCEE, "-shared", "-fPIC", "versions.c", "-Wl,--version-script=versions.map", "-o", "versions.so")
+check("symver, and a version for what isn't there", said[0] == 0 and {"f@V_1", "f@@V_2"} <= set(run(folder, "nm", "-D", "versions.so")[1].split()), said[2])
 check("-E and a header", "#define FIRST 5\n" in run(folder, NPKCEE, "-E", "-dM", "first.h")[1] and run(folder, NPKCEE, "-c", "first.h")[0] != 0)
 # Started by its name from here, whatever $PWD says.
 os.symlink(NPKCEE + "_core", folder + "/npkcee_core"); shutil.copy(NPKCEE, folder + "/npkcee"); put("bare.c", "int bare;\n")

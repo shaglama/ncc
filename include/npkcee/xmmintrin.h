@@ -1,7 +1,7 @@
 // SSE: four floats at a time. Written from Intel's Intrinsics Guide and the instructions' own
 // descriptions. What an operator of C does on GNU's vectors is written with that operator, so the
-// optimizer sees through it, and the rest names its instruction. What goes by way of MMX's
-// registers (`_mm_cvtpi32_ps` and its like) isn't here.
+// optimizer sees through it, and the rest names its instruction. What takes MMX's eight bytes
+// (`_mm_cvtpi32_ps` and its like) is in mmintrin.h.
 #ifndef __NPKCEE_XMMINTRIN_H
 #define __NPKCEE_XMMINTRIN_H
 
