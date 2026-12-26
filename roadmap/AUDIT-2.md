@@ -31,7 +31,7 @@ Read this after the blind part of [AUDIT.md](AUDIT.md) is done and written down.
 ## Parts with the thinnest evidence
 
 - **C23**: GCC 13 has little of it, so mostly Clang 20 and the author's reading.
-- **Where GCC and Clang differ**, npkcee often takes what either does. There's no list of which it follows where.
+- **Where GCC and Clang differ**, npkcee often takes what either does. There's no list of which it follows where. One place that's known: bit-fields without a name in calls ([B1](AUDIT-ANSWERS.md#b1-a-choice)).
 - **Calling rules for vectors, `_Complex` and `_BitInt`**: far fewer mixes than for plain structs.
 - **`long double` constants**, and rounding twice.
 - **What's known early** (`sema/settled.npk`: `const` variables, addresses, `__builtin_constant_p`): it follows compilers' habits more than the standard.

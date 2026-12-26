@@ -42,6 +42,7 @@ step "c-testsuite" tests/programs.py build/suites/c-testsuite/tests/single-exec/
 step "floating constants, against Clang" tests/softfloat.py $(pick 20000 1000000)
 step "structs and calls, against Clang" tests/abi.py $(pick 200 10000)
 step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other gcc
+step "bit-fields without a name in calls" tests/unnamed.py
 step "sums with complex numbers, against Clang" tests/complex.py $(pick 2000 40000)
 step "macros and #if, against Clang and GCC" tests/random_pp.py $(pick 100 1000)
 step "types in messages, against Clang" tests/type_texts.py $(pick 1000 10000)

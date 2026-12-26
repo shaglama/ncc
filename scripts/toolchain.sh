@@ -34,7 +34,7 @@ $asm bootstrap/seed/stage1.ll -o build/builder.o
 $LLD -static -o build/builder build/builder.o build/npkrt.o
 ./build/builder src/npkc.npk -o build/npkc.ll
 printf '%s  build/npkc.ll\n' "$NITPICK_IR_SHA256" | sha256sum -c --quiet ||
-    die "the compiler's IR isn't the pinned one"
+    die "the compiler's IR isn't the pinned one. Is every file of that commit here? Without nitpick.toml the paths in it are other ones."
 $asm build/npkc.ll -o build/npkc.o
 $LLD -static -o build/npkc build/npkc.o build/npkrt.o
 printf '%s\n' "$NITPICK_COMMIT" > build/pinned
