@@ -43,6 +43,7 @@ postgresql-16   passes, all 224 of its regression tests
 rsync           passes
 ruby3.2         passes, 1,794 of its "btest"
 sed             one fails, since root can write to every folder: panic-tests
+strace          builds
 tar             passes, 216
 tiff            passes, 95
 util-linux      passes

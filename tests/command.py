@@ -108,6 +108,10 @@ for words in ([NPKCEE, "-shared", "-fPIC", "lib.c", "-o", "libother.so"], [NPKCE
     code, out, err = run(folder, *words)
     check(" ".join(words[1:]), code == 0, err[:300])
 check("a program with a library", run(folder, "./p")[1] == "7\n")
+with open(folder + "/fabs.c", "w") as f:
+    f.write('#include <math.h>\n#include <stdio.h>\nint main(int c, char **v) { double d = -1.5 * c; float f = -2.5f * c; long double l = -3.5L * c; printf("%g %g %Lg\\n", fabs(d), fabsf(f), fabsl(l)); }\n')
+code, out, err = run(folder, NPKCEE, "-O0", "fabs.c", "-o", "p")
+check("fabs without -lm", code == 0 and run(folder, "./p")[1] == "1.5 2.5 3.5\n", err[:300])
 code, out, err = run(folder, NPKCEE, "-E", "-P", "b h.h", "a.c")
 check("-E", code == 0 and "printf" in out and "#" not in out, err[:200])
 with open(folder + "/s.S", "w") as f:
