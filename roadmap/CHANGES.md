@@ -102,3 +102,9 @@ The documents in [research/](../research) are the plan as it was written, and st
     - all work with floating numbers is LLVM's "constrained" kind, and `<` and the like ask for the error with a NaN, which `==` and `isless` don't.
 
     `tests/run/rounding.c` and `tests/number_pairs.py … rounds` are the tests: 16,100 uses of operators in four ways to round, as Clang has them. One fault of LLVM's own came up, in [FINDINGS.md](../FINDINGS.md): `x - x` when rounding down.
+83. **The audit of 26 December 2026** ([what it found, and the answers](AUDIT-ANSWERS.md)), by a model of another family, of commit `269c5d5`. Six things that were *quiet*; the sixth, a range's value worked out for each element, was corrected already (77). The others:
+    - What's known without working it out was dropped, with what it does on the way: `&(int){ ++n } ? 3 : 4` and `(a + ++n) && 1` left `n` as it was. So did `!`, `||`, and a cast to `_Bool`. `truth_of` now only knows about addresses that nobody would miss.
+    - The memory order of atomic work, when it isn't a constant, wasn't worked out at all: `atomic_load_explicit(&x, (++n, memory_order_relaxed))`. Nor was the `weak` of a compare and exchange. All of them are now, for every kind of atomic work.
+    - A volatile struct that was read to start another, or for nothing, wasn't read. Now every such read is there.
+
+    `tests/run/evaluated.c` has 106 such expressions, and `tests/unseen.py` counts in the machine code how often a volatile thing is read or written, in 226 uses. 65 of those went wrong before.

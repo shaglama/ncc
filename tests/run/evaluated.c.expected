@@ -1,0 +1,95 @@
+1 1 &(int){++n} ? 3 : 4
+0 1 !&(int){++n}
+1 1 &(int){++n} && 1
+1 1 &(int){++n} || 0
+1 1 1 && &(int){++n}
+1 1 (_Bool)&(int){++n}
+1 1 (_Bool)&a[++n]
+1 1 &a[++n] ? 1 : 0
+0 1 !(a + ++n)
+1 1 (a + ++n) || 0
+1 1 0 || (a + ++n)
+1 1 (int[]){++n} ? 1 : 2
+1 1 (int[2]){++n, 2} && 1
+0 1 !(int[]){++n}
+1 1 (_Bool)(int[]){++n}
+1 1 &(struct S){++n}.y ? 1 : 0
+1 1 &((struct S[2]){{++n}})[1] != 0
+0 1 &(int){++n} == 0
+1 1 &(int){++n} != (void *)0
+0 1 0 == &(int){++n}
+1 1 &a[++n] != 0
+1 1 (++n, a) ? 1 : 0
+1 1 (++n, a) != 0
+0 1 !(++n, a)
+1 0 &a[f()] ? 1 : 0
+1 1 (++n, f) ? 1 : 0
+0 1 !(++n, f)
+1 1 (n++, "x") ? 1 : 0
+1 1 (n++, "x") != 0
+1 1 &"abc"[++n] ? 1 : 0
+1 1 &p[++n] ? 1 : 0
+1 1 &s.z[++n] ? 1 : 0
+1 1 &s.z[++n] != 0
+0 1 (n++, 0) && 1
+1 1 (n++, 1) || 0
+1 1 (n++, 1) ? 1 : 0
+0 1 0 * n++
+0 1 0 & n++
+1 1 1 | n++
+1 1 n++ * 0 ? 1 : 2
+0 1 (n++, 0) ? 1 : 0
+1 0 sizeof(n++)
+1 0 _Alignof(int)
+1 1 ({ n++; 1; }) && 1
+0 1 ({ n++; 0; }) || 0
+0 1 !({ n++; 1; })
+1 1 ({ n++; a; }) ? 1 : 0
+0 1 !({ n++; a; })
+0 0 __builtin_constant_p(n++)
+0 1 __builtin_expect(n++, 0)
+1 0 __builtin_choose_expr(1, 1, n++)
+1 0 __builtin_types_compatible_p(int, int)
+1 1 (void *)0 == (n++, (void *)0)
+1 1 &*&a[n++] ? 1 : 0
+1 1 &(&s)[n++].y ? 1 : 0
+1 1 (long)&a[n++] ? 1 : 0
+1 1 -(n++, 1)
+1 1 ~(n++, 1)
+0 1 (char)(n++, 256)
+1 1 (n++, 2.0) && 1
+0 1 !(n++, 2.0)
+1 1 (n++, 1.0) ? 1 : 0
+0 1 (float)(n++, 0.0)
+1 0 __builtin_object_size(&a[n++], 0)
+0 1 __builtin_isnan(n++ + 0.0)
+0 1 __builtin_signbit((n++, 1.0))
+1 atomic_thread_fence((++n, memory_order_relaxed))
+1 atomic_signal_fence((++n, memory_order_relaxed))
+1 __atomic_thread_fence(n++)
+1 atomic_load_explicit(&x, (++n, memory_order_relaxed))
+1 atomic_store_explicit(&x, 1, (++n, memory_order_relaxed))
+1 atomic_exchange_explicit(&x, 1, (++n, memory_order_relaxed))
+1 atomic_fetch_add_explicit(&x, 1, (++n, memory_order_relaxed))
+1 atomic_fetch_or_explicit(&x, 1, (++n, memory_order_acquire))
+1 r = 9; atomic_compare_exchange_strong_explicit(&x, &r, 1, (++n, memory_order_relaxed), memory_order_relaxed)
+1 r = 9; atomic_compare_exchange_weak_explicit(&x, &r, 1, memory_order_relaxed, (++n, memory_order_relaxed))
+1 __atomic_load_n(p, (n++, 0))
+1 __atomic_load(p, &r, (n++, 0))
+1 __atomic_store_n(p, 1, (n++, 0))
+1 __atomic_store(p, &z, (n++, 0))
+1 __atomic_exchange(p, &z, &r, (n++, 0))
+1 __atomic_compare_exchange_n(p, &z, 1, n++, 0, 0)
+3 __atomic_compare_exchange(p, &z, &r, (n++, 1), (n++, 0), (n++, 0))
+1 __atomic_add_fetch(p, 1, (n++, 0))
+1 __atomic_fetch_nand(p, 1, (n++, 0))
+1 __atomic_test_and_set(&flag, (n++, 0))
+1 __atomic_clear(&flag, (n++, 0))
+1 atomic_flag_test_and_set_explicit(&af, (n++, memory_order_relaxed))
+1 atomic_flag_clear_explicit(&af, (n++, memory_order_relaxed))
+1 __atomic_load(&l, &m, (n++, 0))
+1 __atomic_store(&l, &m, (n++, 0))
+1 __atomic_exchange(&l, &m, &k, (n++, 0))
+3 __atomic_compare_exchange(&l, &m, &k, n++, (n++, 0), (n++, 0))
+1 __sync_fetch_and_add(p, n++)
+0 __sync_synchronize()

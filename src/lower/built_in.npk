@@ -176,8 +176,15 @@ func:with_overflow = int64(Session->:s, Expr:x) never fails {
 
 // --- atomics ---------------------------------------------------------------------------------------------------
 
+// An argument that this doesn't need, but that may do something.
+func:aside = NIL(Session->:s, ExprId:e) never fails {
+    if (!(raw is_quiet(s, e))) { discard(raw value(s, e)); }
+    pass NIL;
+};
+
+// Any order will do when it's only known later, if it's the strictest.
 func:order_of = Order(Session->:s, ExprId:e) never fails {
-    if (!(raw is_int(s, e))) { pass Order.SeqCst; }
+    if (!(raw is_int(s, e))) { drop aside(s, e); pass Order.SeqCst; }
     pick (raw small_value(s, e) & 65535i64) {
         (0i64) { pass Order.Relaxed; },
         (1i64, 2i64) { pass Order.Acquire; },
@@ -320,6 +327,7 @@ func:at_once = int64(Session->:s, Expr:x) never fails {
             (Builtin.AtomicExchange) { int64:to = raw arg(s, x, 2i64); discard(raw big_atomic(s, Intrin.BigExchange, size, at, b, to, raw order_of(s, s.elist[x.n + 3i64]), o)); pass 0i64; },
             (*) {
                 int64:wanted = raw arg(s, x, 2i64);
+                drop aside(s, s.elist[x.n + 3i64]);
                 pass raw as_int(s, raw big_atomic(s, Intrin.BigSwap, size, at, b, wanted, raw order_of(s, s.elist[x.n + 4i64]), raw order_of(s, s.elist[x.n + 5i64])), M_I8);
             }
         }
@@ -352,6 +360,7 @@ func:at_once = int64(Session->:s, Expr:x) never fails {
         (Builtin.AtomicCas, Builtin.AtomicCasN) {
             int64:expected = raw arg(s, x, 1i64);
             int64:wanted = raw arg(s, x, 2i64);
+            drop aside(s, s.elist[x.n + 3i64]);             // whether it can fail for no reason
             int64:new = is (x.bi == Builtin.AtomicCas) : raw load_m(s, m, wanted, 1i64, false) : raw to_whole(s, wanted);
             o = raw order_of(s, s.elist[x.n + 4i64]);
             int64:pair = raw compare_swap(s, at, raw load_m(s, m, expected, 1i64, false), new, o, raw order_of(s, s.elist[x.n + 5i64]));

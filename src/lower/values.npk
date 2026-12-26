@@ -206,7 +206,8 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
         }
         if (is_volatile && raw is_complex(s, p.ty)) { pass raw kept_parts(s, raw parts_of(s, p.at, p.ty, p.align, true), raw unqual(p.ty)); }
         int64:size = is (raw is_record(s, p.ty) || raw is_complex(s, p.ty)) : raw size_of(s, p.ty) : 0i64;
-        if (p.align >= align || size == 0i64) { pass p.at; }
+        // Reading a volatile one is something that's done, here and now.
+        if (p.align >= align && !is_volatile || size == 0i64) { pass p.at; }
         int64:kept = raw slot_address(s, raw new_slot(s, size, align, 0i64, 0i64));
         drop copy_bytes(s, kept, p.at, size, p.align, is_volatile);
         pass kept;

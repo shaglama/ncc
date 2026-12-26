@@ -151,6 +151,7 @@ pub func:real_of = Real(Session->:s, ExprId:e) never fails { pass raw unpack(s.e
 #[derive(Copy)]
 pub enum:Truth = { Unknown; No; Yes; };
 
+// Whoever knows the answer drops `e` for it, so there's none for what has something to do on the way: `&(int){ ++n }`.
 pub func:truth_of = Truth(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (x.op == EOp.Int) { pass is (x.v != 0u128) : Truth.Yes : Truth.No; }
@@ -162,7 +163,7 @@ pub func:truth_of = Truth(Session->:s, ExprId:e) never fails {
     }
     // Nothing is at 0, but for what's weak and may not be there at all.
     if (x.op == EOp.PtrAdd && x.c.i == 0i64) { x = s.exprs[x.a.i]; }
-    if (x.op == EOp.AddrOf && raw stands_somewhere(s, x.a)) { pass Truth.Yes; }
+    if (x.op == EOp.AddrOf && raw stands_somewhere(s, x.a) && raw is_quiet(s, e)) { pass Truth.Yes; }
     pass Truth.Unknown;
 };
 

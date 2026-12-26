@@ -55,6 +55,7 @@ step "which names a file has" tests/linkage.py 200
 step "which operator goes first, against Clang" tests/precedence.py $(pick 1000 5000)
 step "types beside types, against Clang" tests/type_pairs.py $(pick 3000 40000)
 step "every operator between every two types of number, against Clang" tests/number_pairs.py $(pick 1 6)
+step "volatile things that nothing shows, against Clang and GCC" tests/unseen.py
 step "rounding in four ways, against Clang" tests/number_pairs.py $(pick 2 20) 1 rounds
 step "the values of bit-fields, against Clang" tests/bitfields.py
 step "structs that are packed and aligned, against Clang and GCC" tests/layouts.py $(pick 400 10000)
