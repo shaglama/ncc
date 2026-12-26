@@ -50,5 +50,6 @@ In this order:
 
 1. B1, when it's chosen.
 2. The audit's AT-29 with a whole Nitpick checkout: `git clone` it, or set `NITPICK` to one that's built. The auditor's other results don't need to be done again for it.
-3. What the auditor says wasn't looked at, and that npkcee's tests see little of: `restrict` from an outer to an inner pointer (C17 6.7.3.1), atomic work on packed members, every pair of orders for success and failure when they're only known at run time, and `no-trapping-math` where a program asks which errors happened (partly done since: CHANGES 82).
-4. The rest under "Open" in [STAGES.md](STAGES.md).
+3. A second look by the auditor at the corrections, on the newest commit.
+4. What the auditor says wasn't looked at, and that npkcee's tests see little of: atomic vectors, inline assembly with rare constraints, and `no-trapping-math` where a program asks which errors happened (partly done since: CHANGES 82). Looked at since: `restrict` promises LLVM nothing in npkcee, an order that's only known at run time is always the strictest, and `_Atomic` members of packed structs were *quiet* in a rare case (CHANGES 84).
+5. The rest under "Open" in [STAGES.md](STAGES.md).

@@ -108,3 +108,4 @@ The documents in [research/](../research) are the plan as it was written, and st
     - A volatile struct that was read to start another, or for nothing, wasn't read. Now every such read is there.
 
     `tests/run/evaluated.c` has 106 such expressions, and `tests/unseen.py` counts in the machine code how often a volatile thing is read or written, in 226 uses. 65 of those went wrong before.
+84. **`_Atomic` members of packed structs.** The audit said that nobody had looked at them. Reading and writing one that's out of place called libatomic, which may take a lock, while adding to it was one step of the processor's. Two threads could then lose a change, without a word. All of it is the processor's now, as GCC does it, but for 16 bytes. `tests/run/atomic_packed.c`.

@@ -168,8 +168,15 @@ func:thing = Place(Session->:s, ExprId:e) never fails {
 
 // --- reading and writing ---------------------------------------------------------------------------------
 
+// In a packed struct too it's one step of the processor's, as `lock add` is beside it. LLVM would call libatomic, which may take
+// a lock that the others know nothing of. For 16 bytes there's nothing else.
 func:atomic_order = NIL(Session->:s) never fails {
-    s.cir.ins[s.cir.ins.count - 1i64].order = Order.SeqCst;
+    int64:last = s.cir.ins.count - 1i64;
+    s.cir.ins[last].order = Order.SeqCst;
+    int64:v = s.cir.ins[last].b;
+    int64:m = is (s.cir.ins[last].op == IOp.Store) : raw type_m(s, v) : raw type_m(s, last);
+    int64:size = raw m_bytes(m);
+    if (size <= 8i64 && s.cir.ins[last].n < size) { s.cir.ins[last].n = size; }
     pass NIL;
 };
 
