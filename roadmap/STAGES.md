@@ -7,7 +7,7 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 | 0 | the build, and the tables all parts share | done, but for `npkg`, which can't build npkcee ([WORKSPACE.md](../WORKSPACE.md)) |
 | 1 | a whole compiler for programs of numbers, pointers and calls | done |
 | 2 | structs, unions, bit-fields, initializers, the calling rules, `va_arg`, inline assembly, labels as values | done |
-| 3 | conformance: c-testsuite, the torture tests, debug information, NIKOS | c-testsuite 220 of 220, torture tests 1,633 of 1,695, debug information compared with Clang's in gdb, and NIKOS's own tests on npkcee's code |
+| 3 | conformance: c-testsuite, the torture tests, debug information, NIKOS | c-testsuite 220 of 220, torture tests 1,631 of 1,695, debug information compared with Clang's in gdb, and NIKOS's own tests on npkcee's code |
 | 4 | scale: random programs, Lua, SQLite, chibicc, DOOM | Lua, SQLite, chibicc, DOOM and random programs done. 100,000 damaged programs in one go: npkcee itself failed on none |
 | 5 | chibicc through npkcee rebuilds itself, the `--elide` build, and the independent audit (WP-47), which is for another model family | the first is done. `--elide` needs `npkg` |
 
@@ -19,7 +19,7 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 
 ## Open
 
-What's known to be missing, on 25 December 2026. npkcee gives an error for what it doesn't have, but for the ones marked *quiet*.
+What's known to be missing, on 26 December 2026. npkcee gives an error for what it doesn't have, but for the ones marked *quiet*.
 
 | What | State |
 |---|---|
@@ -33,7 +33,8 @@ What's known to be missing, on 25 December 2026. npkcee gives an error for what 
 | `-pedantic-errors` | *quiet*: most extensions are taken without a word |
 | Warnings | few of them, and `-Wall` and the like change nothing (*quiet*). Neither does `__attribute__((unavailable))` on a type or a member: with functions and variables it's an error to use them |
 | `-frounding-math` | *quiet*: the optimizer counts on rounding to the nearest |
-| `__TIMESTAMP__` | not there |
+| `__TIMESTAMP__`, `-finstrument-functions`, `-ftrapv`, `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, `__builtin_va_arg_pack` | not there |
+| `__attribute__((error("…")))` | *quiet*: a call that stays is an error of the linker's and not npkcee's |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 
 After that: a game inspired by DOOM, once in Nitpick and once in C, with the C built by npkcee and by a standard compiler, and all of them compared.

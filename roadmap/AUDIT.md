@@ -2,7 +2,7 @@
 
 A brief for a reviewer who hasn't seen this work and can't ask about it. Nothing here needs another document but the ones it names.
 
-npkcee is a C compiler written in Nitpick, 17,700 lines, made in two days by one language model, which also wrote its tests. So the same misreading of the standard can be in both, and no outsider has looked yet. That's what the audit is for.
+npkcee is a C compiler written in Nitpick, 18,200 lines, made in two days by one language model, which also wrote its tests. So the same misreading of the standard can be in both, and no outsider has looked yet. That's what the audit is for.
 
 **What the plan asks** ([WP-47, AT-29 and AT-30](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)): a blind review by another model family of three things: soundness (does a program do what C says it does?), the System V calling rules, and a compiler that rebuilds itself, "0 defects". The plan had one of the author's own family as the auditor. As that family wrote npkcee, the auditor has to be of another one. AT-30 also wants an `--elide` build, which can't be made yet ([WORKSPACE.md](../WORKSPACE.md)): report it as not done, not as passed.
 

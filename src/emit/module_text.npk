@@ -105,6 +105,7 @@ func:join_names = NIL(Session->:s) never fails {
 func:need = NIL(Session->:s, List<int64>->:left, int64:given) never fails {
     int64:d = given;
     while (s.decls[d].same != 0i64) unbounded { d = s.decls[d].same; }         // each was settled before the next
+    if (!s.decls[given].weakref) { s.decls[d].strongly = true; }
     if (s.decls[d].needed) { pass NIL; }
     s.decls[d].needed = true;
     pass raw list_push(left, d);
@@ -177,7 +178,7 @@ func:write_variable = NIL(Session->:s, NioW->:out, int64:n) {
     string:place = is (d.section.i != 0i64) : `, section "&{raw quoted(raw name_of(s, d.section))}"` : "";
     string:tls = is (d.tls) : "thread_local " : "";
     if (!d.defined) {
-        string:weak = is (d.weak) : "extern_weak " : "external ";
+        string:weak = is (d.weak || !d.strongly) : "extern_weak " : "external ";
         string:ty = is (raw is_complete(s, d.ty)) : raw type_words(s, d.ty) : "[0 x i8]";
         int64:a = is (raw is_complete(s, d.ty)) : raw align_of(s, d.ty) : 1i64;
         if (raw is_array(s, d.ty) && !(raw is_complete(s, d.ty))) { a = raw align_of(s, raw elem_of(s, d.ty)); }
@@ -298,7 +299,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         if (d.alias.i != 0i64) {
             string:kind = is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "");
             string:ty = is (d.kind == DKind.Func) : "void ()" : `[&{raw size_of(s, d.ty)} x i8]`;
-            relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}alias &{ty}, ptr &{raw global_name(s, raw stands_for(s, d.slot))}` + "\n");
+            relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}&{is (d.chosen) : "ifunc" : "alias"} &{ty}, ptr &{raw global_name(s, raw stands_for(s, d.slot))}` + "\n");
         }
         else if (d.kind == DKind.Var) { relay write_variable(s, out, n); }
     }
@@ -333,13 +334,13 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
             relay write_code(s, out, s.bodies[d.body]);
             continue;
         }
-        relay nio_put(out, "\n" + `declare &{is (d.weak) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n)}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}` + "\n");
+        relay nio_put(out, "\n" + `declare &{is (d.weak || !d.strongly) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n)}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}` + "\n");
     }
     if (s.big_atomics) {
         relay nio_put(out, "\ndeclare void @__atomic_load(i64, ptr, ptr, i32)\ndeclare void @__atomic_store(i64, ptr, ptr, i32)\n");
         relay nio_put(out, "declare void @__atomic_exchange(i64, ptr, ptr, ptr, i32)\ndeclare zeroext i1 @__atomic_compare_exchange(i64, ptr, ptr, ptr, i32, i32)\n");
     }
-    string:asks = s.opt.protector + (is (s.opt.null_is_place) : " null_pointer_is_valid" : "") + (is (s.opt.small == 2i64) : " minsize optsize" : (is (s.opt.small == 1i64) : " optsize" : ""));
+    string:asks = (is (s.opt.null_is_place) : " null_pointer_is_valid" : "") + (is (s.opt.small == 2i64) : " minsize optsize" : (is (s.opt.small == 1i64) : " optsize" : ""));
     asks = asks + (is (s.opt.no_builtin) : ` "no-builtins"` : s.opt.not_built_in + "") + (is (s.opt.probes) : ` "probe-stack"="inline-asm"` : "");
     relay nio_put(out, "\n" + `attributes #0 = { nounwind uwtable&{is (s.opt.no_red_zone) : " noredzone" : ""} "no-trapping-math"="true" "target-cpu"="x86-64"&{is (s.opt.optimize) : "" : ` "frame-pointer"="all"`}&{asks} }` + "\n");
     string:flags = `!0 = !{i32 1, !"wchar_size", i32 4}` + "\n" + `!1 = !{i32 7, !"uwtable", i32 2}` + "\n";

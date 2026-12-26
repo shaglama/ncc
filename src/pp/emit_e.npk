@@ -87,7 +87,7 @@ pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
         }
         else if ((t.flags & AFTER_WS) != 0i64 || !fresh && raw would_join(s, last, t)) { relay nio_put(out, " "); }
         if (t.kind == Tok.PragmaLine) {
-            relay nio_put(out, `#pragma &{raw text_of(s, t.at, t.len)}` + "\n");
+            relay nio_put(out, (is ((t.flags & STRINGIFY) != 0i64) : "#" : "#pragma ") + raw text_of(s, t.at, t.len) + "\n");
             line += 1i64;
             fresh = true;
             continue;

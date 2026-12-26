@@ -240,6 +240,24 @@ func:order_number = int64(Order:o) never fails {
     pick (o) { (Order.Relaxed) { pass 0i64; }, (Order.Consume) { pass 1i64; }, (Order.Acquire) { pass 2i64; }, (Order.Release) { pass 3i64; }, (Order.AcqRel) { pass 4i64; }, (*) { pass 5i64; } }
 };
 
+// The last of the steps is what's given back.
+func:clear_directly = string(Session->:s, int64:n, Ins:x) never fails {
+    string:base = raw operand(s, x.a) + "";
+    int64:at = 0i64;
+    string:t = "";
+    while (at < x.n) decreases x.n - at {
+        int64:left = x.n - at;
+        int64:one = is (left >= 8i64) : 8i64 : (is (left >= 4i64) : 4i64 : (is (left >= 2i64) : 2i64 : 1i64));
+        // `at` is a multiple of `one`, since they only get smaller.
+        int64:align = is (x.m > one) : one : (is (x.m < 1i64) : 1i64 : x.m);
+        string:to = is (at == 0i64) : base + "" : `%z&{n}.&{at}`;
+        if (at > 0i64) { drop put(s, `  &{t}` + "\n" + `  &{to} = getelementptr i8, ptr &{base}, i64 &{at}` + "\n"); }
+        t = `store i&{one * 8i64} 0, ptr &{to}, align &{align}`;
+        at += one;
+    }
+    pass t;
+};
+
 func:intrinsic_text = string(Session->:s, Ins:x) never fails {
     string:t = raw machine_name(x.ty);
     string:a = is (x.a != 0i64) : raw typed(s, x.a) : "";
@@ -353,7 +371,10 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
             t = "store " + (is (shared) : "atomic " : "") + vol + `&{raw typed(s, x.b)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}`;
         },
         (IOp.Copy) { t = `call void @llvm.memcpy.p0.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, ptr align &{x.m} &{raw operand(s, x.b)}, i64 &{x.n}, i1 &{x.is_volatile})`; },
-        (IOp.Clear) { t = `call void @llvm.memset.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, i8 0, i64 &{is (x.b != 0i64) : raw operand(s, x.b) : `&{x.n}`}, i1 &{x.is_volatile})`; },
+        (IOp.Clear) { t = `call void @llvm.memset.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, i8 0, i64 &{is (x.b != 0i64) : raw operand(s, x.b) : `&{x.n}`}, i1 &{x.is_volatile})`;
+            // Without an optimizer that would be a call, for a few bytes.
+            if (s.opt.direct && x.b == 0i64 && x.n <= 64i64 && !x.is_volatile) { t = raw clear_directly(s, n, x); }
+        },
         (IOp.LibCopy, IOp.LibMove) {
             t = `call void @llvm.&{is (x.op == IOp.LibCopy) : "memcpy" : "memmove"}.p0.p0.i64(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i1 false)`;
         },
@@ -458,6 +479,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (d.inline_never && !d.inline_always) { drop put(s, " noinline"); }
     if (d.is_inline && !d.inline_always && !d.inline_never) { drop put(s, " inlinehint"); }
     if (d.noreturn) { drop put(s, " noreturn"); }
+    if (!d.unprotected) { drop put(s, s.opt.protector); }
     drop put(s, " #0" + raw place_words(s, d) + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
     for (int64:k in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[k];

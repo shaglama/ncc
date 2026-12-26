@@ -10,12 +10,12 @@ attr-mode-1
 attr-unavailable-2
 attr-unavailable-5
 builtin-arith-overflow-4
+c2x-constexpr-7
 gnu2x-attrs-1
 noreturn-6
 pr17301-1
 pr29736
 pr40989
-pr81854
 pr82112
 pr87811-2
 pragma-message
@@ -23,7 +23,6 @@ qual-return-3
 redecl-18
 utf-dflt
 utf-dflt2
-
 # only a mistake when -pedantic-errors or -Werror asks for it, which npkcee mostly doesn't look at, or a wrong attribute
 20031223-1
 Wc90-c99-compat-8
@@ -46,9 +45,6 @@ attr-assume-2
 attr-ifunc-2
 binary-constants-3
 bitfld-21
-builtin-clear-padding-2
-builtin-tgmath-err-1
-builtin-tgmath-err-2
 c11-anon-struct-3
 c11-attr-syntax-1
 c11-binary-constants-2
@@ -192,13 +188,10 @@ switch-7
 sync-fetch-bool
 union-cast-2
 union-cast-3
-va-arg-pack-1
-va-arg-pack-len-2
 visibility-13
 vla-18
 vla-20
 vla-25
-
 # Clang takes these too: options that npkcee and it don't have, -Werror, and mistakes that GCC alone looks for
 940510-1
 Walloc-size-larger-than-16
@@ -299,22 +292,16 @@ spellcheck-options-8
 spellcheck-options-9
 spellcheck-params
 spellcheck-params-2
-sso-1
-sso-4
 strict-flex-array-1
-
 # npkcee refuses these, and Clang doesn't
 O16384
 attr-alias-1
-attr-ifunc-1
-attr-ifunc-3
-attr-ifunc-4
-attr-ifunc-5
+attr-ms_struct-packed1
+bf-ms-layout-3
 bf-ms-layout-4
 builtin-redefine
 builtins-85
 c11-atomic-2
-c11-stdatomic-1
 c2x-has-c-attribute-2
 c2x-has-c-attribute-3
 c90-array-lval-2
@@ -338,8 +325,13 @@ pr89410-1
 pragma-re-1
 simd-7
 simd-8
+sso-11
+sso-12
+sso-13
+sso-14
+sso-15
+sso-16
 vla-21
-
 # npkcee's own answer is another one
 bf-ms-layout-2
 bf-ms-layout-5
@@ -347,15 +339,16 @@ builtin-dynamic-object-size-12
 builtin-object-size-12
 c90-digraph-1
 vla-24
-
 # Clang refuses these too
+20031002-1
+Walloca-15
 Walloca-16
 Wbuiltin-declaration-mismatch-3
 Wold-style-definition-2
 Woverlength-strings-pedantic-c89-asm
 Woverlength-strings-pedantic-c90-asm
 Woverlength-strings-pedantic-c99-asm
-Wunused-var-6
+Wstringop-overflow-22
 anon-struct-12
 asm-2
 asm-3
@@ -375,6 +368,9 @@ attr-copy-7
 attr-copy-8
 attr-weak-hidden-1
 attr-weakref-1
+auto-init-pr104550-2
+auto-init-pr104550-3
+builtin-apply1
 builtin-apply2
 builtin-apply3
 builtin-apply4
@@ -383,14 +379,17 @@ builtin-has-attribute
 builtin-return-1
 builtin-tgmath-1
 builtin-unreachable-1
+builtins-1
 builtins-32
+builtins-55
+builtins-57
+builtins-60
 c11-align-7
 c11-atomic-1
 c11-stdarg-2
 c11-stdarg-3
 c23-attr-syntax-8
 c2x-auto-1
-c2x-constexpr-5
 c2x-nullptr-5
 c2x-qual-7
 c2x-stdarg-1
@@ -506,9 +505,11 @@ pic-4
 pie-1
 pie-3
 pie-4
+pr100791
 pr100887
 pr101294
 pr103248
+pr103961
 pr105140
 pr105635
 pr105972
@@ -520,24 +521,30 @@ pr34351
 pr36901-1
 pr36901-2
 pr38245-3
+pr38338
 pr43564
 pr44290-1
 pr44290-2
 pr52355
+pr55702
 pr57104
 pr58805
 pr59920-3
 pr61240
 pr61817-1
 pr61817-2
+pr62090
+pr62090-2
 pr77587
 pr77664
 pr79255
 pr79788-1
 pr79788-2
 pr80170
+pr80776-1
 pr81588
 pr82765
+pr87024
 pr87600-1
 pr88071
 pr88676
@@ -552,6 +559,7 @@ pr96377-4
 pr96377-6
 pr98198
 pr98211
+pr99224
 pr99323-1
 pr99323-2
 qual-return-8
@@ -559,6 +567,8 @@ reciprocal-math-1
 reciprocal-math-2
 rounding-math-1
 rounding-math-2
+spec-barrier-3
+stack-usage-2
 stdint-width-1
 strlenopt-55
 strlenopt-81
@@ -570,11 +580,11 @@ uninit-30-gimple
 uninit-31-gimple
 uninit-pr90394-1-gimple
 va-arg-5
+va-arg-pack-2
 va-arg-pack-len-1
 var-expand3
 visibility-10
 wchar_t-2
-
 # functions written inside others, which Clang doesn't have either
 20011130-1
 20030331-2
@@ -610,7 +620,6 @@ pr94780
 pr94842
 trampoline-1
 wtr-func-def-1
-
 # members whose length isn't constant, which Clang doesn't have either
 20050527-1
 Warray-bounds-22
@@ -651,7 +660,6 @@ vla-stexp-1
 vla-stexp-2
 vla-stexp-5
 vla-stexp-8
-
 # _Float16, _Float32 and their like, __float128 with constants of its own, decimal numbers
 builtin-tgmath-2
 builtin-tgmath-3
@@ -679,7 +687,6 @@ pr107262
 pr114907
 pr88074-2
 pr98099
-
 # they need GCC's own unwind.h
 cleanup-10
 cleanup-11
@@ -689,7 +696,6 @@ cleanup-5
 cleanup-8
 cleanup-9
 pr93615
-
 # Clang's program fails as well, or never ends: a function only GCC has, a layout like Windows', or what only GCC's optimizer does
 addr_equal-1
 alias-14

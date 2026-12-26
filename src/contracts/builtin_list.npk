@@ -11,9 +11,9 @@ pub enum:Builtin = {
     Clz; Clzl; Clzll; Ctz; Ctzl; Ctzll; Popcount; Popcountl; Popcountll; Ffs; Ffsl; Ffsll; Parity; Parityl; Parityll;
     HugeVal; HugeValf; HugeVall; Inf; Inff; Infl; Nan; Nanf; Nanl; Nans; Nansf; Nansl;
     Fabs; Fabsf; Fabsl; Copysign; Copysignf; Copysignl; Signbit; Signbitf; Signbitl;
-    IsGreater; IsGreaterEqual; IsLess; IsLessEqual; IsLessGreater; IsUnordered; IsNan; IsInf; IsFinite; IsNormal; IsInfSign; FpClassify;
+    IsGreater; IsGreaterEqual; IsLess; IsLessEqual; IsLessGreater; IsUnordered; IsNan; IsInf; IsFinite; IsNormal; IsInfSign; IsZero; IsSubnormal; IsSignaling; FpClassify;
     AddOverflow; SubOverflow; MulOverflow; AddTyped; SubTyped; MulTyped; AddOverflows; SubOverflows; MulOverflows; Clrsb; Clrsbl; Clrsbll; Setjmp; Longjmp;
-    Alloca; AllocaAligned; FrameAddress; ReturnAddress; ObjectSize; Prefetch; ClassifyType; AssumeAligned; Complex; Creal; Cimag; Conj; Shuffle; ShuffleVector; ConvertVector;
+    Alloca; AllocaAligned; FrameAddress; ReturnAddress; ObjectSize; Prefetch; ClassifyType; AssumeAligned; StackSave; StackRestore; ReturnPlace; Complex; Creal; Cimag; Conj; Shuffle; ShuffleVector; ConvertVector;
     SyncSynchronize; SyncFetchAdd; SyncFetchSub; SyncFetchOr; SyncFetchAnd; SyncFetchXor; SyncFetchNand; SyncNandFetch;
     SyncAddFetch; SyncSubFetch; SyncOrFetch; SyncAndFetch; SyncXorFetch;
     SyncBoolCas; SyncValCas; SyncLockTest; SyncLockRelease;

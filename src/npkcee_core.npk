@@ -201,6 +201,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         }
         if (raw a.eq("-E")) { job.only_pp = true; }
         else if (raw a.eq("-dM")) { job.only_macros = true; }
+        else if (raw a.eq("-dD")) { s.opt.keep_defines = true; }
+        else if (raw a.eq("--direct")) { s.opt.direct = true; }
         else if (raw starts(a, "--called=")) { job.called = raw part(a, 9i64, a.len); }
         else if (raw starts(a, "--careful-registers=")) { job.careful = raw part(a, 20i64, a.len); }
         else if (raw starts(a, "--deps=")) { job.deps = raw part(a, 7i64, a.len); }

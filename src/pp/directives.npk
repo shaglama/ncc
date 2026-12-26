@@ -677,6 +677,7 @@ func:directive = Token(Session->:s, Token:hash) never fails {
     // The #ifndef that guards the whole file, if it turns out to be one.
     Fence:guard = s.now.guard;
     if (guard == Fence.Start || guard == Fence.Closed) { s.now.guard = Fence.No; }
+    int64:begins = t.at;
     pick (w) {
         (Word.Define)  { drop define(s); },
         (Word.Undef)   {
@@ -749,6 +750,12 @@ func:directive = Token(Session->:s, Token:hash) never fails {
         }
     }
     s.in_directive = false;
+    if (s.opt.keep_defines && s.opt.keep_pragmas && (w == Word.Define || w == Word.Undef) && s.now.file.i != 0i64) {
+        s.now.bol = true;
+        Token:whole = raw pragma_line(begins, s.now.pos - begins, hash.loc);
+        whole.flags = AT_BOL | STRINGIFY;               // which says that it isn't a pragma
+        pass whole;
+    }
     pass raw nothing_more(hash.loc);
 };
 

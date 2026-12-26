@@ -21,7 +21,8 @@ pub enum:Word = {
     Packed; Aligned; Noreturn; Unused; Used; Section; Alias; Weakref; Visibility; Constructor; Destructor;
     ReturnsTwice; Cleanup; VectorSize; Mode; Common; NoCommon; AlwaysInline; NoInline; GnuInline;
     TransparentUnion; MayAlias; TlsModel; Const; Fallthrough; Unavailable; Deprecated; Nodiscard; MaybeUnused;
-    Artificial; WeakImport;
+    Artificial; WeakImport; Ifunc; Unprotected;
+    Beyond;             // one that changes what a program means, which npkcee can't do
     KnownAttribute;     // one that npkcee takes and does nothing with
     // clobbers of an asm
     Memory; Cc;

@@ -89,3 +89,9 @@ pr38789
 
 # __builtin_va_arg_pack, which Clang refuses as well
 pr37669
+
+# __builtin_apply, __builtin_memcmp_eq, __builtin_clear_padding and scalar_storage_order
+930623-1
+bitfield-endian-1
+pr108892
+pr98087

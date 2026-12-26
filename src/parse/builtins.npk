@@ -35,7 +35,7 @@ func:name_full = NIL(Session->:s, string:name, Builtin:b) never fails {
 };
 
 // v nothing, i int, l long, z size_t, u unsigned, U unsigned long, p void *, P const void *,
-// V va_list, s char *, S const char *, d double, f float, L long double, I int *, D double *, F float *, C G X _Complex double, float and long double, `.` the rest
+// V va_list, s char *, S const char *, d double, f float, L long double, I int *, D double *, F float *, M long double *, C G X _Complex double, float and long double, `.` the rest
 func:library = NIL(Session->:s, string:name, string:kinds) never fails { pass raw library_as(s, name, name, kinds); };
 
 // The builtin `name`, which the library calls something else.
@@ -65,7 +65,11 @@ func:more_library = NIL(Session->:s) never fails {
     drop library(s, "scalbn", "ddi"); drop library(s, "scalbnf", "ffi"); drop library(s, "scalbnl", "LLi");
     drop library(s, "scalbln", "ddl"); drop library(s, "scalblnf", "ffl"); drop library(s, "scalblnl", "LLl");
     drop library(s, "frexpf", "ffI"); drop library(s, "frexpl", "LLI"); drop library(s, "modff", "ffF");
-    drop library(s, "sincos", "vdDD"); drop library(s, "sincosf", "vfFF");
+    drop library(s, "sincos", "vdDD"); drop library(s, "sincosf", "vfFF"); drop library(s, "sincosl", "vLMM"); drop library(s, "modfl", "LLM");
+    drop library(s, "gamma_r", "ddI"); drop library(s, "gammaf_r", "ffI"); drop library(s, "gammal_r", "LLI");
+    drop library(s, "lgamma_r", "ddI"); drop library(s, "lgammaf_r", "ffI"); drop library(s, "lgammal_r", "LLI");
+    drop library(s, "printf_unlocked", "iS."); drop library(s, "fprintf_unlocked", "ipS."); drop library(s, "puts_unlocked", "iS"); drop library(s, "putchar_unlocked", "ii");
+    drop library(s, "fputs_unlocked", "iSp"); drop library(s, "fputc_unlocked", "iip"); drop library(s, "fwrite_unlocked", "zPzzp");
     drop library_as(s, "powi", "__powidf2", "ddi"); drop library_as(s, "powif", "__powisf2", "ffi"); drop library_as(s, "powil", "__powixf2", "LLi");
     drop library(s, "__clear_cache", "vpp");
     drop library(s, "__memcpy_chk", "ppPzz"); drop library(s, "__memmove_chk", "ppPzz"); drop library(s, "__mempcpy_chk", "ppPzz"); drop library(s, "__memset_chk", "ppizz");
@@ -101,6 +105,7 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "islessequal", Builtin.IsLessEqual); drop name_it(s, "islessgreater", Builtin.IsLessGreater);
     drop name_it(s, "isunordered", Builtin.IsUnordered); drop name_it(s, "isnan", Builtin.IsNan); drop name_it(s, "isinf", Builtin.IsInf);
     drop name_it(s, "isfinite", Builtin.IsFinite); drop name_it(s, "isnormal", Builtin.IsNormal); drop name_it(s, "isinf_sign", Builtin.IsInfSign);
+    drop name_it(s, "iszero", Builtin.IsZero); drop name_it(s, "issubnormal", Builtin.IsSubnormal); drop name_it(s, "issignaling", Builtin.IsSignaling);
     drop name_it(s, "fpclassify", Builtin.FpClassify); drop name_it(s, "complex", Builtin.Complex);
     drop name_it(s, "shuffle", Builtin.Shuffle); drop name_it(s, "shufflevector", Builtin.ShuffleVector);
     string[3]:size = [ "", "f", "l" ];
@@ -129,6 +134,8 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "setjmp", Builtin.Setjmp); drop name_it(s, "longjmp", Builtin.Longjmp);
     drop name_it(s, "alloca", Builtin.Alloca); drop name_it(s, "alloca_with_align", Builtin.AllocaAligned); drop name_it(s, "frame_address", Builtin.FrameAddress); drop name_it(s, "return_address", Builtin.ReturnAddress);
     drop name_it(s, "object_size", Builtin.ObjectSize); drop name_it(s, "dynamic_object_size", Builtin.ObjectSize);
+    drop name_it(s, "stack_save", Builtin.StackSave); drop name_it(s, "stack_restore", Builtin.StackRestore);
+    drop name_it(s, "extract_return_addr", Builtin.ReturnPlace); drop name_it(s, "frob_return_addr", Builtin.ReturnPlace);
     drop name_it(s, "prefetch", Builtin.Prefetch); drop name_it(s, "classify_type", Builtin.ClassifyType); drop name_it(s, "assume_aligned", Builtin.AssumeAligned);
     drop name_full(s, "__sync_synchronize", Builtin.SyncSynchronize);
     drop name_full(s, "__sync_fetch_and_add", Builtin.SyncFetchAdd); drop name_full(s, "__sync_fetch_and_sub", Builtin.SyncFetchSub);
@@ -224,7 +231,7 @@ func:type_for = QT(Session->:s, uint8:c) never fails {
         (86u8) { pass raw pointer_to(s, raw plain(s.va_tag)); },
         (67u8) { pass raw complex_of(s, raw plain(T_DOUBLE)); }, (71u8) { pass raw complex_of(s, raw plain(T_FLOAT)); }, (88u8) { pass raw complex_of(s, raw plain(T_LDOUBLE)); },
         (115u8) { pass raw pointer_to(s, raw plain(T_CHAR)); }, (83u8) { pass raw pointer_to(s, QT{ t: T_CHAR, q: Q_CONST }); },
-        (73u8) { pass raw pointer_to(s, raw plain(T_INT)); }, (68u8) { pass raw pointer_to(s, raw plain(T_DOUBLE)); },
+        (73u8) { pass raw pointer_to(s, raw plain(T_INT)); }, (68u8) { pass raw pointer_to(s, raw plain(T_DOUBLE)); }, (77u8) { pass raw pointer_to(s, raw plain(T_LDOUBLE)); },
         (*) { pass raw pointer_to(s, raw plain(T_FLOAT)); }
     }
 };
@@ -449,6 +456,12 @@ func:room_at = Room(Session->:s, ExprId:e) never fails {
 };
 
 // One that takes any kind of floating point.
+// The exponent of the smallest normal number.
+func:least_exponent = int64(Session->:s, QT:ty) never fails {
+    int64:size = raw size_of(s, ty);
+    pass is (size == 4i64) : -126i64 : (is (size == 8i64) : -1022i64 : -16382i64);
+};
+
 func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:count, Loc:loc) {
     relay count_args(s, args, count, count, loc);
     int64:first = is (b == Builtin.FpClassify) : 5i64 : 0i64;
@@ -474,6 +487,10 @@ func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:co
             (Builtin.Signbit) { v = is (r.neg) : 1i64 : 0i64; },
             (Builtin.IsInf) { v = is (r.class == Class.Infinite) : 1i64 : 0i64; },
             (Builtin.IsFinite) { v = is (r.class == Class.Zero || r.class == Class.Finite) : 1i64 : 0i64; },
+            (Builtin.IsZero) { v = is (r.class == Class.Zero) : 1i64 : 0i64; },
+            (Builtin.IsNormal) { v = is (r.class == Class.Finite && r.exp >= raw least_exponent(s, ty)) : 1i64 : 0i64; },
+            (Builtin.IsSubnormal) { v = is (r.class == Class.Finite && r.exp < raw least_exponent(s, ty)) : 1i64 : 0i64; },
+            (Builtin.IsSignaling) { v = is (r.class == Class.Nan && r.sig >> 126u128 == 2u128) : 1i64 : 0i64; },
             (Builtin.IsInfSign) { v = is (r.class == Class.Infinite) : (is (r.neg) : -2i64 : 1i64) : 0i64; },
             (*) { }
         }
@@ -764,7 +781,7 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
         (Builtin.Copysignf) { pass relay float_function(s, Builtin.Copysign, args, 2i64, T_FLOAT, loc); },
         (Builtin.Copysignl) { pass relay float_function(s, Builtin.Copysign, args, 2i64, T_LDOUBLE, loc); },
         (Builtin.Signbit, Builtin.Signbitf, Builtin.Signbitl) { pass relay about_floats(s, Builtin.Signbit, args, 1i64, loc); },
-        (Builtin.IsNan, Builtin.IsInf, Builtin.IsFinite, Builtin.IsNormal, Builtin.IsInfSign) { pass relay about_floats(s, b, args, 1i64, loc); },
+        (Builtin.IsNan, Builtin.IsInf, Builtin.IsFinite, Builtin.IsNormal, Builtin.IsInfSign, Builtin.IsZero, Builtin.IsSubnormal, Builtin.IsSignaling) { pass relay about_floats(s, b, args, 1i64, loc); },
         (Builtin.IsGreater, Builtin.IsGreaterEqual, Builtin.IsLess, Builtin.IsLessEqual, Builtin.IsLessGreater, Builtin.IsUnordered) {
             pass relay about_floats(s, b, args, 2i64, loc);
         },
@@ -853,6 +870,21 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
                 pass raw bad_expr(s, loc);
             }
             pass raw pair(s, raw cast_to(s, (<-args)[0i64], part), raw cast_to(s, (<-args)[1i64], part), raw complex_of(s, part), loc);
+        },
+        (Builtin.StackSave) {
+            relay count_args(s, args, 0i64, 0i64, loc);
+            pass raw call_builtin(s, b, args, p, T_VOID, loc);
+        },
+        (Builtin.StackRestore) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            drop converted(s, args, 0i64, p);
+            pass raw call_builtin(s, b, args, none, T_VOID, loc);
+        },
+        // x86-64 keeps a place to return to as it is.
+        (Builtin.ReturnPlace) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            drop converted(s, args, 0i64, p);
+            pass (<-args)[0i64];
         },
         (Builtin.AssumeAligned) {
             relay count_args(s, args, 2i64, 3i64, loc);

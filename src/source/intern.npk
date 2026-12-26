@@ -159,7 +159,10 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop known(s, "assume_aligned"); drop known(s, "returns_nonnull"); drop known(s, "no_instrument_function");
     drop known(s, "no_sanitize"); drop known(s, "no_sanitize_address"); drop word_both(s, "unavailable", Word.Unavailable); drop known(s, "flatten");
     drop known(s, "bounded"); drop known(s, "nonstring"); drop known(s, "error"); drop known(s, "warning");
-    drop known(s, "no_stack_protector"); drop known(s, "ms_abi"); drop known(s, "sysv_abi"); drop known(s, "externally_visible");
+    drop word_both(s, "no_stack_protector", Word.Unprotected); drop known(s, "sysv_abi"); drop known(s, "gcc_struct"); drop word_both(s, "ifunc", Word.Ifunc);
+    drop word_both(s, "ms_abi", Word.Beyond); drop word_both(s, "ms_struct", Word.Beyond); drop word_both(s, "vectorcall", Word.Beyond); drop word_both(s, "naked", Word.Beyond);
+    drop word_both(s, "interrupt", Word.Beyond); drop word_both(s, "scalar_storage_order", Word.Beyond); drop word_both(s, "address_space", Word.Beyond); drop word_both(s, "symver", Word.Beyond);
+    drop known(s, "externally_visible");
     drop known(s, "unsequenced"); drop known(s, "reproducible"); drop known(s, "no_reorder"); drop known(s, "target");
     drop word(s, "memory", Word.Memory); drop word(s, "cc", Word.Cc);
     pass NIL;

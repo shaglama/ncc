@@ -9,7 +9,7 @@
 # npkcee's. tests/packages_known.txt has what's known of each.
 set -u
 cd "$(dirname "$0")/.."
-ALL="bash busybox bzip2 coreutils curl diffutils findutils flex freetype gawk gmp grep gzip less libjpeg-turbo m4 musl nginx openssl perl postgresql-16 ruby3.2 sed tar vim xz-utils"
+ALL="bash busybox bzip2 coreutils curl diffutils findutils flex freetype gmp grep gzip less libjpeg-turbo m4 musl nginx openssl perl postgresql-16 ruby3.2 sed tar vim xz-utils"
 compiler=$PWD/build/npkcee O=-O2 names=
 while [ $# -gt 0 ]; do
     case $1 in --with) compiler=$2; shift ;; -O*) O=$1 ;; *) names="$names $1" ;; esac
@@ -30,7 +30,6 @@ one() {
     # Debian leaves some documentation out, which makefiles look for.
     case $name in
     gmp) mkdir -p doc; printf 'all check install clean:\n' > doc/Makefile.in; options+=(--disable-assembly --disable-shared) ;;
-    gawk) mkdir -p doc; printf 'all check install clean:\n' > doc/Makefile.in; touch doc/gawk.texi ;;
     curl) options=(--without-ssl --disable-shared); goal= ;;
     vim) options=(--with-features=huge --disable-gui --without-x); goal= ;;
     musl) options=(--prefix="$P/installed"); goal= ;;

@@ -32,3 +32,8 @@ int uses(int n, ...)
     return SECOND;
 }
 static __attribute__((weak)) int mine;      //~ error TYP-178
+int far(int) __attribute__((ms_abi));       //~ error TYP-052
+struct __attribute__((ms_struct)) laid { char a; long b : 3; };      //~ error TYP-052
+struct __attribute__((scalar_storage_order("big-endian"))) other_way { int a; };         //~ error TYP-052
+struct __attribute__((scalar_storage_order("little-endian"))) same_way { int a; };
+__attribute__((naked)) void nothing_on(void) { __asm__("ret"); }     //~ error TYP-052

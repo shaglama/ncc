@@ -142,7 +142,8 @@ func:keep = NIL(Decl->:to, Decl:from) never fails {
     if (to.visibility == Visibility.Unsaid) { to.visibility = from.visibility; }
     if (from.align > to.align) { to.align = from.align; }
     if (from.section.i != 0i64) { to.section = from.section; }
-    if (from.alias.i != 0i64) { to.alias = from.alias; }
+    if (from.alias.i != 0i64) { to.alias = from.alias; to.chosen = from.chosen; }
+    to.unprotected = to.unprotected || from.unprotected;
     pass NIL;
 };
 

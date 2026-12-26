@@ -37,6 +37,29 @@ func:select_m = int64(Session->:s, int64:c, int64:a, int64:b) never fails {
     pass raw add(s, i);
 };
 
+// A NaN whose highest bit after the leading one is 0. Its bits are looked at in memory, since using it as a number could make it quiet.
+func:is_signaling = int64(Session->:s, int64:a, int64:m) never fails {
+    int64:slot = raw scratch(s, m);
+    drop store_m(s, slot, a, raw m_bytes(m), false);
+    bool:long = m != M_F32 && m != M_F64;
+    int64:w = is (m == M_F32) : M_I32 : M_I64;
+    int64:v = raw load_m(s, w, slot, is (m == M_F32) : 4i64 : 8i64, false);
+    int64:parts = is (m == M_F32) : 23i64 : (is (long) : 63i64 : 52i64);
+    int64:below = raw op2(s, IOp.And, w, v, raw number_m(s, w, (1i64 << (parts - 1i64)) - 1i64));
+    int64:quiet = raw op2(s, IOp.And, w, v, raw number_m(s, w, 1i64 << (parts - 1i64)));
+    int64:top = 0i64;
+    if (long) {
+        top = raw op2(s, IOp.And, M_I16, raw load_m(s, M_I16, raw offset_m(s, slot, 8i64), 8i64, false), raw number_m(s, M_I16, 32767i64));
+        top = raw compare_m(s, Test.Eq, top, raw number_m(s, M_I16, 32767i64));
+    }
+    else {
+        int64:full = is (m == M_F32) : 255i64 << 23i64 : 2047i64 << 52i64;
+        top = raw compare_m(s, Test.Eq, raw op2(s, IOp.And, w, v, raw number_m(s, w, full)), raw number_m(s, w, full));
+    }
+    top = raw op2(s, IOp.And, M_I1, top, raw compare_m(s, Test.Eq, quiet, raw number_m(s, w, 0i64)));
+    pass raw op2(s, IOp.And, M_I1, top, raw compare_m(s, Test.Ne, below, raw number_m(s, w, 0i64)));
+};
+
 func:float_question = int64(Session->:s, Expr:x) never fails {
     if (x.bi == Builtin.FpClassify) {
         // nan, infinite, normal, subnormal, zero
@@ -55,13 +78,18 @@ func:float_question = int64(Session->:s, Expr:x) never fails {
     int64:bit = 0i64;
     pick (x.bi) {
         (Builtin.IsNan) { bit = raw compare_m(s, Test.Uno, a, a); },
-        (Builtin.IsInf, Builtin.IsFinite, Builtin.IsNormal, Builtin.IsInfSign) {
+        (Builtin.IsZero) { bit = raw compare_m(s, Test.Oeq, a, raw const_m(s, m, 0u128)); },
+        (Builtin.IsSignaling) { bit = raw is_signaling(s, a, m); },
+        (Builtin.IsInf, Builtin.IsFinite, Builtin.IsNormal, Builtin.IsSubnormal, Builtin.IsInfSign) {
             int64:size = raw intrinsic(s, Intrin.Fabs, m, a, 0i64, 0i64);
             int64:top = raw real_m(s, raw real_infinity(false), m);
             if (x.bi == Builtin.IsInf) { bit = raw compare_m(s, Test.Oeq, size, top); }
             else if (x.bi == Builtin.IsFinite) { bit = raw compare_m(s, Test.Olt, size, top); }
             else if (x.bi == Builtin.IsNormal) {
                 bit = raw op2(s, IOp.And, M_I1, raw compare_m(s, Test.Olt, size, top), raw compare_m(s, Test.Oge, size, raw real_m(s, raw smallest_normal(m), m)));
+            }
+            else if (x.bi == Builtin.IsSubnormal) {
+                bit = raw op2(s, IOp.And, M_I1, raw compare_m(s, Test.Ogt, size, raw const_m(s, m, 0u128)), raw compare_m(s, Test.Olt, size, raw real_m(s, raw smallest_normal(m), m)));
             }
             else {
                 int64:sign = raw select_m(s, raw compare_m(s, Test.Olt, a, raw const_m(s, m, 0u128)), raw number_m(s, M_I32, -1i64), raw number_m(s, M_I32, 1i64));
@@ -446,7 +474,7 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
             int64:b = raw arg(s, x, 1i64);
             pass raw intrinsic(s, Intrin.Copysign, raw type_m(s, a), a, b, 0i64);
         },
-        (Builtin.Signbit, Builtin.IsNan, Builtin.IsInf, Builtin.IsFinite, Builtin.IsNormal, Builtin.IsInfSign, Builtin.IsGreater, Builtin.IsGreaterEqual,
+        (Builtin.Signbit, Builtin.IsNan, Builtin.IsInf, Builtin.IsFinite, Builtin.IsNormal, Builtin.IsInfSign, Builtin.IsZero, Builtin.IsSubnormal, Builtin.IsSignaling, Builtin.IsGreater, Builtin.IsGreaterEqual,
          Builtin.IsLess, Builtin.IsLessEqual, Builtin.IsLessGreater, Builtin.IsUnordered, Builtin.FpClassify) { pass raw float_question(s, x); },
         (Builtin.AddOverflow, Builtin.SubOverflow, Builtin.MulOverflow, Builtin.AddOverflows, Builtin.SubOverflows, Builtin.MulOverflows) { pass raw with_overflow(s, x); },
         (Builtin.ObjectSize) {
@@ -484,6 +512,8 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
             i.n = (s.exprs[s.elist[x.n + 1i64].i].v / 8u128) =>! int64;
             pass raw add(s, i);
         },
+        (Builtin.StackSave) { pass raw op2(s, IOp.StackSave, M_PTR, 0i64, 0i64); },
+        (Builtin.StackRestore) { discard(raw op2(s, IOp.StackRestore, M_NONE, raw arg(s, x, 0i64), 0i64)); },
         (Builtin.FrameAddress, Builtin.ReturnAddress) {
             Ins:i = raw step(IOp.Intrinsic, M_PTR, raw arg(s, x, 0i64), 0i64);
             i.which = is (x.bi == Builtin.FrameAddress) : Intrin.FrameAddress : Intrin.ReturnAddress;

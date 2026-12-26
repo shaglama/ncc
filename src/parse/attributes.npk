@@ -90,6 +90,14 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
         (Word.Used) { a.d.used = true; },
         (Word.Section) { a.d.section = relay string_argument(s); pass NIL; },
         (Word.Alias) { a.d.alias = relay string_argument(s); pass NIL; },
+        (Word.Ifunc) { a.d.chosen = true; a.d.alias = relay string_argument(s); pass NIL; },
+        (Word.Unprotected) { a.d.unprotected = true; },
+        (Word.Beyond) {
+            string:which = raw name_of(s, name.sym) + "";
+            bool:usual = false;
+            if (raw at(s, Tok.LParen) && raw which.eq("scalar_storage_order")) { usual = raw (raw name_of(s, relay string_argument(s))).eq("little-endian"); }
+            if (!usual) { drop err(s, name.loc, TYP + 52i64, `npkcee can't do what the attribute "&{which}" asks for`); }
+        },
         (Word.Weakref) {
             a.weakref = true;
             if (raw at(s, Tok.LParen)) { a.d.alias = relay string_argument(s); }
@@ -131,7 +139,7 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
             if (a.vector == 0i64) { a.vector = -1i64; }          // which is no more a size
             pass NIL;
         },
-        (Word.MayAlias, Word.TlsModel, Word.Const, Word.Fallthrough, Word.Deprecated, Word.Nodiscard, Word.Artificial, Word.KnownAttribute) { },
+        (Word.MayAlias, Word.TlsModel, Word.Const, Word.Fallthrough, Word.Deprecated, Word.Nodiscard, Word.Artificial, Word.KnownAttribute, Word.Err, Word.Warn) { },
         (*) {
             if (name.kind != Tok.KwConst && name.kind != Tok.KwInline) {
                 drop warn(s, name.loc, TYP + 52i64, `npkcee doesn't know the attribute "&{raw name_of(s, name.sym)}", and does nothing with it`);
@@ -210,7 +218,8 @@ pub func:merge_attrs = NIL(Attrs->:to, Attrs->:from) never fails {
     to.d.nocommon = to.d.nocommon || from.d.nocommon;
     to.d.common = to.d.common || from.d.common;
     if (from.d.section.i != 0i64) { to.d.section = from.d.section; }
-    if (from.d.alias.i != 0i64) { to.d.alias = from.d.alias; }
+    if (from.d.alias.i != 0i64) { to.d.alias = from.d.alias; to.d.chosen = from.d.chosen; }
+    to.d.unprotected = to.d.unprotected || from.d.unprotected;
     to.weakref = to.weakref || from.weakref;
     if (from.d.link_name.i != 0i64) { to.d.link_name = from.d.link_name; }
     if (from.d.ctor != 0i64) { to.d.ctor = from.d.ctor; }

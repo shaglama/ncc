@@ -44,6 +44,8 @@ pub struct:Options = {
     bool:common;                // a variable without a value can be in several files
     bool:debug;
     string:folder;              // where npkcee was started, for a debugger to find the files
+    bool:direct;                // a few bytes are cleared without a call
+    bool:keep_defines;          // -dD: and #define and #undef too
     bool:no_builtin;            // a function called memcpy can be anyone's
     string:not_built_in;        // what -fno-builtin-NAME says, as attributes of LLVM's
     bool:plain_unsigned;        // -funsigned-char: `char` has no negative values
@@ -187,7 +189,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", no_builtin: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, date: "Jan  1 1970", time: "00:00:00"
+        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", no_builtin: false, direct: false, keep_defines: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, date: "Jan  1 1970", time: "00:00:00"
     };
 };
 

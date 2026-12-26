@@ -55,6 +55,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
         v.link_name = v.alias;
         v.alias = NO_SYM;
         v.weak = true;
+        v.weakref = true;
     }
     pass v;
 };
@@ -270,12 +271,13 @@ func:file_variable = NIL(Session->:s, Spec->:p, Decl:given) {
     Decl:v = given;
     bool:has_value = raw at(s, Tok.Eq);
     if (p.is_constexpr) { v.ty = raw qualified(s, v.ty, Q_CONST); }
-    bool:defines = has_value || p.storage != Storage.Extern;
+    bool:defines = has_value || p.storage != Storage.Extern && !v.weakref;
     v.ty = raw sound_type(s, v, has_value);
     v.lasting = true;
     v.is_constexpr = p.is_constexpr;
     if (raw is_modified(s, v.ty)) { v.ty = raw plain(T_BAD); }
-    if (p.storage == Storage.Static || p.is_constexpr) { v.linkage = Linkage.Internal; }
+    if (v.weakref && !has_value) { v.linkage = Linkage.External; v.is_extern = true; }
+    else if (p.storage == Storage.Static || p.is_constexpr) { v.linkage = Linkage.Internal; }
     else if (p.storage != Storage.Extern) { v.linkage = Linkage.External; }
     if (p.is_constexpr && !has_value) { drop err(s, v.loc, CEV + 4i64, "a constexpr has to have a value that's known now"); }
     if (p.storage == Storage.Auto || p.storage == Storage.Register) { drop err(s, v.loc, SYN + 62i64, "only a function has variables like this"); }

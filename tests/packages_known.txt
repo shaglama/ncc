@@ -1,0 +1,28 @@
+What tests/packages.sh showed on Ubuntu 24.04, as root, with npkcee at -O2. "builds" means that its own tests need
+something that isn't there, or that it has none. A test that fails with GCC on the same machine isn't npkcee's.
+
+bash            its tests end without an error. Many of them only show differences, which were not compared with GCC's
+busybox         909 pass, and 9 fail, which are the same with GCC
+bzip2           passes
+coreutils       875 pass (a program's own and gnulib's), and 2 fail, which are the same with GCC: chroot-credentials, sort-field-limit
+curl            builds
+diffutils       passes, 203
+findutils       passes, 243
+flex            passes, 114
+freetype        builds
+gmp             passes, 177, without its assembly
+grep            passes, 266
+gzip            passes, 26
+less            builds
+libjpeg-turbo   passes, 310
+m4              one fails, which is the same with GCC: 198.sysval
+musl            builds
+nginx           builds
+openssl         passes, without its assembly
+perl            passes, but for porting/customized.t, which looks for files that Debian changed
+postgresql-16   passes, all 224 of its regression tests
+ruby3.2         passes, 1,794 of its "btest"
+sed             one fails, since root can write to every folder: panic-tests
+tar             passes, 216
+vim             builds
+xz-utils        passes, 20

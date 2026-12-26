@@ -57,6 +57,8 @@ pr32244-1.c
 pr34971.c
 
 # scalar_storage_order, an attribute of GCC's alone
+pr86659-1.c
+pr87623.c
 20230630-2.c
 20230630-4.c
 

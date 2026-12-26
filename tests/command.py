@@ -161,6 +161,9 @@ macros = """#define a(x, y...) #x y ## x  #y
 """
 told = [sorted(line.rstrip() for line in typed(macros, c, "-E", "-dM", "-")[1].split("\n") if re.match(r"#define ([a-z]\d?|A)\b", line)) for c in (NPKCEE, "clang-20")]
 check("-dM", told[0] == told[1] and len(told[0]) == 8, f"\n  npkcee  {told[0]}\n  Clang   {told[1]}")
+# -dD keeps the lines that make and forget macros where they were.
+kept = [[re.sub(r"/\*.*?\*/|\s", "", line) for line in typed("int before;\n" + macros + "int A = g;\n#define f3(q) \\\n q\nint f3(z);\n", c, "-E", "-dD", "-P", "-")[1].split("\n") if re.match(r"int |#undef g|#define ([a-z]\d?|A)\b", line)] for c in (NPKCEE, "clang-20")]
+check("-dD", kept[0] == kept[1] and len(kept[0]) == 14, f"\n  npkcee  {kept[0]}\n  Clang   {kept[1]}")
 check("-dM of nothing", "#define __x86_64__ 1\n" in typed("", NPKCEE, "-E", "-dM", "-")[1])
 for limit, fine in (("999999999", True), ("1000000000", False), ("", False), ("1x", False), ("0", True)):
     code, out, err = run(folder, NPKCEE, "-c", "o.c", "-ferror-limit=" + limit)
@@ -272,6 +275,12 @@ check("-E and a header", "#define FIRST 5\n" in run(folder, NPKCEE, "-E", "-dM",
 # Started by its name from here, whatever $PWD says.
 os.symlink(NPKCEE + "_core", folder + "/npkcee_core"); shutil.copy(NPKCEE, folder + "/npkcee"); put("bare.c", "int bare;\n")
 check("./npkcee", run(folder, "env", "PWD=/", "./npkcee", "-c", "bare.c")[0] == 0)
+# GCC's long names.
+put("long.c", "int printf(const char *, ...); int main(void) { return printf(\"%ld %d %d\\n\", __STDC_VERSION__, N, __OPTIMIZE__) < 0; }\n")
+says("long names", "199901 4 1\n", "--std=gnu99", "--define-macro=N=4", "--optimize=2", "--include-directory=.", "--all-warnings", "--no-warnings", "--static", "long.c", "--debug")
+check("--compile --output=", run(folder, NPKCEE, "--compile", "-DN=1", "--optimize", "long.c", "--output=long-out.o")[0] == 0 and os.path.exists(folder + "/long-out.o"))
+check("--compiles", run(folder, NPKCEE, "--compiles", "long.c")[0] != 0)
+check("-w --version", "npkcee" in run(folder, NPKCEE, "-w", "--version")[1])
 # Ways to link, and what's for the linker.
 put("g.c", "int g(void) { return 7; }\n")
 put("m.c", "int printf(const char *, ...); int g(void);\nint main(void) { return printf(\"%d\\n\", g()) < 0; }\n")
@@ -303,6 +312,9 @@ for words in ["-fstack-protector"], ["-fstack-protector-strong"], ["-fstack-prot
 ROUND = "int f(int x) { return x + 1 > x; }\n"
 for words, goes in (["-fwrapv"], True), (["-fno-strict-overflow"], True), (["-fwrapv", "-fno-wrapv"], False), ([], False):
     check("overflow " + " ".join(words), ("$1, %eax" not in typed(ROUND, NPKCEE, "-O2", *words, "-x", "c", "-S", "-", "-o", "-")[1]) == goes)
+# At -O0 a few bytes are cleared with no call, and what isn't optimized is still quick.
+few = "struct s { int a[9]; } g; void f(void) { struct s v = {{1}}; g = v; }\n"
+check("a few bytes cleared", [typed(few.replace("9", n), NPKCEE, "-O0", "-x", "c", "-S", "-", "-o", "-")[1].count("memset") for n in ("9", "16", "17")] == [0, 0, 1])
 sizes = [len(re.findall(r"\n\s+(?!\.)\w", typed("int f(int *a, int n) { int s = 0; for (int i = 0; i < n; i++) s += a[i] * 7; return s; }\n", NPKCEE, o, "-x", "c", "-S", "-", "-o", "-")[1])) for o in ("-O2", "-Os", "-Oz")]
 check("-Os and -Oz are smaller", sizes[0] > sizes[1] >= sizes[2], str(sizes))
 check("__OPTIMIZE_SIZE__", ["1" in typed("__OPTIMIZE_SIZE__\n", NPKCEE, o, "-E", "-P", "-x", "c", "-", "-o", "-")[1] for o in ("-O2", "-Os", "-Oz")] == [False, True, True])

@@ -212,11 +212,28 @@ func:read_all_words = NIL(Work->:w, cstring[]:argv) {
     pass relay read_words(w, all[0i64...all.count]);
 };
 
+// GCC's long names for options, as the short ones.
+fixed string[21]:LONG = [ "--std=", "--output=", "--optimize=", "--optimize", "--debug", "--define-macro=", "--undefine-macro=", "--include-directory=", "--library-directory=", "--language=",
+    "--compile", "--assemble", "--preprocess", "--shared", "--static", "--verbose", "--no-warnings", "--all-warnings", "--extra-warnings", "--pedantic", "--pedantic-errors" ];
+fixed string[21]:SHORT = [ "-std=", "-o", "-O", "-O", "-g", "-D", "-U", "-I", "-L", "-x",
+    "-c", "-S", "-E", "-shared", "-static", "-v", "-w", "-Wall", "-Wextra", "-pedantic", "-pedantic-errors" ];
+
+func:short_name = string(string:a) never fails {
+    if (raw starts(a, "--")) {
+        for (int64:i in 0i64...21i64) {
+            int64:n = LONG[i].len;
+            if (raw a.eq(LONG[i]) && LONG[i].ptr[n - 1i64] != 61u8) { pass SHORT[i] + ""; }
+            if (LONG[i].ptr[n - 1i64] == 61u8 && raw starts(a, LONG[i])) { pass SHORT[i] + raw part(a, n, a.len); }
+        }
+    }
+    pass a + "";
+};
+
 func:read_words = NIL(Work->:w, cstring[]:argv) {
     int64:i = 1i64;
     bool:typed = false;         // the program is what's typed in, and nothing says that it's C
     while (i < argv.len) unbounded {                        // each turn reads a word
-        string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
+        string:a = raw short_name(string_from_bytes(argv[i].ptr, argv[i].len));
         i += 1i64;
         if (!(raw starts(a, "-")) || raw a.eq("-")) {
             if (raw a.eq("-") && w.language.len == 0i64) { typed = true; }
@@ -251,7 +268,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             if (!(raw starts(t, "x86_64-")) || !(raw stops(t, "-linux-gnu") || raw stops(t, "-linux-musl"))) { drop say(`npkcee: it's only for x86_64-linux-gnu and x86_64-linux-musl, and not "&{t}"`); fail Failed; }
         }
         else if (raw a.eq("-nostdinc")) { w.no_headers = true; }
-        else if (raw starts(a, "-print-") || raw starts(a, "-dump") || raw starts(a, "--print-")) { w.question = is (raw starts(a, "--")) : raw part(a, 1i64, a.len) : a + ""; }
+        else if (raw starts(a, "-print-") || raw starts(a, "-dump") || raw a.eq("--version") || raw starts(a, "--print-")) { w.question = is (raw starts(a, "--print")) : raw part(a, 1i64, a.len) : a + ""; }
         else if (raw a.eq("-static-pie")) { w.is_static = true; w.pie = true; }
         else if (raw a.eq("-static-libgcc")) { w.own_libgcc = true; }
         else if (raw a.eq("-shared-libgcc")) { w.own_libgcc = false; }
@@ -415,6 +432,7 @@ async func:front = NIL(Work->:w, string:path, string:to) {
         if (w.deps_phony) { drop list_push(@words, "--deps-phony"); }
         if (w.deps_only) { drop list_push(@words, "--deps-only"); }
     }
+    if (raw w.level.eq("0") && w.stage != Stage.Verify) { drop list_push(@words, "--direct"); }
     if (w.shared && !w.pic) { drop list_push(@words, "-fPIC"); }
     if (!w.pie && !w.pic && !w.shared) { drop list_push(@words, "-fno-pic"); }
     if (to.len > 0i64) { drop list_push(@words, "-o"); drop list_push(@words, to + ""); }
@@ -684,6 +702,7 @@ func:answer = string(Work->:w, string:q) never fails {
     string:lib = is (w.musl) : "/usr/lib/x86_64-linux-musl" : "/usr/lib/x86_64-linux-gnu";
     string:gcc = raw gcc_folder();
     if (raw q.eq("-dumpmachine") || raw q.eq("-print-multiarch")) { pass is (w.musl) : "x86_64-linux-musl" : "x86_64-linux-gnu"; }
+    if (raw q.eq("--version")) { pass VERSION + ""; }
     if (raw q.eq("-dumpversion") || raw q.eq("-dumpfullversion")) { pass "4.2.1"; }
     if (raw q.eq("-print-libgcc-file-name")) { pass gcc + "/libgcc.a"; }
     if (raw q.eq("-print-search-dirs")) { pass `install: &{gcc}/` + "\n" + `programs: =&{w.home}:/usr/bin` + "\n" + `libraries: =&{gcc}/:&{lib}/`; }
