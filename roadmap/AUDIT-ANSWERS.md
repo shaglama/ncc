@@ -17,6 +17,8 @@ The report is on the branch `audit/stage5-cross-family`, as `audits/STAGE5-CROSS
 
 What each correction is, and what else had the same fault, is in [CHANGES.md](CHANGES.md), 77 and 83.
 
+The author's long round (`scripts/test.sh --long`) ran on `7376ec7`, with all of these corrections in it, and nothing gave a wrong result. For a second look, take the newest commit of `main`.
+
 ## The checksum: a file was missing
 
 The auditor's IR of the Nitpick compiler had the SHA-256 `45f1bab9…`, and `scripts/common.sh` has `820ee625…`. The auditor had no network, and put Nitpick's sources together file by file. **`nitpick.toml` wasn't among them.** With every other file of the pinned commit and without that one, the result is `45f1bab958b98e0e1a9a7d8f0cf0393fc228b4e525fda3d0a8cc9468b66f6e54`, the auditor's to the last digit.

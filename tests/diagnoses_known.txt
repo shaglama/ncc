@@ -112,7 +112,6 @@ c90-vla-1
 c99-align-1
 c99-anon-struct-1
 c99-array-lval-8
-c99-arraydecl-1
 c99-arraydecl-3
 c99-atomic-1
 c99-compare-incomplete-2
