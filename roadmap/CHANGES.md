@@ -91,3 +91,7 @@ The documents in [research/](../research) are the plan as it was written, and st
     - *quiet:* in a parameter's type, `char (*x)[sizeof(*(++n, (char (*)[n])p))]` took `n` before it was counted up. What's in `sizeof` wasn't worked out there.
     - A pointer to a function, or a parameter that's a function, can return a pointer to an array whose length is a variable: `int f(int n, int (*rows(void))[n])`.
     - `typeof_unqual` of an array leaves its elements `_Atomic`, `_Generic` with a type before the comma can ask about `void`, `goto *0;` is taken, and `-std=c2y` is C23 with what there is of C2y.
+79. **The tests of lacc, cproc, 8cc and cake**, four other C compilers, 4,400 files:
+    - *quiet:* `-10 < (s.f = 2)`, where `f` is an `unsigned` bit-field of a few bits, was false. What's assigned to a bit-field has its width yet, so it's an `int`, and so do `s.f += 1`, `++s.f`, `(0, s.f)` and `s.f ?: 1`. They were `unsigned`, and a negative number beside one became a large one. `tests/bitfields.py` is new: 84 kinds of bit-field, each used in 37 ways, and before the correction 2,150 of 43,512 answers were wrong.
+    - `+s.f` of a bit-field wider than an int is no bit-field, so it has a type and a size. A comma in the brackets of an `#if` is taken.
+    - Refused now, as GCC and Clang do: `static`, `const` and such in brackets that aren't the outermost ones of a parameter, an enum's value that doesn't fit in 128 bits, or in 64 where the enum says nothing, an enum stored as a `_BitInt`, and a type of variable size in a `_Generic`.

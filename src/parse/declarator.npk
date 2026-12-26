@@ -54,7 +54,7 @@ func:pointer_words = int64(Session->:s, Attrs->:a) {
 
 func:new_op = DOp(DOpKind:k, Loc:loc) never fails {
     pass DOp{
-        kind: k, q: 0i64, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: 0i64, count: 0i64, names_only: false, sizes: 0i64,
+        kind: k, q: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: 0i64, count: 0i64, names_only: false, sizes: 0i64,
         size_count: 0i64, kept: 0i64, kept_count: 0i64, loc: loc };
 };
 
@@ -71,6 +71,7 @@ func:array_suffix = NIL(Session->:s) {
         if (q == 0i64) { break; }
         op.q = op.q | q;
     }
+    op.worded = at_least || op.q != 0i64;
     if (raw at(s, Tok.Star) && (raw peek(s)).kind == Tok.RBracket) {
         // [*], in a prototype: its length depends on something, and nobody asks on what
         op.len = VLA_LEN;
@@ -104,6 +105,16 @@ func:array_suffix = NIL(Session->:s) {
     pass NIL;
 };
 
+// `[static 3]` and `[const]` are for the outermost array of a parameter, which is a pointer: C17 6.7.6.2p1.
+pub func:no_words = NIL(Session->:s, int64:from, int64:count) never fails {
+    for (int64:i in from...from + count) {
+        if (s.dops[i].kind == DOpKind.Array && s.dops[i].worded) {
+            drop err(s, s.dops[i].loc, SYN + 25i64, `"static" and "const" and such in brackets are for the outermost ones of a parameter`);
+        }
+    }
+    pass NIL;
+};
+
 // What a parameter's type turns into: C17 6.7.6.3p7 and p8.
 pub func:adjusted = QT(Session->:s, QT:ty, int64:q) never fails {
     if (raw is_array(s, ty)) {
@@ -124,6 +135,7 @@ func:parameter = DeclId(Session->:s) {
     Declared:d = relay declarator(s, p.ty, p.written, false, @a);
     relay attributes(s, @a);
     int64:q = 0i64;
+    if (d.op_count > 1i64) { drop no_words(s, first + 1i64, d.op_count - 1i64); }
     if (d.op_count > 0i64 && s.dops[first].kind == DOpKind.Array) { q = s.dops[first].q; }
     drop list_truncate(@s.dops, first);
     Decl:v = BLANK_DECL;
@@ -395,6 +407,7 @@ pub func:type_with = QT(Session->:s, Spec->:with_it) {
     if (p.infer) { relay wrong(s, 15i64, "there's no type here"); }
     Attrs:a = raw no_attrs();
     Declared:d = relay declarator(s, p.ty, p.written, false, @a);
+    drop no_words(s, d.first_op, d.op_count);
     drop list_truncate(@s.dops, d.first_op);
     if (a.vector != 0i64) { d.ty = raw vector_over(s, d.ty, a.vector, d.loc); }
     if (d.name.i != 0i64) { drop err(s, d.loc, SYN + 22i64, "a type alone has no name in it"); }

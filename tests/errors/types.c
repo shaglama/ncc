@@ -79,3 +79,16 @@ unsigned _Bool x26;             //~ error SYN-011
 extern int x27[3];
 extern int x27[0];              //~ error TYP-043
 int fine;
+
+// Of 128 bits, and what an enum can be stored as.
+enum wide1 : __int128 { w1 = (__int128)(((unsigned __int128)1 << 127) - 1), w2 };      //~ error TYP-073
+enum wide2 : __int128 { w3 = ~(unsigned __int128)0 };                       //~ error TYP-073
+enum wide3 : unsigned __int128 { w4 = -1 };                                 //~ error TYP-073
+enum wide4 { w5 = (unsigned __int128)1 << 64 };                             //~ error TYP-073
+enum wide5 { w6 = 0xFFFFFFFFFFFFFFFF, w7 };                                 //~ error TYP-073
+enum wide6 : _BitInt(16) { w8 };                                            //~ error TYP-072
+void words(int a[const 3], int b[static 2]);
+int words1[const 3];                                                        //~ error SYN-025
+void words2(int (*b)[static 2]);                                            //~ error SYN-025
+int words3 = sizeof(int[restrict 2]);                                       //~ error SYN-025
+void asked(int n) { (void)_Generic(1, int[n]: 1, default: 2); }             //~ error TYP-115

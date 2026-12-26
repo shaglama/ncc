@@ -152,7 +152,7 @@ func:unary_here = Num(Session->:s, Reading->:r, bool:live) {
         (Tok.Bang)  { drop step(s, r); Num:v = relay unary(s, r, live); pass raw truth(v.bits == 0u64); },
         (Tok.LParen) {
             drop step(s, r);
-            Num:v = relay choice(s, r, live);
+            Num:v = relay listed(s, r, live);
             if (r.t.kind != Tok.RParen) { relay wrong(s, r.t.loc, PP + 41i64, `a ) belongs here, not "&{raw spelling(s, r.t)}"`); }
             drop step(s, r);
             pass v;
@@ -248,11 +248,7 @@ func:choice = Num(Session->:s, Reading->:r, bool:live) {
     r.depth += 1i64;
     drop step(s, r);
     bool:first = c.bits != 0u64;
-    Num:a = relay choice(s, r, live && first);
-    while (r.t.kind == Tok.Comma) unbounded {               // each turn reads one more
-        drop step(s, r);
-        a = relay choice(s, r, live && first);
-    }
+    Num:a = relay listed(s, r, live && first);
     if (r.t.kind != Tok.Colon) { relay wrong(s, r.t.loc, PP + 49i64, `a : belongs here, not "&{raw spelling(s, r.t)}"`); }
     drop step(s, r);
     Num:b = relay choice(s, r, live && !first);
@@ -260,9 +256,19 @@ func:choice = Num(Session->:s, Reading->:r, bool:live) {
     pass Num{ bits: is (first) : a.bits : b.bits, uns: a.uns || b.uns };
 };
 
+// The last of some with commas between. C17 6.6p3 has them only where they aren't worked out, and everybody has them.
+func:listed = Num(Session->:s, Reading->:r, bool:live) {
+    Num:v = relay choice(s, r, live);
+    while (r.t.kind == Tok.Comma) unbounded {               // each turn reads one more
+        drop step(s, r);
+        v = relay choice(s, r, live);
+    }
+    pass v;
+};
+
 func:whole = Num(Session->:s) {
     Reading:r = Reading{ t: raw pp_next(s), depth: 0i64 };
-    Num:v = relay choice(s, @r, true);
+    Num:v = relay listed(s, @r, true);
     if (r.t.kind != Tok.Newline) {
         relay wrong(s, r.t.loc, PP + 50i64, `the condition ends before "&{raw spelling(s, r.t)}"`);
     }

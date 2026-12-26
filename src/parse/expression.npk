@@ -208,6 +208,7 @@ func:generic = ExprId(Session->:s, Loc:loc) {
             if ((raw is_function(s, ty) || !(raw is_complete(s, ty)) && !(raw is_bad(ty))) && !by_type) {
                 drop err(s, its, TYP + 115i64, `no value has the type "&{raw type_text(s, ty)}", so a _Generic can't ask about it`);
             }
+            else if (raw is_modified(s, ty)) { drop err(s, its, TYP + 115i64, "a _Generic can't ask about a type whose size depends on a variable"); }
             relay expect(s, Tok.Colon, `":"`);
             ExprId:e = relay assignment(s);
             if (raw compatible(s, ty, asked)) {

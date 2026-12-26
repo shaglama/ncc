@@ -268,6 +268,7 @@ pub enum:DOpKind = { Pointer; Array; Function; };
 pub struct:DOp = {
     DOpKind:kind;
     int64:q;            // a pointer's qualifiers, or those in a parameter's brackets
+    bool:worded;        // there's a qualifier or a `static` in the brackets
     int64:len;          // an array's, or UNKNOWN_LEN, or VLA_LEN: then it's `e`
     ExprId:e;
     Proto:proto;

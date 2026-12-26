@@ -153,7 +153,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         Loc:loc = s.tok.loc;
         Attrs:a = raw no_attrs();
         Declared:d = Declared{ name: NO_SYM, ty: p.ty, loc: loc, first_op: 0i64, op_count: 0i64, written: p.written };
-        if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, p.written, true, @a); drop list_truncate(@s.dops, d.first_op); }
+        if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, p.written, true, @a); drop no_words(s, d.first_op, d.op_count); drop list_truncate(@s.dops, d.first_op); }
         Field:f = Field{
             m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written },
             asked: 0i64, packed: false, loc: d.loc };
@@ -256,7 +256,7 @@ func:enum_specifier = QT(Session->:s) {
         drop advance(s);
         Spec:p = relay specifiers(s, false);
         stated = raw unqual(p.ty);
-        if (!(raw is_integer(s, stated)) || raw kind_of(s, stated) == TKind.Enum) {
+        if (!(raw is_integer(s, stated)) || raw kind_of(s, stated) == TKind.Enum || raw kind_of(s, stated) == TKind.BitInt) {
             drop err(s, loc, TYP + 72i64, `an enum is stored as an integer, and not as a "&{raw type_text(s, stated)}"`);
             stated = raw plain(T_INT);
         }
@@ -284,6 +284,8 @@ func:enum_specifier = QT(Session->:s) {
     bool:negative_one = false;          // some constant is below 0
     uint128:largest = 0u128;
     uint128:lowest = 0u128;
+    bool:uns = false;                   // `next` can't be below 0
+    bool:below = false;                 // the last one was
     QT:last = is (stated.t.i != 0i64) : stated : raw plain(T_INT);
     while (!(raw at(s, Tok.RBrace))) unbounded {            // each turn reads a constant
         Loc:at_name = s.tok.loc;
@@ -295,13 +297,14 @@ func:enum_specifier = QT(Session->:s) {
         SymId:name = relay expect_name(s, "the name of a constant");
         Attrs:mine = raw no_attrs();
         relay attributes(s, @mine);
-        bool:neg = (next =>! int128) < 0i128;
+        uns = !below;                   // one more than what isn't below 0 isn't either
         if (raw accept(s, Tok.Eq)) {
             ExprId:e = relay constant(s, "an enum's value");
             next = s.exprs[e.i].v;
-            neg = !(raw is_unsigned(s, raw type_of(s, e))) && (next =>! int128) < 0i128;
+            uns = raw is_unsigned(s, raw type_of(s, e));
             last = raw type_of(s, e);
         }
+        bool:neg = !uns && (next =>! int128) < 0i128;
         // `int` when it fits there, or else the type of what was written. One more than the last
         // has the last one's type, or a wider one with a sign if that had one.
         QT:ty = stated;
@@ -314,9 +317,10 @@ func:enum_specifier = QT(Session->:s) {
                     if (raw fitted(s, next, ty) != next) { ty = raw plain(is (neg) : T_LONG : T_ULONG); }
                 }
             }
+            if (raw fitted(s, next, raw plain(is (neg) : T_LONG : T_ULONG)) != next) { drop err(s, at_name, TYP + 73i64, "an enum's value has 64 bits at most, unless the enum says what it's stored as"); }
             last = ty;
         }
-        else if (raw fitted(s, next, stated) != next) { drop err(s, at_name, TYP + 73i64, `this value doesn't fit in "&{raw type_text(s, stated)}"`); }
+        else if (raw fitted(s, next, stated) != next || raw size_of(s, stated) == 16i64 && (raw is_unsigned(s, stated) && neg || !(raw is_unsigned(s, stated)) && uns && (next =>! int128) < 0i128)) { drop err(s, at_name, TYP + 73i64, `this value doesn't fit in "&{raw type_text(s, stated)}"`); }
         if (neg) { negative_one = true; if (!negative_one || (next =>! int128) < (lowest =>! int128)) { lowest = next; } }
         else if (next > largest) { largest = next; }
         Decl:d = BLANK_DECL;
@@ -328,6 +332,7 @@ func:enum_specifier = QT(Session->:s) {
         d.same = r.i;
         discard(raw declare_here(s, d));
         next = next +% 1u128;
+        below = neg;
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
     if (s.decls.count == s.records[r.i].first && raw at(s, Tok.RBrace)) { drop err(s, s.tok.loc, SYN + 2i64, "an enum has one constant at least"); }

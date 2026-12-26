@@ -49,7 +49,14 @@ extern typeof_unqual(counts) counts;
 extern typeof_unqual(fixed) counts;
 static_assert(_Generic(void, int: 1, void: 2) == 2 && _Generic(const int, int: 1, const int: 2) == 2 && _Generic(int(), int (*)(): 1, int(): 2) == 2);
 
+#if (0, 1) && (1 ? -1 : (0, 0u)) > 0 && (2, 3) == 3
+static int listed = 1;
+#endif
+static struct { unsigned long wide : 33; unsigned few : 2; } narrow;
+static_assert(sizeof(+narrow.wide) == 8 && _Generic(+narrow.wide, unsigned long: 1) && _Generic((narrow.few = 1) + 0, int: 1));
+
 int main(void) {
+    printf("%d %d\n", listed, -10 < (narrow.few = 2));
     printf("%d %d %d\n", before_a_colon(), with(any), pointer());
     bits();
     nulls(0);

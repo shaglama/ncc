@@ -305,15 +305,26 @@ pub func:is_bit_field = bool(Session->:s, ExprId:e) never fails {
 
 // --- arithmetic: C17 6.3.1 -------------------------------------------------------------------------------------
 
+// The width of the bit-field that this is the value of, or 0. What's assigned to one, or what one was changed to, has
+// its width yet, as has what's after a comma: so GCC and Clang see C17 6.3.1.1p2. The old value that x++ gives has it
+// for GCC, and not for Clang.
+func:field_width = int64(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    pick (x.op) {
+        (EOp.Load, EOp.Assign, EOp.AssignOp) { pass raw field_width(s, x.a); },
+        (EOp.Comma)  { pass raw field_width(s, x.b); },
+        (EOp.Member) { pass is (s.members[x.n].is_bits) : s.members[x.n].width : 0i64; },
+        (*)          { pass 0i64; }
+    }
+};
+
 pub func:promoted_type = QT(Session->:s, ExprId:e) never fails {
     QT:ty = s.exprs[e.i].ty;
     TKind:k = raw number_kind(s, ty);
     if (!(raw is_integer_kind(k))) { pass ty; }
     if (k == TKind.BitInt) { pass raw unqual(ty); }          // C23 6.3.1.1: a bit-field of one is one too, and no int
-    if (raw is_bit_field(s, e)) {
-        Expr:x = s.exprs[e.i];
-        if (x.op == EOp.Load) { x = s.exprs[x.a.i]; }
-        int64:width = s.members[x.n].width;
+    int64:width = raw field_width(s, e);
+    if (width > 0i64) {
         if (width < 32i64 || width == 32i64 && !(raw is_unsigned(s, ty))) { pass raw plain(T_INT); }
         if (width == 32i64) { pass raw plain(T_UINT); }
     }

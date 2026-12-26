@@ -54,6 +54,7 @@ step "what asm asks for" tests/asm_words.py 500
 step "which names a file has" tests/linkage.py 200
 step "which operator goes first, against Clang" tests/precedence.py $(pick 1000 5000)
 step "types beside types, against Clang" tests/type_pairs.py $(pick 3000 40000)
+step "the values of bit-fields, against Clang" tests/bitfields.py
 step "structs that are packed and aligned, against Clang and GCC" tests/layouts.py $(pick 400 10000)
 step "MMX, SSE and AES, against Clang" tests/sse.py $(pick 4 30)
 step "every way out of a block, against Clang and GCC" tests/leaving.py $(pick 150 1500)

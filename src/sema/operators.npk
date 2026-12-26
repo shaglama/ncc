@@ -194,7 +194,8 @@ pub func:plus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
     if (raw is_bad_expr(s, a) || raw is_complex(s, raw type_of(s, a)) || raw is_vector(s, raw type_of(s, a))) { pass a; }
     if (!(raw is_number(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "+", a, loc); }
-    pass raw promoted(s, a);
+    ExprId:e = raw promoted(s, a);
+    pass is (raw is_bit_field(s, e)) : raw add_expr(s, raw node(EOp.Cast, raw unqual(raw type_of(s, a)), a, NO_EXPR, loc)) : e;
 };
 
 pub func:inverted = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
@@ -446,7 +447,7 @@ pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) nev
     QT:p = raw type_of(s, a);
     QT:q = raw type_of(s, b);
     QT:ty = NO_QT;
-    if (raw is_number(s, p) && raw is_number(s, q)) { ty = raw common_type(s, a, b); }
+    if (raw is_number(s, p) && raw is_number(s, q)) { ty = raw common_type(s, is (y.i == 0i64) : c : a, b); }      // a Held one doesn't know what it was
     else if (raw is_arithmetic(s, p) && raw is_arithmetic(s, q)) { ty = raw complex_common(s, a, b); }
     else if (raw is_void(s, p) || raw is_void(s, q)) { ty = raw plain(T_VOID); }
     else if (raw is_record(s, p) && p.t.i == q.t.i) { ty = raw unqual(p); }

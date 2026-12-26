@@ -253,6 +253,7 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c, bool:in_for) {
     while (true) unbounded {                    // each turn reads a declarator
         Attrs:a = raw no_attrs();
         Declared:d = relay declarator(s, p.ty, p.written, true, @a);
+        drop no_words(s, d.first_op, d.op_count);
         drop link_sizes(s, c, sizes);
         relay asm_name(s, @a);
         relay attributes(s, @a);
@@ -323,6 +324,7 @@ func:old_ones = NIL(Session->:s, DOp:op) {
             int64:first = s.dops.count;
             Attrs:a = raw no_attrs();
         Declared:d = relay declarator(s, p.ty, p.written, true, @a);
+        if (d.op_count > 1i64) { drop no_words(s, d.first_op + 1i64, d.op_count - 1i64); }
             bool:found = false;
             for (int64:i in 0i64...op.count) {
                 DeclId:v = s.pdecls[op.first + i];
@@ -479,6 +481,7 @@ func:external_declaration = NIL(Session->:s) {
     while (true) unbounded {                    // each turn reads a declarator
         Attrs:a = raw no_attrs();
         Declared:d = relay declarator(s, p.ty, p.written, true, @a);
+        drop no_words(s, d.first_op, d.op_count);
         relay asm_name(s, @a);
         relay attributes(s, @a);
         Decl:v = raw draft(s, @p, d, @a);
