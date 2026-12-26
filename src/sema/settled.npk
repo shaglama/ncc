@@ -210,8 +210,9 @@ func:letter = int64(Session->:s, Fixed:at, int64:i) never fails {
 };
 
 // What a function of the library gives for text that's known now: GCC and Clang take these before the program starts.
-func:library_value = ExprId(Session->:s, ExprId:e) never fails {
+pub func:library_value = ExprId(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
+    if (x.op != EOp.Call) { pass e; }
     Expr:f = s.exprs[x.a.i];
     if (f.op == EOp.AddrOf) { f = s.exprs[f.a.i]; }
     if (f.op != EOp.Fun || x.count == 0i64) { pass e; }

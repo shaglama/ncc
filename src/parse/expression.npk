@@ -239,7 +239,12 @@ func:statement_expr = ExprId(Session->:s, Loc:loc) {
     Expr:e = raw node(EOp.StmtExpr, raw plain(T_VOID), NO_EXPR, NO_EXPR, loc);
     e.n = b.i;
     StmtId:last = s.stmts[b.i].s1;
-    while (last.i != 0i64 && s.stmts[last.i].next.i != 0i64) unbounded { last = s.stmts[last.i].next; }     // the chain ends
+    // What only a `;` is doesn't count: macros leave some behind.
+    StmtId:next = last;
+    while (next.i != 0i64) unbounded {                                                                      // the chain ends
+        if (s.stmts[next.i].op != SOp.Empty) { last = next; }
+        next = s.stmts[next.i].next;
+    }
     while (s.stmts[last.i].op == SOp.Labeled) unbounded { last = s.stmts[last.i].s1; }                      // and that one too
     if (s.stmts[last.i].op == SOp.Expr) {
         e.a = s.stmts[last.i].a;

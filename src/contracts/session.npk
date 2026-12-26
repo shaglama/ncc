@@ -139,6 +139,7 @@ pub struct:Session = {
     List<Member>:members;
     List<Decl>:decls;
     List<Binding>:bindings;     // what to put back when a scope ends
+    List<Binding>:kept;         // what parameters declare besides themselves, with `was` for what it is
     int64:scope;                // how deep it is; 0 is the file's
     // the tree of what's being read now
     List<Expr>:exprs;
@@ -230,7 +231,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), nest: 0i64,
         types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),
         records: raw list_init::<Record>(64i64), members: raw list_init::<Member>(256i64), decls: raw list_init::<Decl>(1024i64),
-        bindings: raw list_init::<Binding>(64i64), scope: 0i64,
+        bindings: raw list_init::<Binding>(64i64), kept: raw list_init::<Binding>(4i64), scope: 0i64,
         exprs: raw list_init::<Expr>(1024i64), stmts: raw list_init::<Stmt>(256i64), cases: raw list_init::<Case>(32i64),
         labels: raw list_init::<Label>(32i64), reaches: raw list_init::<Reach>(8i64), jumps: raw list_init::<Jump>(16i64), reach: 0i64, switch_reach: 0i64, items: raw list_init::<Item>(256i64), elist: raw list_init::<ExprId>(256i64),
         asms: raw list_init::<AsmStmt>(4i64), asm_operands: raw list_init::<AsmOperand>(4i64), asm_clobbers: raw list_init::<SymId>(4i64),

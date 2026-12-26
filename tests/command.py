@@ -305,6 +305,10 @@ with open(folder + "/versions.map", "w") as f:
     f.write("V_1 { global: f; g; local: *; };\nV_2 { } V_1;\n")
 said = run(folder, NPKCEE, "-shared", "-fPIC", "versions.c", "-Wl,--version-script=versions.map", "-o", "versions.so")
 check("symver, and a version for what isn't there", said[0] == 0 and {"f@V_1", "f@@V_2"} <= set(run(folder, "nm", "-D", "versions.so")[1].split()), said[2])
+# A function that's an error to call is one only if a call is left when the optimizer is done.
+marked = 'void bad(void) __attribute__((error("no such size"))), meh(void) __attribute__((__warning__("rather not")));\nvoid f(int n) { if (sizeof n != %d) bad(); if (n) meh(); }\n'
+said = [typed(marked % n, NPKCEE, *words, "-c", "-x", "c", "-", "-o", "marked.o") for n, *words in ((4, "-O2"), (4, "-O2", "-w"), (8, "-O2"), (4, "-O0"))]
+check('error("...")', [x[0] for x in said] == [0, 0, 1, 0] and ["rather not" in x[2] for x in said] == [True, False, True, False] and "no such size" in said[2][2], str(said))
 check("-E and a header", "#define FIRST 5\n" in run(folder, NPKCEE, "-E", "-dM", "first.h")[1] and run(folder, NPKCEE, "-c", "first.h")[0] != 0)
 # Started by its name from here, whatever $PWD says.
 os.symlink(NPKCEE + "_core", folder + "/npkcee_core"); shutil.copy(NPKCEE, folder + "/npkcee"); put("bare.c", "int bare;\n")

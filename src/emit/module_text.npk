@@ -346,7 +346,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
             relay write_code(s, out, s.bodies[d.body]);
             continue;
         }
-        relay nio_put(out, "\n" + `declare &{is (d.weak || !d.strongly) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n)}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}` + "\n");
+        relay nio_put(out, "\n" + `declare &{is (d.weak || !d.strongly) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n)}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}&{raw not_called_words(s, d)}` + "\n");
     }
     if (s.big_atomics) {
         relay nio_put(out, "\ndeclare void @__atomic_load(i64, ptr, ptr, i32)\ndeclare void @__atomic_store(i64, ptr, ptr, i32)\n");

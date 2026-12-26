@@ -50,6 +50,20 @@ __attribute__((naked, used)) struct big fill(int a, struct big b) { __asm__("mov
 typedef union { } nothing __attribute__((transparent_union));
 static int takes_nothing(nothing n, int a) { return a + (int)sizeof n; }
 
+// What's known of text before the program starts.
+_Static_assert(__builtin_strlen("abc") == 3 && __builtin_strcmp("abc", "abd") < 0 && !__builtin_memcmp("ab", "ab", 3), "text");
+_Static_assert(__builtin_classify_type(1.0f + 1i) == 9, "a complex number");
+static char as_long[__builtin_strlen("four")];
+
+// Nobody can say of a pointer that it's constant, whatever the optimizer finds.
+static inline __attribute__((always_inline)) int is_known(char *p) { return __builtin_constant_p(p); }
+
+// `packed` twice over, in two ways.
+#pragma pack(push, 2)
+struct __attribute__((packed)) twice { char a; int b : 4; int c : 32; };
+struct once { char a; int __attribute__((packed)) b : 4; };
+#pragma pack(pop)
+
 static const char *where(void) { return __builtin_FILE(); }
 static int line = __builtin_LINE();
 
@@ -61,10 +75,18 @@ int main(void) {
     printf("%ld %d\n", sum_of(40, 2), (int)fill(1, b).v[0]);
     printf("%d\n", takes_nothing((nothing){ }, 5));
     printf("%s %d %s %d\n", strrchr(where(), '/') ? strrchr(where(), '/') + 1 : where(), line, __builtin_FUNCTION(), __builtin_LINE());
+    __builtin_cpu_init();
+    printf("%d %d\n", __builtin_cpu_supports("sse2") != 0, __builtin_cpu_supports("cmov") && !__builtin_cpu_supports("xop"));
+    printf("%d %d %d %d %d\n", (int)sizeof as_long, is_known(0), is_known("abc"), (int)_Alignof(struct twice), (int)sizeof(struct once));
 #if 0 ? 3, 4 : 2
     puts("a comma");
 #endif
 #ifdef defined
+    puts("no");
+#endif
+#define HAS(x) __has_include(x)
+#define STDIO <stdio.h>
+#if !HAS(<stdio.h>) || !HAS("stdio.h") || HAS(<no/such.h>) || !HAS(STDIO) || !__has_include(STDIO) || HAS(<stdio.h>) + 1 != 2
     puts("no");
 #endif
 #define UNUSED unused

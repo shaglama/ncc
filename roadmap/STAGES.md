@@ -30,12 +30,12 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | `_BitInt` above 64 bits, decimal floating point, `__float128` and the `_FloatN` types | not begun |
 | Functions inside functions, members with a variable length, declarations of parameters ahead of the list | GNU's, and not begun |
 | `R"(…)"`, a string as it stands, which GNU has from C99 on, and C2y's additions but for the few that are there | not begun |
+| Variables of the whole program that are a register: `register long sp asm("rsp");` | not begun |
 | AVX and later | not begun. MMX, SSE to SSE4.2, AES, BMI are there |
 | `-pedantic-errors` | *quiet*: most extensions are taken without a word |
 | Warnings | few of them, and `-Wall` and the like change nothing (*quiet*). Neither does `__attribute__((unavailable))` on a type or a member: with functions and variables it's an error to use them |
 | `-frounding-math` | *quiet*: the optimizer counts on rounding to the nearest |
 | `-finstrument-functions`, `-ftrapv`, `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, `__builtin_va_arg_pack` | not there |
-| `__attribute__((error("…")))` | *quiet*: a call that stays is an error of the linker's and not npkcee's |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 
 After that: a game inspired by DOOM, once in Nitpick and once in C, with the C built by npkcee and by a standard compiler, and all of them compared.

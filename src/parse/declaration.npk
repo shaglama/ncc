@@ -304,6 +304,8 @@ func:old_parameters = NIL(Session->:s, DOp:op) {
     // One of them can depend on another: `int f(n, a) int n; int a[n];`.
     int64:mark = raw open_scope(s);
     Result<NIL>:r = old_ones(s, op);
+    drop list_clear(@s.kept);
+    drop keep_for_body(s, mark);
     drop close_scope(s, mark);
     if (r.is_error) { fail Syntax; }
     pass NIL;
@@ -429,6 +431,9 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
         }
         drop bind(s, x.name, d);
     }
+    drop bind_kept(s, op.kept, op.kept_count);
+    if (op.names_only) { drop bind_kept(s, 0i64, s.kept.count); }
+    drop list_clear(@s.kept);
     Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
     drop link_sizes(s, @c, sizes);
     for (int64:i in 0i64...op.size_count) { drop link(s, @c, s.param_sizes[op.sizes + i]); }

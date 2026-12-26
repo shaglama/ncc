@@ -50,6 +50,8 @@ pub func:lay_out = NIL(Session->:s, RecordId:r, List<Field>->:fields, bool:packe
             // One with no name says nothing of the record's alignment.
             if (m.name.i != 0i64) {
                 int64:whole = is (a < 8i64) : 1i64 : a / 8i64;
+                // Within a #pragma pack, `packed` says nothing of this.
+                if (pack > 0i64 && m.width > 0i64 && raw capped(own, pack) > whole) { whole = raw capped(own, pack); }
                 if (whole > align) { align = whole; }
             }
         }

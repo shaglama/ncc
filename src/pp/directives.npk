@@ -359,7 +359,7 @@ func:macro_name = SymId(Session->:s, string:directive) never fails {
         pass NO_SYM;
     }
     Word:w = s.syms[t.sym.i].word;
-    if (w == Word.Defined && !(raw directive.eq("#ifdef") || raw directive.eq("#ifndef")) || w == Word.VaArgs || w == Word.VaOpt) {
+    if (w == Word.Defined && !(raw directive.eq("#ifdef") || raw directive.eq("#ifndef") || raw directive.eq("#elifdef") || raw directive.eq("#elifndef")) || w == Word.VaArgs || w == Word.VaOpt) {
         drop err(s, t.loc, PP + 7i64, `"&{raw name_of(s, t.sym)}" can't be a macro`);
         pass NO_SYM;
     }

@@ -55,7 +55,7 @@ func:pointer_words = int64(Session->:s, Attrs->:a) {
 func:new_op = DOp(DOpKind:k, Loc:loc) never fails {
     pass DOp{
         kind: k, q: 0i64, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: 0i64, count: 0i64, names_only: false, sizes: 0i64,
-        size_count: 0i64, loc: loc };
+        size_count: 0i64, kept: 0i64, kept_count: 0i64, loc: loc };
 };
 
 pub fixed int64:MAX_SIZE = 140737488355328i64;      // 2 to the 47th: what a program's addresses have room for
@@ -156,6 +156,10 @@ func:function_suffix = NIL(Session->:s) {
     int64:sizes = s.sizes.count;
     int64:mark = raw open_scope(s);
     Result<NIL>:r = parameter_list(s, @op, @mine);
+    // After the ones of any function in there.
+    op.kept = s.kept.count;
+    drop keep_for_body(s, mark);
+    op.kept_count = s.kept.count - op.kept;
     drop close_scope(s, mark);
     if (r.is_error) { fail Syntax; }
     op.first = s.pdecls.count;

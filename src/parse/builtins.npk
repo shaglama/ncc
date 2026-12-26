@@ -87,7 +87,7 @@ func:first_letter = string(string:t) never fails { pass (string_slice(t, 0i64, 1
 pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "va_start", Builtin.VaStart); drop name_it(s, "c23_va_start", Builtin.VaStart); drop name_it(s, "va_end", Builtin.VaEnd); drop name_it(s, "va_copy", Builtin.VaCopy);
     drop name_it(s, "expect", Builtin.Expect); drop name_it(s, "expect_with_probability", Builtin.ExpectWithProbability);
-    drop name_it(s, "constant_p", Builtin.ConstantP); drop name_it(s, "FILE", Builtin.InFile); drop name_it(s, "FUNCTION", Builtin.InFunction); drop name_it(s, "LINE", Builtin.OnLine); drop name_it(s, "unreachable", Builtin.Unreachable); drop name_it(s, "trap", Builtin.Trap); drop name_it(s, "debugtrap", Builtin.DebugTrap);
+    drop name_it(s, "constant_p", Builtin.ConstantP); drop name_it(s, "FILE", Builtin.InFile); drop name_it(s, "cpu_init", Builtin.CpuInit); drop name_it(s, "cpu_supports", Builtin.CpuSupports); drop name_it(s, "FUNCTION", Builtin.InFunction); drop name_it(s, "LINE", Builtin.OnLine); drop name_it(s, "unreachable", Builtin.Unreachable); drop name_it(s, "trap", Builtin.Trap); drop name_it(s, "debugtrap", Builtin.DebugTrap);
     drop name_it(s, "ia32_pause", Builtin.Pause); drop name_it(s, "ia32_lfence", Builtin.LoadFence); drop name_it(s, "ia32_sfence", Builtin.StoreFence);
     drop name_it(s, "ia32_mfence", Builtin.FullFence); drop name_it(s, "ia32_rdtsc", Builtin.TimeStamp);
     drop name_it(s, "bswap16", Builtin.Bswap16); drop name_it(s, "bswap32", Builtin.Bswap32); drop name_it(s, "bswap64", Builtin.Bswap64);
@@ -238,6 +238,20 @@ func:type_for = QT(Session->:s, uint8:c) never fails {
     }
 };
 
+// Something of the whole program's whose name still isn't known to it, and can be another thing right here.
+func:declare_unseen = DeclId(Session->:s, Decl:d) never fails {
+    SymId:name = d.name;
+    DeclId:was_known = s.syms[name.i].decl;
+    int64:was_bound = s.syms[name.i].bound;
+    int64:bindings = s.bindings.count;
+    s.syms[name.i].decl = NO_DECL;
+    DeclId:f = raw declare_shared(s, d);
+    while (s.bindings.count > bindings) decreases s.bindings.count - bindings { discard(raw list_pop(@s.bindings)); }
+    s.syms[name.i].decl = was_known;
+    s.syms[name.i].bound = was_bound;
+    pass f;
+};
+
 // The library's function `name`, if npkcee knows it.
 pub func:library_named = DeclId(Session->:s, SymId:name, Loc:loc) never fails {
     for (int64:i in 0i64...s.library.count) {
@@ -268,16 +282,7 @@ func:library_function = DeclId(Session->:s, SymId:builtin, Loc:loc) never fails 
         d.noreturn = raw sym_reads(s, name, "abort") || raw sym_reads(s, name, "exit") || raw sym_reads(s, name, "_exit");
         if (was.i != 0i64 && s.decls[was.i].kind == DKind.Func && raw compatible(s, raw elem_of(s, s.decls[was.i].ty), ret)) { s.decls[was.i].ty = d.ty; pass was; }
         d.implied = true;
-        // The name itself still isn't known to the program, and can be another thing right here.
-        DeclId:was_known = s.syms[name.i].decl;
-        int64:was_bound = s.syms[name.i].bound;
-        int64:bindings = s.bindings.count;
-        s.syms[name.i].decl = NO_DECL;
-        DeclId:f = raw declare_shared(s, d);
-        while (s.bindings.count > bindings) decreases s.bindings.count - bindings { discard(raw list_pop(@s.bindings)); }
-        s.syms[name.i].decl = was_known;
-        s.syms[name.i].bound = was_bound;
-        pass f;
+        pass raw declare_unseen(s, d);
     }
     pass NO_DECL;
 };
@@ -587,7 +592,7 @@ func:atomic_target = QT(Session->:s, List<ExprId>->:args, bool:any_type, Loc:loc
     QT:ty = raw unqual(raw elem_of(s, p));
     int64:size = is (raw is_complete(s, ty)) : raw size_of(s, ty) : 0i64;
     bool:fits = size == 1i64 || size == 2i64 || size == 4i64 || size == 8i64 || size == 16i64 || any_type && size > 0i64;
-    if (!fits || !(raw is_scalar(s, ty)) && !any_type || raw is_array(s, ty)) {
+    if (!fits || !(raw is_scalar(s, ty)) && !any_type) {
         drop err(s, loc, TYP + 165i64, `npkcee has no atomic work on a "&{raw type_text(s, ty)}"`);
         fail BadArguments;
     }
@@ -608,6 +613,7 @@ func:classify = int64(Session->:s, QT:ty) never fails {
     if (k == TKind.Void) { pass 0i64; }
     if (raw is_integer(s, ty)) { pass 1i64; }
     if (raw is_float(s, ty)) { pass 8i64; }
+    if (k == TKind.Complex) { pass 9i64; }
     if (k == TKind.Pointer) { pass 5i64; }
     if (k == TKind.Record) { pass is (s.records[(raw desc(s, ty)).rec.i].is_union) : 13i64 : 12i64; }
     pass -1i64;
@@ -700,6 +706,39 @@ func:is_known = bool(Session->:s, ExprId:e) never fails {
 
 func:infinite = ExprId(Session->:s, TypeId:ty, Loc:loc) never fails { pass raw float_expr(s, raw real_infinity(false), raw plain(ty), loc); };
 
+// What libgcc has found out of the processor: `extern unsigned __cpu_model[4]`, whose last is a bit for each of these.
+fixed string:CPU_CAN = " cmov mmx popcnt sse sse2 sse3 ssse3 sse4.1 sse4.2 avx avx2 sse4a fma4 xop fma avx512f bmi bmi2 aes pclmul avx512vl avx512bw avx512dq avx512cd avx512er avx512pf avx512vbmi avx512ifma avx5124vnniw avx5124fmaps avx512vpopcntdq avx512vbmi2 ";
+
+func:cpu_supports = ExprId(Session->:s, SymId:what, Loc:loc) never fails {
+    string:wanted = raw name_of(s, what) + "";
+    int64:bit = 0i64;
+    int64:at = 1i64;
+    int64:found = -1i64;
+    for (int64:i in 1i64...CPU_CAN.len) {
+        if (CPU_CAN.ptr[i] != 32u8) { continue; }
+        if (raw wanted.eq((string_slice(CPU_CAN, at, i) ?| "") + "")) { found = bit; }
+        bit += 1i64;
+        at = i + 1i64;
+    }
+    if (found < 0i64) {
+        drop err(s, loc, TYP + 175i64, `npkcee can't ask the processor whether it has "&{wanted}"`);
+        pass raw bad_expr(s, loc);
+    }
+    Decl:d = BLANK_DECL;
+    d.kind = DKind.Var;
+    d.name = raw intern(s, "__cpu_model");
+    d.ty = raw array_of(s, raw plain(T_UINT), 4i64);
+    d.is_extern = true;
+    d.lasting = true;
+    d.loc = loc;
+    // Its name isn't known to the program.
+    DeclId:known = s.syms[d.name.i].shared;
+    if (known.i == 0i64) { known = raw declare_unseen(s, d); }
+    if (!(raw is_array(s, s.decls[known.i].ty))) { pass raw bad_expr(s, loc); }
+    ExprId:all = raw target(s, raw binary(s, EOp.Add, raw variable(s, known, loc), raw int_of(s, 3i64, T_INT, loc), loc), loc);
+    pass raw binary(s, EOp.BitAnd, all, raw int_expr(s, 1u128 << (found =>! uint128), raw plain(T_UINT), loc), loc);
+};
+
 func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc:loc) {
     QT:none = raw plain(T_VOID);
     QT:p = raw pointer_to(s, none);
@@ -742,8 +781,9 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
         },
         (Builtin.ConstantP) {
             relay count_args(s, args, 1i64, 1i64, loc);
-            // LLVM can find out more, once it has put things together.
-            if (s.opt.optimize && s.scope > 0i64 && !(raw is_known(s, (<-args)[0i64])) && raw is_quiet(s, (<-args)[0i64]) && raw is_scalar(s, raw type_of(s, (<-args)[0i64]))) {
+            // LLVM can find out more, once it has put things together. GCC and Clang ask it about numbers only,
+            // and there are programs that count on that for pointers.
+            if (s.opt.optimize && !(raw is_pointer(s, raw type_of(s, (<-args)[0i64]))) && s.scope > 0i64 && !(raw is_known(s, (<-args)[0i64])) && raw is_quiet(s, (<-args)[0i64]) && raw is_scalar(s, raw type_of(s, (<-args)[0i64]))) {
                 pass raw call_builtin(s, b, args, raw plain(T_INT), T_VOID, loc);
             }
             pass raw int_of(s, is (raw is_known(s, (<-args)[0i64])) : 1i64 : 0i64, T_INT, loc);
@@ -758,6 +798,28 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             drop list_push(@s.bytes, 0u8);
             ExprId:e = raw string_expr(s, StrLit{ at: at, len: t.len + 1i64, width: 1i64, used: false }, QT{ t: T_CHAR, q: Q_CONST }, loc);
             pass raw value_of(s, e);
+        },
+        (Builtin.CpuInit) {
+            relay count_args(s, args, 0i64, 0i64, loc);
+            Decl:d = BLANK_DECL;
+            d.kind = DKind.Func;
+            d.name = raw intern(s, "__cpu_indicator_init");
+            d.ty = raw function_of(s, raw plain(T_INT), Proto.Fixed, 0i64);
+            d.loc = loc;
+            DeclId:f = s.syms[d.name.i].shared;
+            if (f.i == 0i64) { f = raw declare_unseen(s, d); }
+            pass raw written_cast(s, none, raw call_with(s, raw function_node(s, f, loc), args, loc), loc);
+        },
+        (Builtin.CpuSupports) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            Expr:e = s.exprs[(<-args)[0i64].i];
+            while (e.op != EOp.Str && e.a.i != 0i64) unbounded { e = s.exprs[e.a.i]; }          // the array that it's the start of
+            if (e.op != EOp.Str) { drop err(s, loc, TYP + 175i64, "this needs a string as it's written"); pass raw bad_expr(s, loc); }
+            string:t = "";
+            StrLit:lit = s.strs[e.n];
+            int64:at = s.text.count;
+            for (int64:i in 0i64...lit.len - 1i64) { drop list_push(@s.text, s.bytes[lit.at + i]); }
+            pass raw cpu_supports(s, raw intern_at(s, at, lit.len - 1i64), loc);
         },
         (Builtin.TimeStamp) {
             relay count_args(s, args, 0i64, 0i64, loc);
@@ -950,7 +1012,8 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             int64:n = raw small_value(s, (<-args)[0i64]);
             pass raw int_of(s, is (n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64) : 1i64 : 0i64, T_BOOL, loc);
         },
-        (Builtin.Library) { pass raw call_with(s, raw function_node(s, raw library_function(s, name, loc), loc), args, loc); },
+        // __builtin_strlen("abc") is 3 before the program starts, and an array can have as many elements.
+        (Builtin.Library) { pass raw library_value(s, raw call_with(s, raw function_node(s, raw library_function(s, name, loc), loc), args, loc)); },
         (Builtin.None, Builtin.ConvertVector) { fail Syntax; }
     }
     fail Syntax;

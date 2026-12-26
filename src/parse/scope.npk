@@ -21,6 +21,30 @@ pub func:open_scope = int64(Session->:s) never fails {
 
 pub func:close_scope = NIL(Session->:s, int64:mark) never fails { pass raw back_to_scope(s, mark, s.scope - 1i64); };
 
+// `int f(struct S { int a; } *p, enum { A } e) { ... }`: S and A are the body's too. They're
+// what has been bound since there were `mark` bindings, but for the parameters.
+pub func:keep_for_body = NIL(Session->:s, int64:mark) never fails {
+    for (int64:i in mark...s.bindings.count) {
+        Binding:b = s.bindings[i];
+        if (b.is_tag) { b.was = s.syms[b.sym.i].tag.i; }
+        else {
+            b.was = s.syms[b.sym.i].decl.i;
+            if (s.decls[b.was].param) { continue; }
+        }
+        drop list_push(@s.kept, b);
+    }
+    pass NIL;
+};
+
+pub func:bind_kept = NIL(Session->:s, int64:first, int64:count) never fails {
+    for (int64:i in 0i64...count) {
+        Binding:b = s.kept[first + i];
+        if (b.is_tag) { s.records[b.was].depth = s.scope; drop bind_tag(s, b.sym, RecordId{ i: b.was }); }
+        else { s.decls[b.was].depth = s.scope; drop bind(s, b.sym, DeclId{ i: b.was }); }
+    }
+    pass NIL;
+};
+
 // After a mistake: back to scope `depth`, when there were `mark` bindings.
 pub func:back_to_scope = NIL(Session->:s, int64:mark, int64:depth) never fails {
     while (s.bindings.count > mark) decreases s.bindings.count {
@@ -140,6 +164,7 @@ func:keep = NIL(Decl->:to, Decl:from) never fails {
     to.inline_alone = to.inline_alone || from.inline_alone;
     to.noreturn = to.noreturn || from.noreturn;
     to.naked = to.naked || from.naked;
+    if (from.not_called.i != 0i64) { to.not_called = from.not_called; to.disliked = from.disliked; }
     if (from.symver.i != 0i64) { to.symver = from.symver; }
     to.inline_always = to.inline_always || from.inline_always;
     to.inline_never = to.inline_never || from.inline_never;

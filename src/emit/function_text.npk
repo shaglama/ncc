@@ -438,6 +438,12 @@ func:place_words = string(Session->:s, Decl:d) never fails {
     pass t;
 };
 
+// LLVM looks at what's left when it has done its work, so there has to have been some.
+pub func:not_called_words = string(Session->:s, Decl:d) never fails {
+    if (d.not_called.i == 0i64 || !s.opt.optimize || d.disliked && s.opt.quiet) { pass ""; }
+    pass ` "dontcall-&{is (d.disliked) : "warn" : "error"}"="&{raw quoted(raw name_of(s, d.not_called))}"`;
+};
+
 // Everything after `define` and its linkage.
 func:slot_type = string(Session->:s, Slot:o) never fails {
     if (o.ty != M_NONE) { pass raw machine_name(o.ty); }
@@ -481,7 +487,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put(s, " inlinehint"); }
     if (d.noreturn) { drop put(s, " noreturn"); }
     if (!d.unprotected && !d.naked) { drop put(s, s.opt.protector); }
-    drop put(s, " #0" + raw place_words(s, d) + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
+    drop put(s, raw not_called_words(s, d) + " #0" + raw place_words(s, d) + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
     for (int64:k in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[k];
         if (!s.cir.blocks[b].reached) { continue; }

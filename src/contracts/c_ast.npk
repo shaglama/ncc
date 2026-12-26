@@ -216,6 +216,8 @@ pub struct:Decl = {
     bool:chosen;        // `alias` is a function that says which one it is, when the program starts: GNU's ifunc
     bool:naked;         // all of it is assembly: nothing goes before that, or after
     SymId:symver;       // more names for the linker, one to a line, each with its version
+    SymId:not_called;   // what to say if a call of it is left: GNU's error("..."), or warning("...") if it's only `disliked`
+    bool:disliked;
     bool:unprotected;   // -fstack-protector isn't for this one
     bool:weakref;       // another name for something that needn't be there
     bool:strongly;      // something needs it under its own name
@@ -247,7 +249,7 @@ pub struct:Decl = {
 
 pub fixed Decl:BLANK_DECL = Decl{
     kind: DKind.None, name: NO_SYM, ty: NO_QT, loc: NO_LOC, depth: 0i64, linkage: Linkage.None, lasting: false, defined: false,
-    tentative: false, tls: false, param: false, is_register: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, unavailable: false, inline_alone: false, by_gnu: false, copy_only: false, scope: 0i64, written: 0i64, owner: 0i64, chosen: false, naked: false, symver: NO_SYM, unprotected: false, weakref: false, strongly: false, beside: 0i64, same: 0i64, implied: false, old_style: false,
+    tentative: false, tls: false, param: false, is_register: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, unavailable: false, inline_alone: false, by_gnu: false, copy_only: false, scope: 0i64, written: 0i64, owner: 0i64, chosen: false, naked: false, symver: NO_SYM, not_called: NO_SYM, disliked: false, unprotected: false, weakref: false, strongly: false, beside: 0i64, same: 0i64, implied: false, old_style: false,
     noreturn: false, inline_always: false, inline_never: false, used: false, unused: false, weak: false, returns_twice: false, nocommon: false, common: false, transparent: false,
     needed: false, known: false, given: false, is_constexpr: false, ctor: 0i64, dtor: 0i64, visibility: Visibility.Unsaid, align: 0i64, v: 0u128, link_name: NO_SYM, section: NO_SYM,
     alias: NO_SYM, cleanup: NO_DECL, slot: 0i64, slot_of: 0i64, init: 0i64, image: 0i64, body: 0i64
@@ -274,6 +276,8 @@ pub struct:DOp = {
     bool:names_only;    // `f(a, b)`, as before C had prototypes
     int64:sizes;        // what the parameters' types need worked out: in `param_sizes`
     int64:size_count;
+    int64:kept;         // the tags, enum constants that the parameters declare: in `kept`, for the body
+    int64:kept_count;
     Loc:loc;
 };
 

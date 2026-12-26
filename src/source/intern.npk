@@ -109,7 +109,7 @@ func:word_both = NIL(Session->:s, string:name, Word:w) never fails {
 };
 
 func:known = NIL(Session->:s, string:name) never fails {
-    // `error` and `warning` are directives, whose words they keep.
+    // Some are something else too, whose word they keep.
     if (s.syms[(raw intern(s, name)).i].word == Word.Plain) { drop word(s, name, Word.KnownAttribute); }
     pass raw word(s, `__&{name}__`, Word.KnownAttribute);
 };
@@ -158,7 +158,7 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop known(s, "warn_unused_result"); drop known(s, "sentinel"); drop known(s, "alloc_size"); drop known(s, "alloc_align");
     drop known(s, "assume_aligned"); drop known(s, "returns_nonnull"); drop known(s, "no_instrument_function");
     drop known(s, "no_sanitize"); drop known(s, "no_sanitize_address"); drop word_both(s, "unavailable", Word.Unavailable); drop known(s, "flatten");
-    drop known(s, "bounded"); drop known(s, "nonstring"); drop known(s, "error"); drop known(s, "warning");
+    drop known(s, "bounded"); drop known(s, "nonstring"); drop word(s, "__error__", Word.Err); drop word(s, "__warning__", Word.Warn);
     drop word_both(s, "no_stack_protector", Word.Unprotected); drop known(s, "sysv_abi"); drop known(s, "gcc_struct"); drop word_both(s, "ifunc", Word.Ifunc);
     drop word_both(s, "ms_abi", Word.Beyond); drop word_both(s, "ms_struct", Word.Beyond); drop word_both(s, "vectorcall", Word.Beyond); drop word_both(s, "naked", Word.Naked);
     drop word_both(s, "interrupt", Word.Beyond); drop word_both(s, "scalar_storage_order", Word.Beyond); drop word_both(s, "address_space", Word.Beyond); drop word_both(s, "symver", Word.Symver);

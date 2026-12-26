@@ -68,7 +68,10 @@ func:defined = Num(Session->:s, Reading->:r) {
 func:has_header = Num(Session->:s, Reading->:r, bool:next, bool:is_embed) {
     Token:t = raw next_plain(s);
     if (t.kind != Tok.LParen) { relay wrong(s, t.loc, PP + 42i64, "this needs a ( after it"); }
-    HeaderName:h = raw header_name(s, raw lex_header(s));
+    // `#define HAS(x) __has_include(x)`: then it's in tokens already, and not in the file's text.
+    bool:in_macro = s.has_unread;
+    for (int64:i in 0i64...s.contexts.count) { if (s.contexts[i].pos < s.contexts[i].stop) { in_macro = true; } }
+    HeaderName:h = raw header_name(s, is (in_macro) : raw pp_next(s) : raw lex_header(s));
     if (!h.fine) { relay wrong(s, t.loc, PP + 43i64, "this needs a \"file\" or a <file>"); }
     if (is_embed) {
         int64:found = raw look_for_embed(s, h.name, h.quoted);
@@ -101,7 +104,7 @@ func:has_name = Num(Session->:s, Reading->:r, Word:which) {
             (Word.Noreturn) { v = 202202i64; standard = true; },
             (Word.Packed, Word.Aligned, Word.Unused, Word.Used, Word.Section, Word.Alias, Word.Visibility, Word.Constructor, Word.Destructor,
              Word.ReturnsTwice, Word.Weak, Word.AlwaysInline, Word.NoInline, Word.GnuInline, Word.Common, Word.NoCommon,
-             Word.KnownAttribute, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias, Word.Weakref, Word.Ifunc, Word.Naked, Word.Symver, Word.Unprotected, Word.VectorSize, Word.Const, Word.TlsModel) { v = 1i64; },
+             Word.KnownAttribute, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias, Word.Weakref, Word.Ifunc, Word.Naked, Word.Symver, Word.Err, Word.Warn, Word.Unprotected, Word.VectorSize, Word.Const, Word.TlsModel) { v = 1i64; },
             (*) { }                 // nothing else is an attribute that means something to npkcee
         }
         if (which == Word.HasAttribute) { v = is (v > 0i64) : 1i64 : 0i64; }
