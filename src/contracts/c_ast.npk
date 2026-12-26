@@ -61,6 +61,7 @@ pub struct:Expr = {
     QT:ty;
     bool:lval;
     bool:paren;         // it was in parentheses
+    bool:loose;         // its value is known, but by the letter of C17 6.6 it's no integer constant expression, so a 0 is no null
     ExprId:a;
     ExprId:b;
     ExprId:c;
@@ -74,7 +75,7 @@ pub struct:Expr = {
 };
 
 pub fixed Expr:BLANK_EXPR = Expr{
-    op: EOp.Bad, op2: EOp.Bad, ty: QT{ t: T_BAD, q: 0i64 }, lval: false, paren: false, a: NO_EXPR, b: NO_EXPR, c: NO_EXPR, n: 0i64, count: 0i64,
+    op: EOp.Bad, op2: EOp.Bad, ty: QT{ t: T_BAD, q: 0i64 }, lval: false, paren: false, loose: false, a: NO_EXPR, b: NO_EXPR, c: NO_EXPR, n: 0i64, count: 0i64,
     v: 0u128, ty2: NO_TYPE, bi: Builtin.None, height: 1i64, loc: NO_LOC
 };
 
@@ -124,6 +125,8 @@ pub struct:Label = {
     SymId:name;         // none for a case
     bool:placed;
     bool:taken;         // `&&name`
+    int64:own;          // __label__ says that it's this block's own: the block's scope, or 0
+    bool:gone;          // and that block is over
     int64:block;        // its block, once lowering has made one
     int64:scope;        // how many scopes with something to undo it's in
     int64:reach;        // where it's placed: a place in the session's `reaches`
@@ -250,7 +253,7 @@ pub fixed Decl:BLANK_DECL = Decl{
 
 // What a name meant before the scope that changed it.
 #[derive(Copy)]
-pub struct:Binding = { SymId:sym; bool:is_tag; int64:was; };
+pub struct:Binding = { SymId:sym; bool:is_tag; int64:was; int64:scope; };
 
 // One step of a declarator, from the name outwards: `*(*f)(int)` is a pointer, a
 // function and another pointer.

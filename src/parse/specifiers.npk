@@ -251,7 +251,8 @@ func:enum_specifier = QT(Session->:s) {
     SymId:tag = NO_SYM;
     if (raw at(s, Tok.Ident)) { tag = s.tok.sym; drop advance(s); }
     QT:stated = NO_QT;
-    if (raw at(s, Tok.Colon) && (s.opt.std >= 23i64 || raw starts_type(s, raw peek(s)))) {
+    // In `_Generic(x, enum e: 1)`, and before the width of a bit-field with no name, the colon isn't the enum's.
+    if (raw at(s, Tok.Colon) && raw starts_type(s, raw peek(s))) {
         drop advance(s);
         Spec:p = relay specifiers(s, false);
         stated = raw unqual(p.ty);
@@ -547,7 +548,7 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
             p.ty = QT{ t: NO_TYPE, q: q };
             pass p;
         }
-        if (s.opt.std >= 23i64) { drop err(s, p.loc, SYN + 15i64, "there's no type here"); }
+        if (s.opt.std >= 23i64 || !storage && q == 0i64) { drop err(s, p.loc, SYN + 15i64, "there's no type here"); }
         else { drop warn(s, p.loc, SYN + 15i64, `there's no type here, so it's "int"`); }
         p.ty = raw plain(T_INT);
     }

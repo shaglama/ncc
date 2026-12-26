@@ -56,14 +56,14 @@ pub func:check_jump = NIL(Session->:s, int64:from, int64:to, Loc:loc) never fail
 
 pub func:bind = NIL(Session->:s, SymId:name, DeclId:d) never fails {
     if (name.i == 0i64) { pass NIL; }
-    if (s.scope > 0i64) { drop list_push(@s.bindings, Binding{ sym: name, is_tag: false, was: s.syms[name.i].decl.i }); }
+    if (s.scope > 0i64) { drop list_push(@s.bindings, Binding{ sym: name, is_tag: false, was: s.syms[name.i].decl.i, scope: s.scope }); s.syms[name.i].bound = s.bindings.count - 1i64; }
     s.syms[name.i].decl = d;
     pass NIL;
 };
 
 pub func:bind_tag = NIL(Session->:s, SymId:name, RecordId:r) never fails {
     if (name.i == 0i64) { pass NIL; }
-    if (s.scope > 0i64) { drop list_push(@s.bindings, Binding{ sym: name, is_tag: true, was: s.syms[name.i].tag.i }); }
+    if (s.scope > 0i64) { drop list_push(@s.bindings, Binding{ sym: name, is_tag: true, was: s.syms[name.i].tag.i, scope: s.scope }); }
     s.syms[name.i].tag = r;
     pass NIL;
 };
@@ -91,6 +91,13 @@ pub func:here_already = DeclId(Session->:s, SymId:name) never fails {
     pass d;
 };
 
+// Does `name` stand for a function or a variable of the whole program, because this very scope says so?
+func:shared_here = bool(Session->:s, SymId:name) never fails {
+    if (s.scope == 0i64 || s.syms[name.i].decl.i == 0i64 || s.decls[s.syms[name.i].decl.i].depth != 0i64 || s.decls[s.syms[name.i].decl.i].implied) { pass false; }
+    int64:at = s.syms[name.i].bound;
+    pass at < s.bindings.count && s.bindings[at].sym.i == name.i && !s.bindings[at].is_tag && s.bindings[at].scope == s.scope;
+};
+
 pub func:note_first = NIL(Session->:s, DeclId:d) never fails {
     if (s.decls[d.i].loc.v != 0i64) { drop note(s, s.decls[d.i].loc, "it was first declared here"); }
     pass NIL;
@@ -99,6 +106,10 @@ pub func:note_first = NIL(Session->:s, DeclId:d) never fails {
 // A typedef, an enum constant, or a variable that only this scope knows.
 pub func:declare_here = DeclId(Session->:s, Decl:new) never fails {
     DeclId:was = raw here_already(s, new.name);
+    if (was.i == 0i64 && raw shared_here(s, new.name)) {
+        drop err(s, new.loc, TYP + 41i64, `"&{raw name_of(s, new.name)}" is declared twice`);
+        drop note_first(s, s.syms[new.name.i].decl);
+    }
     if (was.i != 0i64) {
         Decl:o = s.decls[was.i];
         if (o.kind == DKind.Typedef && new.kind == DKind.Typedef) {
@@ -209,7 +220,7 @@ pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
     drop keep(@s.decls[was.i], new);
     if (new.link_name.i != 0i64) { s.decls[was.i].link_name = new.link_name; }
     if (new.tentative) { s.decls[was.i].tentative = true; }
-    if (s.syms[new.name.i].decl.i != was.i) { drop bind(s, new.name, was); }
+    if (s.syms[new.name.i].decl.i != was.i || s.scope > 0i64 && !(raw shared_here(s, new.name))) { drop bind(s, new.name, was); }
     pass was;
 };
 

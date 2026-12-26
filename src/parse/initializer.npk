@@ -145,6 +145,16 @@ func:clear_bits = NIL(Session->:s, Fill->:f, int64:from, int64:stop) never fails
     pass NIL;
 };
 
+// Is the type `inner` somewhere in `outer`? A union that `outer` is a member of can start at the same place, and isn't.
+func:is_within = bool(Session->:s, TypeId:inner, QT:outer) never fails {
+    if (outer.t.i == inner.i) { pass true; }
+    if (raw is_array(s, outer)) { pass raw is_within(s, inner, raw elem_of(s, outer)); }
+    if (!(raw is_record(s, outer))) { pass false; }
+    Record:r = s.records[(raw desc(s, outer)).rec.i];
+    for (int64:i in 0i64...r.count) { if (raw is_within(s, inner, s.members[r.first + i].ty)) { pass true; } }
+    pass false;
+};
+
 func:clear_spot = NIL(Session->:s, Fill->:f, Spot->:at) never fails {
     int64:from = at.offset * 8i64 + at.bit;
     int64:len = is (at.width > 0i64) : at.width : raw size_of(s, at.ty) * 8i64;
@@ -155,7 +165,7 @@ func:clear_spot = NIL(Session->:s, Fill->:f, Spot->:at) never fails {
         int64:kept = 0i64;
         for (int64:i in 0i64...f.chosen.count) {
             Chosen:c = f.chosen[i];
-            if (c.offset < at.offset || c.offset * 8i64 >= from + len) { f.chosen[kept] = c; kept += 1i64; }
+            if (c.offset < at.offset || c.offset * 8i64 >= from + len || !(raw is_within(s, c.ty, at.ty))) { f.chosen[kept] = c; kept += 1i64; }
         }
         drop list_truncate(@f.chosen, kept);
     }

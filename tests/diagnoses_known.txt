@@ -24,6 +24,7 @@ redecl-18
 utf-dflt
 utf-dflt2
 # only a mistake when -pedantic-errors or -Werror asks for it, which npkcee mostly doesn't look at, or a wrong attribute
+pr61861
 20031223-1
 Wc90-c99-compat-8
 Wc99-c11-compat-6
@@ -299,7 +300,6 @@ attr-alias-1
 attr-ms_struct-packed1
 bf-ms-layout-3
 bf-ms-layout-4
-builtin-redefine
 builtins-85
 c11-atomic-2
 c2x-has-c-attribute-2
@@ -392,8 +392,6 @@ c23-attr-syntax-8
 c2x-auto-1
 c2x-nullptr-5
 c2x-qual-7
-c2x-stdarg-1
-c2x-stdarg-2
 c2x-stdatomic-1
 c2x-typeof-1
 c2x-utf8char-2

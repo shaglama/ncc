@@ -85,10 +85,13 @@ func:add_root = NIL(Session->:s, string:path, RootKind:kind) never fails {
 };
 
 // The number after an option's `=`, from 0 to a thousand million.
-func:number_after = int64(Session->:s, string:a, int64:from) never fails {
+func:number_after = int64(Session->:s, string:a, int64:from) never fails { pass raw long_number_after(s, a, from, 9i64); };
+
+// One with `most` digits or fewer.
+func:long_number_after = int64(Session->:s, string:a, int64:from, int64:most) never fails {
     int64:v = 0i64;
     fixed uint8[]:b = string_bytes(a);
-    bool:good = b.len > from && b.len <= from + 9i64;
+    bool:good = b.len > from && b.len <= from + most;
     for (int64:i in 0i64...b.len) {
         if (i < from || !good) { continue; }
         good = b[i] >= 48u8 && b[i] <= 57u8;
@@ -202,6 +205,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         if (raw a.eq("-E")) { job.only_pp = true; }
         else if (raw a.eq("-dM")) { job.only_macros = true; }
         else if (raw a.eq("-dD")) { s.opt.keep_defines = true; }
+        else if (raw starts(a, "--now=")) { drop set_clock(s, raw long_number_after(s, a, 6i64, 12i64)); }
         else if (raw a.eq("--direct")) { s.opt.direct = true; }
         else if (raw starts(a, "--called=")) { job.called = raw part(a, 9i64, a.len); }
         else if (raw starts(a, "--careful-registers=")) { job.careful = raw part(a, 20i64, a.len); }
@@ -285,6 +289,26 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     pass NIL;
 };
 
+func:two_digits = string(int64:n) never fails { pass is (n < 10i64) : `0&{n}` : `&{n}`; };
+
+// What __DATE__ and __TIME__ say, from the seconds since 1970 began.
+func:set_clock = NIL(Session->:s, int64:now) never fails {
+    int64:days = now / 86400i64;
+    int64:left = now % 86400i64;
+    s.opt.time = (raw two_digits(left / 3600i64)) + ":" + (raw two_digits(left / 60i64 % 60i64)) + ":" + (raw two_digits(left % 60i64));
+    // Years that begin in March, so that the odd day is the last. 400 of them have 146097 days.
+    int64:from = days + 719468i64;
+    int64:of_era = from % 146097i64;
+    int64:year = (of_era - of_era / 1460i64 + of_era / 36524i64 - of_era / 146096i64) / 365i64;
+    int64:of_year = of_era - (365i64 * year + year / 4i64 - year / 100i64);
+    int64:month = (5i64 * of_year + 2i64) / 153i64;
+    int64:day = of_year - (153i64 * month + 2i64) / 5i64 + 1i64;
+    year += from / 146097i64 * 400i64 + (is (month >= 10i64) : 1i64 : 0i64);
+    string[12]:names = [ "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb" ];
+    s.opt.date = `&{names[month]} ` + (is (day < 10i64) : " " : "") + `&{day} &{year}`;
+    pass NIL;
+};
+
 func:start = NIL(Session->:s, Job->:job) never fails {
     drop fill_types(s);
     drop fill_words(s);
@@ -296,6 +320,7 @@ func:start = NIL(Session->:s, Job->:job) never fails {
     drop define_special(s, "__COUNTER__", Special.Counter);
     drop define_special(s, "__DATE__", Special.Date);
     drop define_special(s, "__TIME__", Special.Time);
+    drop define_special(s, "__TIMESTAMP__", Special.Stamp);
     drop define_special(s, "__INCLUDE_LEVEL__", Special.IncludeLevel);
     drop read_setup(s, "<built-in>", raw predefined(s));
     drop read_setup(s, "<command line>", job.setup);

@@ -191,7 +191,7 @@ int f(void) { a: }
 int f(void) { if (1) int x; return 1; }
 int f(void) { for (int i = 0; i < 3; i++) int x; }
 int f(void) { for (static int i = 0; i < 3; i++) ; }
-int f(void) { for (int g(void); ;) ; }  //! harmless
+int f(void) { for (int g(void); ;) ; }
 int f(void) { do ; while (1) return 1; }
 int f(void) { else ; }
 int f(void) { return sizeof(void); }

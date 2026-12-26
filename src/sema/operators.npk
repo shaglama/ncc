@@ -105,11 +105,11 @@ func:fold_floats = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:lo
 pub func:made = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
     if (raw is_int(s, a) && raw is_int(s, b)) {
         ExprId:c = raw fold_integers(s, op, a, b, raw type_of(s, a), loc);
-        if (c.i != 0i64) { pass c; }
+        if (c.i != 0i64) { pass raw loosened(s, c, raw is_loose(s, a) || raw is_loose(s, b)); }
     }
     if (s.exprs[a.i].op == EOp.Flt && s.exprs[b.i].op == EOp.Flt) {
         ExprId:c = raw fold_floats(s, op, a, b, raw type_of(s, a), loc);
-        if (c.i != 0i64) { pass c; }
+        if (c.i != 0i64) { pass raw loosened(s, c, true); }
     }
     pass raw add_expr(s, raw node(op, ty, a, b, loc));
 };
@@ -205,7 +205,7 @@ pub func:inverted = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     if (!(raw is_integer(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "~", a, loc); }
     a = raw promoted(s, a);
     QT:ty = raw type_of(s, a);
-    if (raw is_int(s, a)) { pass raw int_expr(s, ~s.exprs[a.i].v, ty, loc); }
+    if (raw is_int(s, a)) { pass raw loosened(s, raw int_expr(s, ~s.exprs[a.i].v, ty, loc), s.exprs[a.i].loose); }
     pass raw add_expr(s, raw node(EOp.BitNot, ty, a, NO_EXPR, loc));
 };
 
@@ -221,7 +221,7 @@ pub func:opposite = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     ExprId:a = raw condition(s, x);
     if (raw is_bad_expr(s, a)) { pass a; }
     Truth:t = raw truth_of(s, a);
-    if (t != Truth.Unknown) { pass raw yes_no(s, t == Truth.No, loc); }
+    if (t != Truth.Unknown) { pass raw loosened(s, raw yes_no(s, t == Truth.No, loc), raw is_loose(s, a)); }
     pass raw add_expr(s, raw node(EOp.LogNot, raw plain(T_INT), a, NO_EXPR, loc));
 };
 
@@ -381,8 +381,9 @@ pub func:logical = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) neve
     if (raw is_bad_expr(s, a) || raw is_bad_expr(s, b)) { pass raw bad_expr(s, loc); }
     Truth:t = raw truth_of(s, a);
     Truth:settles = is (op == EOp.LogAnd) : Truth.No : Truth.Yes;
-    if (t == settles) { pass raw yes_no(s, op == EOp.LogOr, loc); }
-    if (t != Truth.Unknown && raw truth_of(s, b) != Truth.Unknown) { pass raw yes_no(s, raw truth_of(s, b) == Truth.Yes, loc); }
+    if (t == settles) { pass raw loosened(s, raw yes_no(s, op == EOp.LogOr, loc), raw is_loose(s, a) || raw is_loose_aside(s, b)); }
+    bool:loose = raw is_loose(s, a) || raw is_loose(s, b);
+    if (t != Truth.Unknown && raw truth_of(s, b) != Truth.Unknown) { pass raw loosened(s, raw yes_no(s, raw truth_of(s, b) == Truth.Yes, loc), loose); }
     pass raw add_expr(s, raw node(op, raw plain(T_INT), a, b, loc));
 };
 
@@ -462,9 +463,10 @@ pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) nev
     if (t != Truth.Unknown) {
         ExprId:taken = is (t == Truth.Yes) : a : b;
         if (raw is_constant(s, taken)) {
-            // The same constant, but no longer what it was written as: `1 ? 0 : p` is no null of its own.
+            // The same constant, but `1 ? 0 : p` is no null of its own.
             Expr:e = s.exprs[taken.i];
             e.loc = loc;
+            e.loose = raw is_loose(s, taken) || raw is_loose(s, c) || raw is_loose_aside(s, a) || raw is_loose_aside(s, b);
             pass raw add_expr(s, e);
         }
     }
@@ -665,6 +667,7 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
         if (raw is_bit_field(s, a)) { pass raw add_expr(s, raw node(EOp.Cast, ty, a, NO_EXPR, loc)); }
         Expr:same_value = s.exprs[a.i];
         same_value.loc = loc;
+        same_value.loose = same_value.loose || raw is_pointer(s, ty);
         pass raw add_expr(s, same_value);
     }
     pass e;

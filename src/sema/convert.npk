@@ -74,6 +74,23 @@ pub func:int_of = ExprId(Session->:s, int64:v, TypeId:ty, Loc:loc) never fails {
     pass raw int_expr(s, ((v => int128) =>! uint128), raw plain(ty), loc);
 };
 
+// The same constant, which is a loose one if `loose`: 0 && x is.
+pub func:loosened = ExprId(Session->:s, ExprId:e, bool:loose) never fails {
+    if (!loose || !(raw is_constant(s, e)) || s.exprs[e.i].loose) { pass e; }
+    Expr:x = s.exprs[e.i];
+    x.loose = true;
+    pass raw add_expr(s, x);
+};
+
+// Is there more in `e` than integer constants?
+pub func:is_loose = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op != EOp.Int || s.exprs[e.i].loose || !(raw is_integer(s, s.exprs[e.i].ty)); };
+
+// The same for what isn't worked out, where a comma does no harm.
+pub func:is_loose_aside = bool(Session->:s, ExprId:e) never fails {
+    if (s.exprs[e.i].op == EOp.Comma) { pass raw is_loose_aside(s, s.exprs[e.i].a) || raw is_loose_aside(s, s.exprs[e.i].b); }
+    pass raw is_loose(s, e);
+};
+
 pub func:is_int = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Int; };
 // A complex number of two parts.
 pub func:pair = ExprId(Session->:s, ExprId:re, ExprId:im, QT:ty, Loc:loc) never fails { pass raw add_expr(s, raw node(EOp.Pair, ty, re, im, loc)); };
@@ -161,7 +178,7 @@ func:stands_somewhere = bool(Session->:s, ExprId:e) never fails {
 pub func:is_null = bool(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (raw kind_of(s, x.ty) == TKind.Nullptr) { pass true; }
-    if (x.op != EOp.Int || x.v != 0u128) { pass false; }
+    if (x.op != EOp.Int || x.v != 0u128 || x.loose) { pass false; }
     if (raw is_integer(s, x.ty)) { pass true; }
     pass raw is_pointer(s, x.ty) && raw is_void(s, raw elem_of(s, x.ty)) && ((raw elem_of(s, x.ty)).q & ~Q_ALIGN) == 0i64;
 };
@@ -172,16 +189,16 @@ func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     Expr:x = s.exprs[e.i];
     bool:to_float = raw is_float(s, ty);
     if (x.op == EOp.Int) {
-        if (!to_float) { pass raw int_expr(s, x.v, ty, x.loc); }
+        if (!to_float) { pass raw loosened(s, raw int_expr(s, x.v, ty, x.loc), x.loose || !(raw is_integer(s, x.ty))); }
         bool:neg = !(raw is_unsigned(s, x.ty)) && (x.v =>! int128) < 0i128;
-        pass raw float_expr(s, raw from_integer(is (neg) : 0u128 -% x.v : x.v, neg), ty, x.loc);
+        pass raw loosened(s, raw float_expr(s, raw from_integer(is (neg) : 0u128 -% x.v : x.v, neg), ty, x.loc), true);
     }
     Real:r = raw real_of(s, e);
-    if (to_float) { pass raw float_expr(s, raw quieted(r), ty, x.loc); }
-    if (raw number_kind(s, ty) == TKind.Bool) { pass raw int_expr(s, is (r.class == Class.Zero) : 0u128 : 1u128, ty, x.loc); }
+    if (to_float) { pass raw loosened(s, raw float_expr(s, raw quieted(r), ty, x.loc), true); }
+    if (raw number_kind(s, ty) == TKind.Bool) { pass raw loosened(s, raw int_expr(s, is (r.class == Class.Zero) : 0u128 : 1u128, ty, x.loc), x.loose); }
     Whole:w = raw to_integer(r);
     bool:uns = raw is_unsigned(s, ty);
-    if (w.fits && raw fitted(s, w.value, ty) == w.value && !(uns && r.neg && w.value != 0u128)) { pass raw int_expr(s, w.value, ty, x.loc); }
+    if (w.fits && raw fitted(s, w.value, ty) == w.value && !(uns && r.neg && w.value != 0u128)) { pass raw loosened(s, raw int_expr(s, w.value, ty, x.loc), x.loose); }
     // C leaves open what one that doesn't fit gives. It's the nearest that does, as GCC has it, and 0 for a NaN.
     drop warn(s, x.loc, TYP + 177i64, `this number doesn't fit in "&{raw type_text(s, ty)}"`);
     int64:bits = raw size_of(s, ty) * 8i64;
@@ -226,6 +243,10 @@ pub func:cast_to = ExprId(Session->:s, ExprId:e, QT:want) never fails {
             ExprId:c = raw cast_constant(s, e, ty);
             if (c.i != 0i64) { pass c; }
         }
+    }
+    // Whether something is there is known of what has an address of its own.
+    if (raw is_pointer(s, x.ty) && raw number_kind(s, ty) == TKind.Bool && raw truth_of(s, e) != Truth.Unknown) {
+        pass raw loosened(s, raw int_of(s, is (raw truth_of(s, e) == Truth.Yes) : 1i64 : 0i64, ty.t, x.loc), true);
     }
     // From pointer to pointer, only the last cast counts.
     ExprId:from = e;
@@ -288,6 +309,7 @@ pub func:promoted_type = QT(Session->:s, ExprId:e) never fails {
     QT:ty = s.exprs[e.i].ty;
     TKind:k = raw number_kind(s, ty);
     if (!(raw is_integer_kind(k))) { pass ty; }
+    if (k == TKind.BitInt) { pass raw unqual(ty); }          // C23 6.3.1.1: a bit-field of one is one too, and no int
     if (raw is_bit_field(s, e)) {
         Expr:x = s.exprs[e.i];
         if (x.op == EOp.Load) { x = s.exprs[x.a.i]; }
@@ -295,7 +317,6 @@ pub func:promoted_type = QT(Session->:s, ExprId:e) never fails {
         if (width < 32i64 || width == 32i64 && !(raw is_unsigned(s, ty))) { pass raw plain(T_INT); }
         if (width == 32i64) { pass raw plain(T_UINT); }
     }
-    if (k == TKind.BitInt) { pass raw unqual(ty); }
     if (raw kind_rank(k) < raw kind_rank(TKind.Int)) { pass raw plain(T_INT); }
     if (raw kind_of(s, ty) == TKind.Enum) { pass raw unqual(raw elem_of(s, ty)); }
     pass raw unqual(ty);

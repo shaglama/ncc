@@ -131,6 +131,19 @@ func:register_called = string(Session->:s, SymId:n) never fails {
     pass raw text_of(s, at, len);
 };
 
+// The conditions that an instruction leaves in the flags, as in `"=@ccz"`.
+fixed string:CONDITIONS = " a ae b be c e g ge l le na nae nb nbe nc ne ng nge nl nle no np ns nz o p s z ";
+
+func:is_condition = bool(string:name) never fails {
+    string:it = " " + name + " ";
+    for (int64:i in 0i64..CONDITIONS.len - it.len) {
+        bool:same_there = true;
+        for (int64:k in 0i64...it.len) { if (CONDITIONS.ptr[i + k] != it.ptr[k]) { same_there = false; break; } }
+        if (same_there) { pass true; }
+    }
+    pass false;
+};
+
 // One operand's constraint. `loc` is for a message.
 func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never fails {
     Wanted:w = Wanted{ text: "", memory: false, both: false, tied: false };
@@ -139,6 +152,13 @@ func:constraint = Wanted(Session->:s, AsmOperand:o, bool:is_out, Loc:loc) never 
     bool:room = false;
     bool:early = false;
     int64:i = 0i64;
+    if (is_out && o.len > 4i64 && s.text[o.at] == 61u8 && s.text[o.at + 1i64] == 64u8 && s.text[o.at + 2i64] == 99u8 && s.text[o.at + 3i64] == 99u8) {
+        string:name = raw text_of(s, o.at + 4i64, o.len - 4i64);
+        if (!(raw is_condition(name))) { drop err(s, loc, SYN + 91i64, `the processor has no condition called "&{name}"`); }
+        else if (!(raw is_integer(s, s.exprs[o.e.i].ty)) || raw size_of(s, s.exprs[o.e.i].ty) > 8i64) { drop err(s, loc, SYN + 93i64, "a condition goes into an integer"); }
+        w.text = "{@cc" + name + "}";
+        pass w;
+    }
     while (i < o.len) decreases o.len - i {
         uint8:c = s.text[o.at + i];
         i += 1i64;

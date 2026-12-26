@@ -115,6 +115,7 @@ pub func:adjusted = QT(Session->:s, QT:ty, int64:q) never fails {
 };
 
 func:parameter = DeclId(Session->:s) {
+    if (!(raw starts_declaration(s, s.tok)) && !(raw at(s, Tok.LBracket)) && s.opt.std < 23i64) { relay wrong(s, 15i64, "there's no type here"); }
     Spec:p = relay specifiers(s, true);
     if (p.stated != 0i64) { drop err(s, p.loc, TYP + 55i64, "_Alignas is for variables and members, and not for this"); }
     if (p.storage != Storage.None && p.storage != Storage.Register) { drop err(s, p.loc, SYN + 20i64, `a parameter can be "register", and nothing else of that sort`); }
@@ -238,7 +239,7 @@ func:steps_of = NIL(Session->:s, Declared->:d, bool:named, Attrs->:a) {
     else if (raw at(s, Tok.LParen)) {
         // With no name in it, `(` can open a list of parameters: `int (int)`.
         Token:t = raw peek(s);
-        if (named || !(t.kind == Tok.RParen || raw starts_declaration(s, t) && t.kind != Tok.KwAttribute)) {
+        if (named || !(t.kind == Tok.RParen || t.kind == Tok.Ellipsis || raw starts_declaration(s, t) && t.kind != Tok.KwAttribute)) {
             drop advance(s);
             relay steps_of(s, d, named, a);
             relay expect(s, Tok.RParen, `")"`);

@@ -4,6 +4,9 @@ int f(int n)
     asm("" : "=!"(n));          //~ error SYN-091
     asm("" : "=r"(n) : "?"(n)); //~ error SYN-091
     asm("" : "=r"(n));
+    asm("" : "=@ccz"(n));
+    asm("" : "=@ccq"(n));       //~ error SYN-091
+    { float f; asm("" : "=@ccz"(f)); }      //~ error SYN-093
     asm("" : "=i"(n));          //~ error SYN-091
     asm("" : : "i"(n));         //~ error SYN-093
     asm("%1" : "=r"(n));        //~ error SYN-094

@@ -47,6 +47,7 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | SSE and SSE2 | [each of the 322 functions](tests/sse.py) in `<xmmintrin.h>` and `<emmintrin.h>` gives what Clang's gives, for 15,000 values. Those that go by way of MMX's registers aren't there |
 | Ways out of a block | break, continue, goto and return in 1,200 random functions with cleanups and arrays of variable length do what Clang's and GCC's do, in the same order |
 | Structs, unions, arrays and pointers | 700 random programs about them do what Clang's and GCC's do, at `-O0` and `-O2` |
+| Values for designators | 550 random programs give the same bytes as Clang's or GCC's |
 | Random programs | 10,000 of npkcee's own and 1,400 by Csmith, each run as npkcee and Clang build it. They found one mistake in npkcee, now corrected |
 | What variables hold | 72,000 with random types and values: the same bytes in the object file as Clang's, after three mistakes were corrected |
 | Proofs | [Z3 proves](tests/proofs.py) that every operator on every pair of C's integer types gives what the standard says, for all values, and that 6,720 writes to bit-fields and packed members leave the same memory as Clang's code. Of npkcee's own arithmetic for `float` and `double` constants, comparing and converting are proved, and adding, multiplying and dividing aren't yet |
@@ -56,7 +57,7 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | Assembly in C | [4,000 random `asm` statements](tests/asm_words.py) ask LLVM for the same registers, memory and constants as Clang's |
 | Names in the object file | [2,592 mixes](tests/linkage.py) of `static`, `extern`, `inline` and attributes: the same names, bound in the same way, as in Clang's or GCC's file |
 | Programs of one line | [556 of them](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for five that are marked with the reason |
-| Broken C | 460 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Broken C | 469 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
 

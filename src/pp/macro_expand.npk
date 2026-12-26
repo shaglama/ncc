@@ -55,7 +55,7 @@ pub func:next_plain = Token(Session->:s) never fails {
     pass t;
 };
 
-func:put_back = NIL(Session->:s, Token:t) never fails {
+pub func:put_back = NIL(Session->:s, Token:t) never fails {
     if (t.kind != Tok.Eof) { s.unread = t; s.has_unread = true; }
     pass NIL;
 };
@@ -235,11 +235,18 @@ func:put_from_pool = NIL(Session->:s, int64:first, int64:count) never fails {
 
 // `[from, to)` of a macro's body, with the arguments put in and `##` done, onto `out`.
 // `given` is the spacing in front of it all, and the answer is what's left at the end, by a parameter that came to nothing.
+// NOTHING_LAST is with it when one did: a `##` that comes next has nothing on its left.
+// NOTHING_FIRST is the same for one in front of it.
+fixed int64:NOTHING_LAST = 1099511627776i64;
+fixed int64:NOTHING_FIRST = 2199023255552i64;
+
 func:put_body = int64(Session->:s, MacroId:m, int64:args, int64:exp, int64:from, int64:to, int64:given) never fails {
     int64:body = s.macros[m.i].first;
     int64:rest = is (s.macros[m.i].variadic) : s.macros[m.i].params - 1i64 : -1i64;
     bool:have_left = false;     // there's a token to the left of the `##`
     bool:pending = false;       // a `##` came just before
+    bool:begun = false;         // what comes first is done, `##` and all
+    int64:first = 0i64;
     int64:space = given;        // and what's left by a parameter that came to nothing
     int64:i = from;
     while (i < to) decreases to - i {
@@ -251,6 +258,8 @@ func:put_body = int64(Session->:s, MacroId:m, int64:args, int64:exp, int64:from,
         if (!pending && i > from) { space |= b.flags & SPACING; }
         int64:start = s.out.count;
         int64:after = -1i64;
+        bool:empty_end = false;
+        bool:nothing_first = false;
         i += 1i64;
         pick (b.kind) {
             (Tok.MacroArg) {
@@ -270,7 +279,11 @@ func:put_body = int64(Session->:s, MacroId:m, int64:args, int64:exp, int64:from,
                 int64:stop = i + raw arg_number(b);         // where its VaEnd is
                 drop expand_argument(s, args + rest);
                 if (s.args[args + rest].exp_count > 0i64) { after = raw put_body(s, m, args, exp, i, stop, space); }
+                bool:nothing_last = after >= 0i64 && (after & NOTHING_LAST) != 0i64;
+                if (after >= 0i64) { nothing_first = (after & NOTHING_FIRST) != 0i64; after = after & SPACING; }
                 if ((b.flags & STRINGIFY) != 0i64) {
+                    nothing_last = false;
+                    nothing_first = false;
                     Token:whole = raw stringized(s, start, s.out.count, false, b);
                     whole.flags = (whole.flags & ~SPACING) | space;
                     after = 0i64;
@@ -279,6 +292,7 @@ func:put_body = int64(Session->:s, MacroId:m, int64:args, int64:exp, int64:from,
                 }
                 glued = (s.macro_body[stop].flags & PASTE_LEFT) != 0i64;
                 i = stop + 1i64;
+                empty_end = nothing_last;
             },
             (Tok.Comma) {
                 // GNU's `, ## args`: the comma goes when there are no arguments, and nothing is joined.
@@ -303,7 +317,7 @@ func:put_body = int64(Session->:s, MacroId:m, int64:args, int64:exp, int64:from,
         int64:own = is (count > 0i64) : s.out[start].flags & SPACING : 0i64;
         if (after >= 0i64) { space = after; }                   // it's done already
         else if (count > 0i64) { s.out[start].flags = (s.out[start].flags & ~SPACING) | space; space = 0i64; }
-        if (pending && have_left && count > 0i64) {
+        if (pending && have_left && count > 0i64 && !nothing_first) {
             Pasted:p = raw paste(s, s.out[start - 1i64], s.out[start]);
             if (p.fine) {
                 s.out[start - 1i64] = p.t;
@@ -311,10 +325,14 @@ func:put_body = int64(Session->:s, MacroId:m, int64:args, int64:exp, int64:from,
             }
             else { s.out[start].flags |= own; }             // side by side, as it was written
         }
-        have_left = count > 0i64 || pending && have_left;
+        have_left = !empty_end && (count > 0i64 || pending && have_left);
         pending = glued;
+        if (!glued && !begun) {
+            begun = true;
+            if (!have_left || nothing_first && count > 0i64 && s.out.count == start + count) { first = NOTHING_FIRST; }
+        }
     }
-    pass space;
+    pass is (!have_left && to > from) : space | NOTHING_LAST | first : space | first;
 };
 
 // --- the ones that are built in -------------------------------------------------------------------------------
@@ -357,6 +375,7 @@ func:special_token = Token(Session->:s, Special:which, Token:name) never fails {
         (Special.BaseFile) { drop push_quoted(s, raw name_of(s, s.files[s.main_file.i].name)); },
         (Special.Date)     { drop push_quoted(s, s.opt.date); },
         (Special.Time)     { drop push_quoted(s, s.opt.time); },
+        (Special.Stamp)    { drop push_quoted(s, "??? ??? ?? ??:??:?? ????"); },         // what GCC has when it can't tell when a file was changed
         (Special.Ordinary) { }
     }
     pass raw text_token(s, Tok.Str, at, name);
@@ -400,7 +419,7 @@ func:enter = bool(Session->:s, MacroId:m, Token:name) never fails {
     int64:spacing = name.flags & SPACING;
     if (!plain) {
         int64:out = s.out.count;
-        tail = raw put_body(s, m, args, exp, first, first + count, spacing);
+        tail = (raw put_body(s, m, args, exp, first, first + count, spacing)) & SPACING;
         count = s.out.count - out;
         spacing = is (count > 0i64) : s.out[out].flags & SPACING : 0i64;
         first = raw move_to_pool(s, out);
@@ -448,7 +467,8 @@ pub func:pp_next = Token(Session->:s) never fails {
         if (t.kind != Tok.Ident) { pass t; }
         MacroId:m = s.syms[t.sym.i].macro_id;
         if (m.i == 0i64) {
-            if (s.syms[t.sym.i].word != Word.PragmaOp || s.in_directive) { pass t; }
+            // In an argument it waits until the macro has been put together: `#x` can still want its text.
+            if (s.syms[t.sym.i].word != Word.PragmaOp || s.in_directive || s.depth > 0i64) { pass t; }
             Token:line = raw pragma_operator(s, t);
             if (line.kind == Tok.PragmaLine) { pass line; }
             continue;

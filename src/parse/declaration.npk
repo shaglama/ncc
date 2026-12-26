@@ -238,7 +238,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     pass NIL;
 };
 
-pub func:local_declaration = NIL(Session->:s, Chain->:c) {
+pub func:local_declaration = NIL(Session->:s, Chain->:c, bool:in_for) {
     if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
     int64:sizes = s.sizes.count;
     Spec:p = relay specifiers(s, true);
@@ -255,6 +255,7 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c) {
         if (raw is_modified(s, v.ty)) { drop open_reach(s, s.scope, false); }
         if (v.kind == DKind.Typedef) { drop declare_typedef(s, v); }
         else if (v.kind == DKind.Func) {
+            if (in_for) { drop err(s, v.loc, SYN + 56i64, "a loop has variables of its own, but no functions"); }
             discard(raw declare_function(s, @p, v));
             if (raw at(s, Tok.LBrace)) { relay wrong(s, 61i64, "a function can't be written inside another"); }
         }
@@ -346,7 +347,10 @@ func:check_labels = NIL(Session->:s) never fails {
     }
     for (int64:i in 1i64...s.labels.count) {
         Label:l = s.labels[i];
-        if (!l.placed && l.name.i != 0i64) { drop err(s, l.loc, SYN + 64i64, `there's no label "&{raw name_of(s, l.name)}" in this function`); }
+        if (l.placed || l.name.i == 0i64) { continue; }
+        bool:wanted = l.own == 0i64 || l.taken;            // one that __label__ only names is nobody's loss
+        for (int64:k in 0i64...s.jumps.count) { if (s.jumps[k].label.i == i) { wanted = true; break; } }
+        if (wanted) { drop err(s, l.loc, SYN + 64i64, `there's no label "&{raw name_of(s, l.name)}" in this function`); }
     }
     pass NIL;
 };

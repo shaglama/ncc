@@ -61,3 +61,13 @@ The documents in [research/](../research) are the plan as it was written, and st
 57. **`__builtin_issignaling`, `__builtin_iszero` and `__builtin_issubnormal`,** and `__builtin_isnormal` of a constant is a constant. `gamma_r`, `sincosl`, `puts_unlocked` and their like are known after `__builtin_`.
 58. **GCC's long names for options** (`--std=gnu99`, `--shared`, `--define-macro=` and more), and `--version` behind other options. With coreutils, three of its tests were skipped because npkcee refused `--std=gnu99`: a comparison of what's skipped shows what a comparison of failures doesn't.
 59. **Ubuntu's own packages** as tests (`tests/packages.sh`), 25 of them, and random programs about structs, unions, arrays and pointers (`tests/shapes.py`), which found nothing.
+60. **Another compiler's tests** ([slimcc](https://github.com/fuhsnn/slimcc)'s) showed twenty faults that npkcee's own didn't. Three gave a wrong program without a word:
+    - `{ .u.a.x = 7, .u.b.y = 3 }`, where `a` and `b` are members of a union, kept the 7, or in other orders lost what should have stayed. `tests/designators.py` is a new kind of random program for this: before the correction, 9 of 112 went wrong.
+    - Arithmetic with a bit-field of a `_BitInt` type was done in `int`. C23 does it in the `_BitInt`.
+    - `(void *)(void *)0`, `0 && n` and their like were taken for null pointer constants, so `c ? p : (void *)(0 && n)` had another type than it should. Linux's `__is_constexpr` is made of that.
+61. **A label that comes after a block with `__label__`** and is named in it: LLVM refused what npkcee wrote. Each block with `__label__` forgot all labels that were new in it, and not only its own.
+62. **`"=@ccz"`** and the other 27 conditions, with which an `asm` gives what's in the processor's flags. `__GCC_ASM_FLAG_OUTPUTS__` says so.
+63. **Macros:** `_Pragma` in an argument waits until the macro has been put together, so that `#x` still shows it, and an empty parameter beside `##` at either end of a `__VA_OPT__` is nothing to join.
+64. **C23:** `enum E: 1` in a `_Generic` isn't an enum with a type after it, `int(...)` is a type, bit-fields of a `constexpr` are known to the end of a packed struct, `[[packed]]` without `gnu::` isn't GNU's, and `__STDC_EMBED_FOUND__` and its two companions are there.
+65. **`__DATE__` and `__TIME__`** said 1 January 1970, always. Now they say when it is, in UTC, or what `$SOURCE_DATE_EPOCH` says. `__TIMESTAMP__` is there, as the question marks that GCC has when it can't tell when a file was changed: npkcee can't.
+66. **Refused now:** a member or a parameter without any type, a local variable with the name of something `extern` in the same block, a function declared in a `for`, the same `__label__` twice.

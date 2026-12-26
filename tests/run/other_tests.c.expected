@@ -1,0 +1,8 @@
+pairs 0 3, 1 5, 6 0, 7 3, 0 3
+nulls vciv 10000000 11111
+flags 0 1 1 1
+flags 1 0 0 1
+flags 0 0 1 0
+labels 0 16
+macros _Pragma("foo") _Pragma("bar") [a b] [a b] [a b] [a b] [l m r] [lq m qr]
+24 19

@@ -33,7 +33,7 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | `-pedantic-errors` | *quiet*: most extensions are taken without a word |
 | Warnings | few of them, and `-Wall` and the like change nothing (*quiet*). Neither does `__attribute__((unavailable))` on a type or a member: with functions and variables it's an error to use them |
 | `-frounding-math` | *quiet*: the optimizer counts on rounding to the nearest |
-| `__TIMESTAMP__`, `-finstrument-functions`, `-ftrapv`, `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, `__builtin_va_arg_pack` | not there |
+| `-finstrument-functions`, `-ftrapv`, `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, `__builtin_va_arg_pack` | not there |
 | `__attribute__((error("…")))` | *quiet*: a call that stays is an error of the linker's and not npkcee's |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 

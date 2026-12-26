@@ -21,6 +21,7 @@ pub struct:Symbol = {
     DeclId:decl;        // the innermost declaration of it as an ordinary name
     RecordId:tag;       // and as a tag
     DeclId:shared;      // what the linker, or the rest of the file, knows by this name
+    int64:bound;        // which of the bindings was its last, in a function
 };
 
 pub struct:SourceFile = {
@@ -82,7 +83,7 @@ pub struct:Cond = {
 #[derive(Copy)]
 pub enum:Special = {
     Ordinary;
-    Line; File; FileName; BaseFile; Counter; Date; Time; IncludeLevel;
+    Line; File; FileName; BaseFile; Counter; Date; Time; Stamp; IncludeLevel;
 };
 
 #[derive(Copy)]

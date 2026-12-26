@@ -48,6 +48,18 @@ func:parameters = Wanted(Session->:s, Tok:last) never fails {
         if (t.kind == last) { pass w; }
         Word:which = is (t.kind == Tok.Ident) : s.syms[t.sym.i].word : Word.Plain;
         bool:known = which == Word.LimitWord || which == Word.Prefix || which == Word.Suffix || which == Word.IfEmpty;
+        if (!known && last == Tok.RParen) {
+            // __has_embed says no to one that nobody knows, such as `x::y(z)`.
+            int64:deep = 1i64;
+            while (deep > 0i64) unbounded {             // to the end of the line at most
+                Token:u = raw next_plain(s);
+                if (u.kind == Tok.LParen) { deep += 1i64; }
+                if (u.kind == Tok.RParen) { deep -= 1i64; }
+                if (u.kind == Tok.Newline || u.kind == Tok.Eof) { drop put_back(s, u); break; }
+            }
+            w.fine = false;
+            pass w;
+        }
         if (!known || (raw next_plain(s)).kind != Tok.LParen) {
             drop err(s, t.loc, PP + 60i64, `"&{raw spelling(s, t)}" isn't a parameter of #embed that npkcee knows`);
             w.fine = false;

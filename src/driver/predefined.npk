@@ -43,10 +43,11 @@ func:ones = string(string:names) never fails {
 };
 
 pub func:predefined = string(Session->:s) never fails {
-    string:t = raw ones("__STDC__ __STDC_UTF_16__ __STDC_UTF_32__ __NPKCEE__ _LP64 __LP64__ __x86_64__ __x86_64 __amd64__ __amd64 __k8 __k8__ __linux__ __linux __gnu_linux__ __unix__ __unix __ELF__ __SSE__ __SSE2__ __SSE_MATH__ __SSE2_MATH__ __NO_MATH_INLINES");
+    string:t = raw ones("__STDC__ __STDC_UTF_16__ __STDC_UTF_32__ __NPKCEE__ _LP64 __LP64__ __x86_64__ __x86_64 __amd64__ __amd64 __k8 __k8__ __linux__ __linux __gnu_linux__ __unix__ __unix __ELF__ __SSE__ __SSE2__ __SSE_MATH__ __SSE2_MATH__ __NO_MATH_INLINES __GCC_ASM_FLAG_OUTPUTS__");
     // GNU's modes have names that a program could want for itself.
     if (s.opt.gnu) { t = t + raw ones("linux unix"); }
     else { t = t + raw ones("__STRICT_ANSI__"); }
+    if (s.opt.std >= 23i64) { t = t + raw def("__STDC_EMBED_NOT_FOUND__", "0") + raw def("__STDC_EMBED_FOUND__", "1") + raw def("__STDC_EMBED_EMPTY__", "2"); }
     t = t + raw def("__STDC_HOSTED__", is (s.opt.freestanding) : "0" : "1");
     if (s.opt.c94) { t = t + raw def("__STDC_VERSION__", "199409L"); }
     if (!s.opt.c89) { t = t + raw def("__STDC_VERSION__", is (s.opt.std >= 23i64) : "202311L" : (is (s.opt.std >= 17i64) : "201710L" : (is (s.opt.std >= 11i64) : "201112L" : "199901L"))); }

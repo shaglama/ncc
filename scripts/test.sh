@@ -63,6 +63,7 @@ step "what variables hold, against Clang" tests/data.py $(pick 200 5000)
 if python3 -c "import z3" 2> /dev/null; then step "proofs, for all values" tests/proofs.py $(pick operators "operators bits floats"); else echo "== no proofs without z3's Python package"; fi
 step "random programs" tests/random_c.py $(pick 100 3000)
 step "random structs, unions and arrays, against Clang and GCC" tests/shapes.py $(pick 60 2000)
+step "designators, against Clang and GCC" tests/designators.py $(pick 200 5000)
 step "a compiler that builds itself" tests/bootstrap.sh
 if [ $long = yes ]; then
     step "real programs" tests/projects.sh

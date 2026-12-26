@@ -128,6 +128,30 @@ func:setting = string(Work->:w, string:name) never fails {
     pass "";
 };
 
+// The number that `t` has at `from`, or -1.
+func:number_at = int64(string:t, int64:from) never fails {
+    int64:n = -1i64;
+    for (int64:i in from...t.len) {
+        uint8:c = t.ptr[i];
+        if (c < 48u8 || c > 57u8 || n > 99999999999i64) { break; }
+        n = (is (n < 0i64) : 0i64 : n * 10i64) + ((c - 48u8) => int64);
+    }
+    pass n;
+};
+
+// The seconds since 1970 began, or what $SOURCE_DATE_EPOCH says that they are. Linux tells when it was started, and how long ago.
+func:clock = string(Work->:w) never fails {
+    int64:told = raw number_at(raw setting(w, "SOURCE_DATE_EPOCH"), 0i64);
+    if (told >= 0i64) { pass `&{told}`; }
+    string:all = raw whole_file("/proc/stat");
+    int64:began = -1i64;
+    for (int64:i in 0i64...all.len - 6i64) {
+        if (all.ptr[i] == 98u8 && all.ptr[i + 1i64] == 116u8 && all.ptr[i + 5i64] == 32u8 && (i == 0i64 || all.ptr[i - 1i64] == 10u8)) { began = raw number_at(all, i + 6i64); break; }         // "btime "
+    }
+    int64:since = raw number_at(raw whole_file("/proc/uptime"), 0i64);
+    pass is (began < 0i64 || since < 0i64) : "" : `&{began + since}`;
+};
+
 // Where npkcee was started. $PWD can be another folder's name, when a program and not a shell started it.
 func:here = string(Work->:w) never fails {
     Result<string>:r = sys_cwd();
@@ -432,6 +456,8 @@ async func:front = NIL(Work->:w, string:path, string:to) {
         if (w.deps_phony) { drop list_push(@words, "--deps-phony"); }
         if (w.deps_only) { drop list_push(@words, "--deps-only"); }
     }
+    string:now = raw clock(w);
+    if (now.len > 0i64) { drop list_push(@words, "--now=" + now); }
     if (raw w.level.eq("0") && w.stage != Stage.Verify) { drop list_push(@words, "--direct"); }
     if (w.shared && !w.pic) { drop list_push(@words, "-fPIC"); }
     if (!w.pie && !w.pic && !w.shared) { drop list_push(@words, "-fno-pic"); }

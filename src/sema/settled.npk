@@ -144,10 +144,12 @@ pub func:standing_known = Fixed(Session->:s, ExprId:e, int64:size) never fails {
 // What's in the place `e`, read as a `ty`.
 pub func:known_at = Known(Session->:s, ExprId:e, QT:ty, bool:given) never fails {
     Expr:x = s.exprs[e.i];
+    bool:is_bits = x.op == EOp.Member && s.members[x.n].is_bits;
     if (!(raw is_scalar(s, ty))) { pass NOT_KNOWN; }
     Fixed:f = raw place(s, e, true);
     if (!f.fine || f.minus != 0i64) { pass NOT_KNOWN; }
-    int64:size = raw size_of(s, ty);
+    // A bit-field can stand where there's no room for all of its type.
+    int64:size = is (is_bits) : (s.members[x.n].bit + s.members[x.n].width + 7i64) / 8i64 : raw size_of(s, ty);
     if (f.base == Base.Str) {
         StrLit:lit = s.strs[f.n];
         if (!given || f.add < 0i64 || f.add + size > lit.len) { pass NOT_KNOWN; }
@@ -163,7 +165,7 @@ pub func:known_at = Known(Session->:s, ExprId:e, QT:ty, bool:given) never fails 
         if (r.offset != f.add || r.size != size || r.base == Base.Label) { pass NOT_KNOWN; }
         pass Known{ fine: false, v: 0u128, address: Fixed{ fine: true, base: r.base, n: r.n, add: r.add, minus: r.minus } };
     }
-    if (x.op == EOp.Member && s.members[x.n].is_bits) {
+    if (is_bits) {
         Member:m = s.members[x.n];
         uint128:v = 0u128;
         for (int64:i in 0i64...m.width) {

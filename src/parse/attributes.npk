@@ -75,7 +75,12 @@ func:mode_size = NIL(Session->:s, Attrs->:a, SymId:name) never fails {
 // One attribute. The parser is after its name.
 func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
     Word:w = s.syms[name.sym.i].word;
-    // C23's words mean what they say only where C23 puts them.
+    if (standard && w != Word.Deprecated && w != Word.Fallthrough && w != Word.Nodiscard && w != Word.MaybeUnused && w != Word.Noreturn && w != Word.KnownAttribute && w != Word.Plain) {
+        // GNU's need gnu:: in front of them here.
+        drop warn(s, name.loc, TYP + 52i64, `C has no attribute "&{raw name_of(s, name.sym)}", and [[gnu::&{raw name_of(s, name.sym)}]] is GNU's`);
+        if (raw at(s, Tok.LParen)) { drop advance(s); drop skip_brackets(s); }
+        pass NIL;
+    }
     pick (w) {
         (Word.Packed) { a.packed = true; },
         (Word.Aligned) {

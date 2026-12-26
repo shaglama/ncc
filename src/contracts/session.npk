@@ -200,7 +200,7 @@ pub func:fresh_tree = NIL(Session->:s) never fails {
     drop list_clear(@s.exprs); drop list_push(@s.exprs, BLANK_EXPR);
     drop list_clear(@s.stmts); drop list_push(@s.stmts, BLANK_STMT);
     drop list_clear(@s.cases); drop list_push(@s.cases, Case{ low: 0u128, high: 0u128, label: NO_LABEL, next: 0i64, loc: NO_LOC });
-    drop list_clear(@s.labels); drop list_push(@s.labels, Label{ name: NO_SYM, placed: false, taken: false, block: 0i64, scope: 0i64, reach: 0i64, loc: NO_LOC });
+    drop list_clear(@s.labels); drop list_push(@s.labels, Label{ name: NO_SYM, placed: false, taken: false, own: 0i64, gone: false, block: 0i64, scope: 0i64, reach: 0i64, loc: NO_LOC });
     drop list_clear(@s.reaches); drop list_push(@s.reaches, Reach{ outer: 0i64, scope: 0i64, in_expression: false }); drop list_clear(@s.jumps); s.reach = 0i64; s.switch_reach = 0i64;
     drop list_clear(@s.items); drop list_push(@s.items, Item{ offset: 0i64, ty: NO_QT, bit: 0i64, width: 0i64, e: NO_EXPR, next: 0i64 });
     drop list_clear(@s.elist); drop list_clear(@s.dops); drop list_clear(@s.pdecls); drop list_clear(@s.sizes); drop list_clear(@s.param_sizes);
@@ -243,7 +243,7 @@ pub func:new_session = Session(move Options:opt) never fails {
     // Slot 0 of each table that a handle points into is nobody's.
     drop list_push(@s.text, 0u8);
     drop list_push(@s.syms, Symbol{
-        at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL });
+        at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64 });
     drop list_push(@s.files, SourceFile{
         name: NO_SYM, path: NO_SYM, folder: NO_SYM, root: -1i64, at: 0i64, len: 0i64, first_line: 0i64, line_count: 0i64,
         guard: NO_SYM, once: false, system: false, has_notes: false, included_at: NO_LOC });

@@ -83,7 +83,7 @@ func:more_library = NIL(Session->:s) never fails {
 func:first_letter = string(string:t) never fails { pass (string_slice(t, 0i64, 1i64) ?| "") + ""; };
 
 pub func:fill_builtins = NIL(Session->:s) never fails {
-    drop name_it(s, "va_start", Builtin.VaStart); drop name_it(s, "va_end", Builtin.VaEnd); drop name_it(s, "va_copy", Builtin.VaCopy);
+    drop name_it(s, "va_start", Builtin.VaStart); drop name_it(s, "c23_va_start", Builtin.VaStart); drop name_it(s, "va_end", Builtin.VaEnd); drop name_it(s, "va_copy", Builtin.VaCopy);
     drop name_it(s, "expect", Builtin.Expect); drop name_it(s, "expect_with_probability", Builtin.ExpectWithProbability);
     drop name_it(s, "constant_p", Builtin.ConstantP); drop name_it(s, "unreachable", Builtin.Unreachable); drop name_it(s, "trap", Builtin.Trap); drop name_it(s, "debugtrap", Builtin.DebugTrap);
     drop name_it(s, "ia32_pause", Builtin.Pause); drop name_it(s, "ia32_lfence", Builtin.LoadFence); drop name_it(s, "ia32_sfence", Builtin.StoreFence);

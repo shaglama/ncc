@@ -3,7 +3,7 @@
 
 The rules for make are compared with Clang's; the rest is what gcc and clang do.
 """
-import os, re, shutil, subprocess, sys, tempfile
+import datetime, time, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NPKCEE = ROOT + "/build/npkcee"
@@ -161,6 +161,19 @@ macros = """#define a(x, y...) #x y ## x  #y
 """
 told = [sorted(line.rstrip() for line in typed(macros, c, "-E", "-dM", "-")[1].split("\n") if re.match(r"#define ([a-z]\d?|A)\b", line)) for c in (NPKCEE, "clang-20")]
 check("-dM", told[0] == told[1] and len(told[0]) == 8, f"\n  npkcee  {told[0]}\n  Clang   {told[1]}")
+# When it is: now, or when $SOURCE_DATE_EPOCH says.
+def dated(epoch):
+    env = {k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}
+    if epoch is not None:
+        env["SOURCE_DATE_EPOCH"] = str(epoch)
+    out = subprocess.run([NPKCEE, "-E", "-P", "-"], input="__DATE__ __TIME__", cwd=folder, env=env, capture_output=True, text=True).stdout.replace('"', "")
+    return datetime.datetime.strptime(out.strip(), "%b %d %Y %H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp(), out
+
+
+for epoch in 0, 951782399, 951782400, 951868800, 1735689599, 1735689600, 4107542399, 4107542400, 13574563199:
+    check(f"the date at {epoch}", dated(epoch)[0] == epoch, dated(epoch)[1])
+check("the date's room", dated(951868800)[1].startswith("Mar  1 2000 00:00:00"), dated(951868800)[1])
+check("the date now", abs(dated(None)[0] - time.time()) < 60, dated(None)[1])
 # -dD keeps the lines that make and forget macros where they were.
 kept = [[re.sub(r"/\*.*?\*/|\s", "", line) for line in typed("int before;\n" + macros + "int A = g;\n#define f3(q) \\\n q\nint f3(z);\n", c, "-E", "-dD", "-P", "-")[1].split("\n") if re.match(r"int |#undef g|#define ([a-z]\d?|A)\b", line)] for c in (NPKCEE, "clang-20")]
 check("-dD", kept[0] == kept[1] and len(kept[0]) == 14, f"\n  npkcee  {kept[0]}\n  Clang   {kept[1]}")

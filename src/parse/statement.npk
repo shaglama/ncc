@@ -55,7 +55,7 @@ pub func:link_sizes = NIL(Session->:s, Chain->:c, int64:from) never fails {
 // --- labels --------------------------------------------------------------------------------------------
 
 pub func:new_label = LabelId(Session->:s, SymId:name, Loc:loc) never fails {
-    drop list_push(@s.labels, Label{ name: name, placed: false, taken: false, block: 0i64, scope: 0i64, reach: 0i64, loc: loc });
+    drop list_push(@s.labels, Label{ name: name, placed: false, taken: false, own: 0i64, gone: false, block: 0i64, scope: 0i64, reach: 0i64, loc: loc });
     pass LabelId{ i: s.labels.count - 1i64 };
 };
 
@@ -64,7 +64,7 @@ pub func:label_called = LabelId(Session->:s, SymId:name, Loc:loc) never fails {
     int64:i = s.labels.count;
     while (i > 1i64) decreases i {
         i -= 1i64;
-        if (s.labels[i].name.i == name.i) { pass LabelId{ i: i }; }
+        if (s.labels[i].name.i == name.i && !s.labels[i].gone) { pass LabelId{ i: i }; }
     }
     pass raw new_label(s, name, loc);
 };
@@ -205,7 +205,7 @@ func:rest_of_for = StmtId(Session->:s, Loc:loc) {
     if (raw starts_declaration(s, s.tok)) {
         if (raw at(s, Tok.KwStatic) || raw at(s, Tok.KwExtern) || raw at(s, Tok.KwTypedef)) { drop err(s, s.tok.loc, SYN + 56i64, "a loop's own variables are only there while it runs"); }
         Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
-        relay local_declaration(s, @c);
+        relay local_declaration(s, @c, true);
         st.s1 = c.first;
     }
     else if (!(raw accept(s, Tok.Semi))) {
@@ -342,7 +342,11 @@ func:local_labels = NIL(Session->:s) {
     while (true) unbounded {                    // each turn reads a name
         Loc:loc = s.tok.loc;
         SymId:name = relay expect_name(s, "a label");
-        discard(raw new_label(s, name, loc));
+        for (int64:i in 1i64...s.labels.count) {
+            if (s.labels[i].name.i == name.i && s.labels[i].own == s.scope && !s.labels[i].gone) { drop err(s, loc, SYN + 53i64, `there's a label "&{raw name_of(s, name)}" already`); }
+        }
+        LabelId:l = raw new_label(s, name, loc);
+        s.labels[l.i].own = s.scope;
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
     pass relay expect(s, Tok.Semi, `";"`);
@@ -352,11 +356,11 @@ func:block_item = NIL(Session->:s, Chain->:c) {
     if (raw at(s, Tok.KwLabel)) { pass relay local_labels(s); }
     if (raw at(s, Tok.KwExtension)) {
         while (raw accept(s, Tok.KwExtension)) unbounded { }
-        if (raw starts_declaration(s, s.tok)) { pass relay local_declaration(s, c); }
+        if (raw starts_declaration(s, s.tok)) { pass relay local_declaration(s, c, false); }
     }
     // `T: x;` is a label even when T is a type. An attribute alone can belong to either.
     bool:is_label = raw at(s, Tok.Ident) && (raw peek(s)).kind == Tok.Colon;
-    if (!is_label && raw starts_declaration(s, s.tok)) { pass relay local_declaration(s, c); }
+    if (!is_label && raw starts_declaration(s, s.tok)) { pass relay local_declaration(s, c, false); }
     if (raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) {
         Attrs:a = raw no_attrs();
         relay attributes(s, @a);
@@ -402,7 +406,7 @@ pub func:block = StmtId(Session->:s) {
     if (r.is_error) { fail Syntax; }
     st.s1 = r ?! Syntax;
     // Labels declared here with __label__ are nobody else's.
-    if (own) { for (int64:i in labels...s.labels.count) { s.labels[i].name = NO_SYM; } }
+    if (own) { for (int64:i in labels...s.labels.count) { if (s.labels[i].own != 0i64) { s.labels[i].gone = true; } } }
     drop advance(s);
     s.nest -= 1i64;
     pass raw add_stmt(s, st);
