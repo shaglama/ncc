@@ -22,7 +22,7 @@ Read this after the blind part of [AUDIT.md](AUDIT.md) is done and written down.
 
 **The lists of known failures rest on trust.** For each test in `tests/*_known.txt` the author gave a reason, and for some groups by comparing with Clang and not by reading each test. Also:
 
-- `tests/diagnoses.py` counts a refusal as right **wherever and for whatever reason** it comes, and never looks at warnings. Options that npkcee doesn't know are left out of a test. So 5,116 of 5,869 is a loose number.
+- `tests/diagnoses.py` counts a refusal as right **wherever and for whatever reason** it comes, and never looks at warnings. Options that npkcee doesn't know are left out of a test. So 5,121 of 5,869 is a loose number.
 - GCC's torture tests: 1,631 of 1,695 is 96.2 %. The plan's AT-23 asks for 98 % of the ISO ones. The author holds that the 64 aren't ISO C, or fail with Clang too, and hasn't counted that anew by the plan's words.
 - Two dozen tests hold mistakes that GCC and Clang both see and npkcee doesn't. They're at the top of `tests/diagnoses_known.txt`.
 
@@ -46,7 +46,7 @@ Read this after the blind part of [AUDIT.md](AUDIT.md) is done and written down.
 | AT-22: the Juliet cases | not run |
 | AT-29: also with the `--elide` build | done with the plain build only |
 | AT-30: `--elide` | not possible yet |
-| 320 small tests | 43 larger ones in `tests/run`, 456 mistakes, 556 one-liners |
+| 320 small tests | 60 larger ones in `tests/run`, 479 mistakes, 556 one-liners |
 | contracts frozen by a tag | not frozen |
 
 ## Run the author's tests

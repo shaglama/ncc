@@ -6,23 +6,46 @@ busybox         909 pass, and 9 fail, which are the same with GCC
 bzip2           passes
 coreutils       875 pass (a program's own and gnulib's), and 2 fail, which are the same with GCC: chroot-credentials, sort-field-limit
 curl            builds
+dash            passes: it has no tests to run
 diffutils       passes, 203
+e2fsprogs       372 pass, and one fails, which is the same with GCC: m_assume_storage_prezeroed
+file            passes
 findutils       passes, 243
+flac            passes, but for one that expects root not to be able to write to a file
 flex            passes, 114
 freetype        builds
+giflib          passes
 gmp             passes, 177, without its assembly
 grep            passes, 266
 gzip            passes, 26
+haproxy         builds
+jq              passes, 8 programs of tests
 less            builds
+libgcrypt20     33 programs of tests pass, and one fails, which is the same with GCC: pkcs1v2, about what Debian changed
 libjpeg-turbo   passes, 310
+libogg          passes
+libsodium       passes, 77
+libunistring    passes, 544
+libvorbis       passes
+libwebp         passes
 m4              one fails, which is the same with GCC: 198.sysval
+mawk            passes
 musl            builds
+nettle          passes
 nginx           builds
+ocaml           builds
 openssl         passes, without its assembly
+opus            passes, 14
+patch           passes, 41
 perl            passes, but for porting/customized.t, which looks for files that Debian changed
+php8.3          9,063 of 9,083 pass (Zend, standard, pcre, spl, json), and the same 20 fail with GCC: they need a network, a terminal or a user who isn't root
 postgresql-16   passes, all 224 of its regression tests
+rsync           passes
 ruby3.2         passes, 1,794 of its "btest"
 sed             one fails, since root can write to every folder: panic-tests
 tar             passes, 216
+tiff            passes, 95
+util-linux      passes
 vim             builds
 xz-utils        passes, 20
+zsh             61 scripts of tests succeed, and one fails, which is the same with GCC: P01privileged

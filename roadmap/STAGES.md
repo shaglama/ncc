@@ -34,8 +34,8 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | AVX and later | not begun. MMX, SSE to SSE4.2, AES, BMI are there |
 | `-pedantic-errors` | *quiet*: most extensions are taken without a word |
 | Warnings | few of them, and `-Wall` and the like change nothing (*quiet*). Neither does `__attribute__((unavailable))` on a type or a member: with functions and variables it's an error to use them |
-| `-frounding-math` | *quiet*: the optimizer counts on rounding to the nearest |
-| `-finstrument-functions`, `-ftrapv`, `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, `__builtin_va_arg_pack` | not there |
+| `-frounding-math`, `#pragma STDC FENV_ACCESS ON` | *quiet*: the optimizer counts on rounding to the nearest, and what's worked out while compiling (`1.0 / 0.0`) raises no flag |
+| `-finstrument-functions`, `-ftrapv`, `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, `__builtin_va_arg_pack`, and small ones that few programs use: `__builtin_addc`, `clzg`, `ctzg`, `stdc_rotate_left`, `iseqsig`, `remquo` | not there |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 
 After that: a game inspired by DOOM, once in Nitpick and once in C, with the C built by npkcee and by a standard compiler, and all of them compared.
