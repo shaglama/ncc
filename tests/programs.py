@@ -24,7 +24,8 @@ def run(command, folder, seconds=20):
 
 
 def built_and_run(compiler, path, out, folder):
-    code, text = run(compiler + [path, "-o", out, "-lm"], os.path.dirname(path), 60)
+    libraries = [w for w in compiler if w.startswith("-l")]             # those come after what needs them
+    code, text = run([w for w in compiler if w not in libraries] + [path, "-o", out, *libraries, "-lm"], os.path.dirname(path), 60)
     if code != 0:
         return "doesn't compile", text
     return run([out], folder)

@@ -473,7 +473,10 @@ async func:compile = string(Work->:w, string:path, string:said) {
         if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop say(`npkcee: "&{path}" is a header, and npkcee doesn't make anything of those in advance`); fail Failed; }
         kind = "c";
     }
-    if (raw kind.eq("link")) { pass path + ""; }
+    if (raw kind.eq("link")) {
+        if (w.stage != Stage.Program && !(raw path.eq("-")) && !(raw exists(path))) { drop say(`npkcee: there's no file "&{path}"`); fail Failed; }
+        pass path + "";
+    }
     if (w.stage == Stage.Preprocess || w.stage == Stage.Check) {
         if (!(raw kind.eq("c") || raw kind.eq("i") || raw kind.eq("S"))) { pass ""; }
         bool:for_assembler = raw kind.eq("S");
@@ -550,15 +553,16 @@ async func:link = NIL(Work->:w, List<string>->:made) {
         drop list_push(@words, lib + "crti.o");
         drop list_push(@words, gcc + (is (w.is_static && !w.pie) : "/crtbeginT.o" : (is (w.pie || w.shared) : "/crtbeginS.o" : "/crtbegin.o")));
     }
-    drop list_push(@words, "-L" + gcc);
-    if (w.musl) { drop list_push(@words, "-L/usr/lib/x86_64-linux-musl"); }
-    else { drop list_push(@words, "-L/usr/lib/x86_64-linux-gnu"); drop list_push(@words, "-L/lib/x86_64-linux-gnu"); }
     // Everything in the order it was given in: a library is looked in for what came before it.
     int64:next = 0i64;
     for (int64:i in 0i64...w.link.count) {
         if (next < w.files.count && raw w.link[i].eq(w.files[next])) { drop list_push(@words, (<-made)[next] + ""); next += 1i64; }
         else { drop list_push(@words, w.link[i] + ""); }
     }
+    // The program's own folders are looked in before the system's.
+    drop list_push(@words, "-L" + gcc);
+    if (w.musl) { drop list_push(@words, "-L/usr/lib/x86_64-linux-musl"); }
+    else { drop list_push(@words, "-L/usr/lib/x86_64-linux-gnu"); drop list_push(@words, "-L/lib/x86_64-linux-gnu"); }
     if (!w.no_libraries) {
         string[7]:group = [ "--start-group", "-lgcc", "-lgcc_eh", "-lc", "--end-group", "", "" ];
         string[7]:plain = [ "-lgcc", "--as-needed", "-lgcc_s", "--no-as-needed", "-lc", "-lgcc", "" ];

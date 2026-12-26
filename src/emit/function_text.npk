@@ -236,6 +236,10 @@ func:rmw_name = string(Intrin:i) never fails {
 
 func:float_suffix = string(int64:m) never fails { pass `f&{m - 1000i64}`; };
 
+func:order_number = int64(Order:o) never fails {
+    pick (o) { (Order.Relaxed) { pass 0i64; }, (Order.Consume) { pass 1i64; }, (Order.Acquire) { pass 2i64; }, (Order.Release) { pass 3i64; }, (Order.AcqRel) { pass 4i64; }, (*) { pass 5i64; } }
+};
+
 func:intrinsic_text = string(Session->:s, Ins:x) never fails {
     string:t = raw machine_name(x.ty);
     string:a = is (x.a != 0i64) : raw typed(s, x.a) : "";
@@ -253,6 +257,10 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
         (Intrin.LoadFence) { pass "call void @llvm.x86.sse2.lfence()"; },
         (Intrin.StoreFence) { pass "call void @llvm.x86.sse.sfence()"; },
         (Intrin.FullFence) { pass "call void @llvm.x86.sse2.mfence()"; },
+        (Intrin.BigLoad) { pass `call void @__atomic_load(i64 &{x.n}, &{a}, &{raw typed(s, x.b)}, i32 &{raw order_number(x.order)})`; },
+        (Intrin.BigStore) { pass `call void @__atomic_store(i64 &{x.n}, &{a}, &{raw typed(s, x.b)}, i32 &{raw order_number(x.order)})`; },
+        (Intrin.BigExchange) { pass `call void @__atomic_exchange(i64 &{x.n}, &{a}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i32 &{raw order_number(x.order)})`; },
+        (Intrin.BigSwap) { pass `call zeroext i1 @__atomic_compare_exchange(i64 &{x.n}, &{a}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i32 &{raw order_number(x.order)}, i32 &{raw order_number(x.otherwise)})`; },
         (Intrin.TimeStamp) { pass "call i64 @llvm.x86.rdtsc()"; },
         (Intrin.Bswap) { pass `call &{t} @llvm.bswap.&{t}(&{a})`; },
         (Intrin.Ctpop) { pass `call &{t} @llvm.ctpop.&{t}(&{a})`; },

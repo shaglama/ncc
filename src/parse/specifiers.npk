@@ -561,8 +561,8 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
         q = q & ~Q_RESTRICT;
     }
     p.ty = raw qualified(s, p.ty, q);
-    if ((q & Q_ATOMIC) != 0i64 && !(raw is_scalar(s, p.ty)) && !(raw is_bad(p.ty)) && !(raw atomic_record(s, p.ty))) {
-        drop err(s, p.loc, SYN + 16i64, `npkcee's _Atomic is for numbers, pointers, and structs of 1, 2, 4, 8 or 16 bytes. This is a "&{raw type_text(s, raw unqual(p.ty))}"`);
+    if ((q & Q_ATOMIC) != 0i64 && !(raw is_scalar(s, p.ty)) && !(raw is_bad(p.ty)) && !(raw is_record(s, p.ty)) && !(raw is_complex(s, p.ty))) {
+        drop err(s, p.loc, SYN + 16i64, `npkcee's _Atomic is for numbers, pointers and structs. This is a "&{raw type_text(s, raw unqual(p.ty))}"`);
     }
     pass p;
 };

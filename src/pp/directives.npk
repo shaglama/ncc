@@ -183,7 +183,12 @@ func:include = NIL(Session->:s, Token:hash, bool:next) never fails {
         drop err(s, hash.loc, PP + 3i64, "#include needs a \"file\" or a <file>");
         pass raw finish_line(s);
     }
-    drop nothing_after(s, "the name of the file");
+    // To the end of what a macro stands for too: until that's been read, the same macro stands for nothing.
+    Token:more = raw pp_next(s);
+    if (more.kind != Tok.Newline) {
+        drop warn(s, more.loc, PP + 1i64, "nothing belongs after the name of the file");
+        while ((raw pp_next(s)).kind != Tok.Newline) unbounded { }              // each turn reads a token of the line
+    }
     s.in_directive = false;
     if (s.outer.count >= MAX_INCLUDES) {
         pass raw fatal(s, hash.loc, PP + 4i64, `files include each other more than &{MAX_INCLUDES} deep`);

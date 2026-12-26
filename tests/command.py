@@ -281,6 +281,9 @@ check("-r", run(folder, NPKCEE, "-r", "g.o", "m.o", "-o", "both.o")[0] == 0)
 for words in ["-static-pie"], ["-static"], ["-static-libgcc", "-z", "now", "-u", "main"]:
     says("both, with " + " ".join(words), "7\n", *words, "both.o")
 check("a static program that can be anywhere", run(folder, NPKCEE, "-static-pie", "both.o", "-o", "sp")[0] == 0 and "DYN" in run(folder, "readelf", "-h", "sp")[1] and "INTERP" not in run(folder, "readelf", "-l", "sp")[1])
+# A library of the program's own goes before the system's of the same name.
+check("a library called libm", run(folder, "ar", "rcs", "libm.a", "g.o")[0] == 0)
+says("-L. -lm", "7\n", "m.o", "-L.", "-lm")
 run(folder, NPKCEE, "-Wp,-MMD,rule.d,-DX=1", "-c", "g.c")
 check("-Wp,-MMD,FILE", rules(open(folder + "/rule.d").read()).get("g.o") == (["g.c"], False))
 # What makes a program harder to misuse: the same as in Clang's code, wherever Clang puts it.

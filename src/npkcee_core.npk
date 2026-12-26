@@ -130,6 +130,39 @@ func:plain_path = string(string:path, string:here) never fails {
     pass r;
 };
 
+// Options of GCC's and Clang's that ask for what npkcee does anyway, or for what changes no program:
+// speed, the way messages look, instructions that may be used. Without `-f` and `no-`, and with a
+// `*` for any end.
+fixed string:HARMLESS_F = " exec-charset input-charset PIC PIE addrsig aggressive-loop-optimizations allocation-dce allow-parameterless-variadic-functions allow-store-data-races ansi-escape-codes approx-func asan-shadow-offset associative-math assume-sane-operator-new asynchronous-unwind-tables auto-inc-dec autolink bit-tests bracket-depth branch-count-reg branch-target-load-optimize branch-target-load-optimize2 btr-bb-exclusive builtin caller-saves canon-prefix-map canonical-system-headers caret-diagnostics cf-protection check-data-deps check-new code-hoisting color-diagnostics combine-stack-adjustments common compare-elim cond-mismatch conserve-stack cprop-registers cx-fortran-rules cx-limited-range cxx-exceptions data-sections dce debug-compilation-dir debug-prefix-map debug-types-section defer-pop delayed-branch direct-access-external-data dse dwarf2-cfi-asm early-inlining exceptions excess-precision expensive-optimizations experimental-new-pass-manager extended-identifiers fast-math fat-lto-objects file-prefix-map finite-loops finite-math-only float-store fold-simple-inlines force-addr forward-propagate fp-contract fp-int-builtin-inexact freestanding function-cse function-sections gnat-encodings gnu-unique gnu89-inline guess-branch-probability honor-infinities honor-nans hosted ident indirect-inlining inhibit-size-directive inline-functions integrated-as ivopts jump-tables large-source-files lax-vector-conversions lifetime-dse limit-debug-info limit-function-alignment live-patching live-range-shrinkage macro-backtrace-limit macro-prefix-map math-errno max-errors max-include-depth mem-report mem-report-wpa move-loop-invariants move-loop-stores ms-extensions multiflags non-call-exceptions nothrow-opt omit-frame-pointer opt-info optimize-sibling-calls partial-inlining pascal-strings pch-deps pch-preprocess peel-loops peephole peephole2 pic pie plan9-extensions plt post-ipa-mem-report pre-ipa-mem-report predictive-commoning printf-return-value random-seed reciprocal-math ree regmove rename-registers report-bug reschedule-modulo-scheduled-loops rounding-math save-optimization-record section-anchors semantic-interposition show-column show-source-location signaling-nans signed-char signed-zeros simd-cost-model slp-vectorize spell-checking stack-clash-protection stack-protector stack-protector-all stack-protector-explicit stack-protector-strong stack-reuse stack-size-section standalone-debug stdarg-opt store-merging strength-reduce strict-aliasing strict-flex-arrays strict-overflow strict-return strict-volatile-bitfields sync-libcalls tabstop template-backtrace-limit thread-jumps threadsafe-statics tls-model toplevel-reorder tracer trampolines trapping-math unconstrained-commons unique-section-names unit-at-a-time unsigned-char unswitch-loops unwind-tables use-line-directives use-linker-plugin variable-expansion-in-unroller vect-cost-model vectorize verbose-asm version-loops-for-strides visibility vpt web whole-program working-directory wrapv wrapv-pointer zero-initialized-in-bss align-* analyzer* diagnostics-* dump-* ipa-* ira-* lto* sched* tree-* split-* loop-* cse-* gcse* sel-sched-* devirtualize* delete-* isolate-* merge-* argument-* crossjumping* graphite* hoist-* if-conversion* inline* keep-* lra-* modulo-sched* optimize-* reorder-* rerun-* selective-* shrink-wrap* ssa-* track-* unroll-* unsafe-* var-tracking* message-* time-report* emit-* eliminate-* record-* prefetch-* ";
+fixed string:HARMLESS_M = " sse sse2 sse3 ssse3 sse4 sse4.1 sse4.2 sse4a mmx 3dnow 3dnowa avx avx2 avxvnni avxifma avxvnniint8 avxneconvert fma fma4 f16c xop abm lzcnt popcnt bmi bmi2 tbm aes vaes pclmul vpclmulqdq sha gfni adx cx16 sahf movbe crc32 fxsr xsave xsaveopt xsavec xsaves rdrnd rdseed rdpid rtm hle prfchw clflushopt clwb fsgsbase ptwrite serialize shstk arch=* tune=* cpu=* 64 80387 hard-float fancy-math-387 fpmath=* accumulate-outgoing-args push-args omit-leaf-frame-pointer tls-direct-seg-refs tls-dialect=* stringop-strategy=* inline-all-stringops inline-stringops-dynamically memcpy-strategy=* memset-strategy=* branch-cost=* large-data-threshold=* vzeroupper prefer-vector-width=* prefer-avx128 recip recip=* ieee-fp long-double-80 128bit-long-double glibc relax-all cld 8bit-idiv veclibabi=* cmodel=small sse2avx implicit-float avx512* ";
+
+func:has_name = bool(string:list, string:name) never fails {
+    int64:from = 1i64;
+    for (int64:i in 1i64...list.len) {
+        if (list.ptr[i] != 32u8) { continue; }
+        int64:len = i - from;
+        bool:open = len > 0i64 && list.ptr[i - 1i64] == 42u8;
+        if (open) { len -= 1i64; }
+        if (len > 0i64 && (name.len == len || open && name.len > len)) {
+            int64:k = 0i64;
+            while (k < len && list.ptr[from + k] == name.ptr[k]) decreases len - k { k += 1i64; }
+            if (k == len) { pass true; }
+        }
+        from = i + 1i64;
+    }
+    pass false;
+};
+
+// Is `a` an option that there's nothing to do about?
+func:is_harmless = bool(string:a) never fails {
+    if (raw starts(a, "-W") || raw a.eq("-pedantic") || raw a.eq("-pedantic-errors") || raw a.eq("-pipe")) { pass true; }
+    if (raw starts(a, "-m")) { pass raw has_name(HARMLESS_M, raw part(a, is (raw starts(a, "-mno-")) : 5i64 : 2i64, a.len)); }
+    if (!(raw starts(a, "-f"))) { pass false; }
+    int64:stop = 2i64;
+    while (stop < a.len && a.ptr[stop] != 61u8) decreases a.len - stop { stop += 1i64; }                // up to a `=`
+    pass raw has_name(HARMLESS_F, raw part(a, is (raw starts(a, "-fno-")) : 5i64 : 2i64, stop));
+};
+
 func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     // The folders are looked in by kind: every -iquote, then every -I, then every -isystem.
     List<Root>:roots = raw list_init::<Root>(8i64);
@@ -226,8 +259,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-fmax-errors=")) { int64:n = raw number_after(s, a, 13i64); s.opt.max_errors = is (n == 0i64) : 1000000000i64 : n; }
         else if (raw starts(a, "--max-expansions=")) { s.opt.max_steps = raw number_after(s, a, 17i64); }
         else if (raw is_beyond(a)) { drop complain(s, `npkcee doesn't do what "&{a}" asks for`); }
-        else if (raw starts(a, "-W") || raw starts(a, "-f") || raw starts(a, "-m") || raw a.eq("-pedantic") || raw a.eq("-pedantic-errors") || raw a.eq("-pipe")) { }      // nothing npkcee does depends on it
-        else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `npkcee_core doesn't know the option "&{a}"`); }
+        else if (raw is_harmless(a)) { }
+        else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `npkcee doesn't know the option "&{a}"`); }
         else if (job.input.len > 0i64) { drop complain(s, `one file at a time: "&{job.input}", and not "&{a}" too`); }
         else { job.input = move(a); }
     }

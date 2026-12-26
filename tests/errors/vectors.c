@@ -10,7 +10,7 @@ typedef struct s b5 __attribute__((vector_size(16)));   //~ error TYP-168
 typedef _Bool b6 __attribute__((vector_size(16)));      //~ error TYP-168
 typedef long double b7 __attribute__((vector_size(32))); //~ error TYP-168
 _Atomic v4si b8;                //~ error SYN-016
-_Atomic struct { char a[3]; } b9;                       //~ error SYN-016
+_Atomic _Complex double b9; void f9(void) { b9 += 1; }   //~ error SYN-016
 _Atomic int b10 __attribute__((vector_size(16)));       //~ error TYP-168
 v4si g1 = 1;                    //~ error TYP-002
 v4si g2 = { 1, 2, 3, 4, 5 };    //~ warning TYP-121

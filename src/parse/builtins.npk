@@ -507,6 +507,39 @@ func:float_function = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:
     pass raw call_builtin(s, b, args, raw plain(of), of, loc);
 };
 
+// Is `a` + `b`, or the like, a number that `ty` doesn't have? Both have 64 bits at most.
+func:goes_over = bool(Session->:s, Builtin:b, ExprId:a, ExprId:c, QT:ty) never fails {
+    int128:x = raw number_of(s, a);
+    int128:y = raw number_of(s, c);
+    bool:minus = false;
+    uint128:size = 0u128;               // the answer without its sign
+    if (b == Builtin.MulOverflows) {
+        minus = (x < 0i128) != (y < 0i128);
+        size = ((is (x < 0i128) : -x : x) =>! uint128) * ((is (y < 0i128) : -y : y) =>! uint128);
+    }
+    else {
+        int128:r = is (b == Builtin.AddOverflows) : x + y : x - y;
+        minus = r < 0i128;
+        size = (is (minus) : -r : r) =>! uint128;
+    }
+    if (size == 0u128) { pass false; }
+    int64:bits = is (raw kind_of(s, ty) == TKind.Bool) : 1i64 : raw size_of(s, ty) * 8i64;
+    if ((raw desc(s, ty)).uns || raw kind_of(s, ty) == TKind.Bool) { pass minus || bits < 128i64 && (size >> ((bits % 128i64) =>! uint128)) != 0u128; }
+    uint128:most = 1u128 << ((bits - 1i64) =>! uint128);
+    pass is (minus) : size > most : size >= most;
+};
+
+func:number_of = int128(Session->:s, ExprId:e) never fails {
+    uint128:v = s.exprs[e.i].v;
+    QT:ty = raw type_of(s, e);
+    uint128:low = v & ((1u128 << 64u128) - 1u128);
+    if ((raw desc(s, ty)).uns) { pass low =>! int128; }
+    int64:bits = raw size_of(s, ty) * 8i64;
+    uint128:cut = low & ((1u128 << (bits =>! uint128)) - 1u128);
+    if ((cut >> ((bits - 1i64) =>! uint128)) != 0u128) { pass (cut =>! int128) - ((1u128 << (bits =>! uint128)) =>! int128); }
+    pass cut =>! int128;
+};
+
 func:with_overflow = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, Loc:loc) {
     relay count_args(s, args, 3i64, 3i64, loc);
     QT:p = raw type_of(s, (<-args)[2i64]);
@@ -529,7 +562,7 @@ func:atomic_target = QT(Session->:s, List<ExprId>->:args, bool:any_type, Loc:loc
     if (!(raw is_pointer(s, p))) { drop err(s, loc, TYP + 164i64, "the first argument has to be a pointer"); fail BadArguments; }
     QT:ty = raw unqual(raw elem_of(s, p));
     int64:size = is (raw is_complete(s, ty)) : raw size_of(s, ty) : 0i64;
-    bool:fits = size == 1i64 || size == 2i64 || size == 4i64 || size == 8i64 || size == 16i64;
+    bool:fits = size == 1i64 || size == 2i64 || size == 4i64 || size == 8i64 || size == 16i64 || any_type && size > 0i64;
     if (!fits || !(raw is_scalar(s, ty)) && !any_type || raw is_array(s, ty)) {
         drop err(s, loc, TYP + 165i64, `npkcee has no atomic work on a "&{raw type_text(s, ty)}"`);
         fail BadArguments;
@@ -740,6 +773,11 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
         (Builtin.AddOverflows, Builtin.SubOverflows, Builtin.MulOverflows) {
             relay count_args(s, args, 3i64, 3i64, loc);
             for (int64:i in 0i64...3i64) { if (!(raw is_integer(s, raw type_of(s, (<-args)[i])))) { drop err(s, loc, TYP + 163i64, "this takes three integers"); fail BadArguments; } }
+            // The third says only what the type is.
+            if (raw is_int(s, (<-args)[0i64]) && raw is_int(s, (<-args)[1i64]) && raw size_of(s, raw type_of(s, (<-args)[0i64])) <= 8i64 && raw size_of(s, raw type_of(s, (<-args)[1i64])) <= 8i64
+                && raw is_quiet(s, (<-args)[2i64])) {
+                pass raw int_of(s, is (raw goes_over(s, b, (<-args)[0i64], (<-args)[1i64], raw type_of(s, (<-args)[2i64]))) : 1i64 : 0i64, T_BOOL, loc);
+            }
             pass raw call_builtin(s, b, args, raw plain(T_BOOL), (raw type_of(s, (<-args)[2i64])).t, loc);
         },
         (Builtin.Clrsb) { pass relay count_bits(s, Builtin.Clrsb, args, T_INT, loc); },

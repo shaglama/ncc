@@ -193,6 +193,11 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
         if (raw has_q(p.ty, Q_ATOMIC)) {
             // All of it at once, as a number.
             int64:n = raw size_of(s, p.ty);
+            if (!(raw is_lock_size(n))) {
+                int64:copy = raw slot_address(s, raw new_slot(s, n, align, 0i64, 0i64));
+                if (n > 0i64) { discard(raw big_atomic(s, Intrin.BigLoad, n, p.at, copy, 0i64, Order.SeqCst, Order.SeqCst)); }
+                pass copy;
+            }
             int64:here = raw slot_address(s, raw new_slot(s, n, n, 0i64, 0i64));
             int64:all = raw load_m(s, n * 8i64, p.at, p.align, is_volatile);
             drop atomic_order(s);
@@ -231,6 +236,10 @@ pub func:write_place = int64(Session->:s, Place:p, int64:v) never fails {
     bool:is_volatile = raw has_q(p.ty, Q_VOLATILE);
     if (m == M_NONE) {
         int64:size = raw size_of(s, p.ty);
+        if (raw has_q(p.ty, Q_ATOMIC) && !(raw is_lock_size(size))) {
+            if (size > 0i64) { discard(raw big_atomic(s, Intrin.BigStore, size, p.at, v, 0i64, Order.SeqCst, Order.SeqCst)); }
+            pass v;
+        }
         if (raw has_q(p.ty, Q_ATOMIC)) {
             int64:all = raw load_m(s, size * 8i64, v, raw plain_align(s, p.ty), false);
             drop store_m(s, p.at, all, p.align, is_volatile);

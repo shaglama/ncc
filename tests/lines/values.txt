@@ -70,7 +70,7 @@ long v[] = { 010, 0b101, 0xFFll, 1'000 };
 _Complex double v = 1.0 + 2.0i, w = 3; _Complex float x = 1.0if; long y = sizeof(1i);
 long v[] = { sizeof(_Complex float), _Alignof(_Complex double), sizeof(__int128), _Alignof(__int128), sizeof(_Bool), sizeof(void *), sizeof(__builtin_va_list) };
 __int128 v = (__int128)1 << 100, w = -((__int128)5) / 3; unsigned __int128 x = -1;
-_Atomic struct { char a[3]; } a; _Atomic struct { char a[4]; } b; _Atomic long double c; long v[] = { sizeof a, sizeof b, _Alignof(a), _Alignof(b), sizeof c };  //! needs the library's locks
+_Atomic struct { char a[3]; } a; _Atomic struct { char a[4]; } b; _Atomic long double c; long v[] = { sizeof a, sizeof b, _Alignof(a), _Alignof(b), sizeof c };
 typedef float v4 __attribute__((vector_size(16))); struct { char a; v4 b; } x = { 1, { 1, 2 } }; long v[] = { sizeof x, _Alignof(v4) };
 long v[] = { __LINE__, sizeof(__FILE__) > 0, __STDC_VERSION__, __STDC_HOSTED__, sizeof(__func__) };
 extern int e[]; int e[3]; long v = sizeof e;

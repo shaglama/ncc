@@ -538,6 +538,10 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
     }
     if (raw is_complex(s, ty) || raw is_complex(s, raw type_of(s, b))) {
         if (!(raw takes_complex(s, op, was, b))) { pass raw wrong_pair(s, op, was, b, loc); }
+        if (raw is_complex(s, ty) && raw has_q(raw type_of(s, a), Q_ATOMIC)) {
+            drop err(s, loc, SYN + 16i64, "npkcee can read and write an _Atomic complex number, but not change it in one step: atomic_compare_exchange does");
+            pass raw bad_expr(s, loc);
+        }
         QT:both = raw complex_common(s, was, b);
         e.ty2 = both.t;
         e.b = raw complex_side(s, b, both);

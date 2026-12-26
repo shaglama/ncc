@@ -335,6 +335,10 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         }
         relay nio_put(out, "\n" + `declare &{is (d.weak) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n)}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}` + "\n");
     }
+    if (s.big_atomics) {
+        relay nio_put(out, "\ndeclare void @__atomic_load(i64, ptr, ptr, i32)\ndeclare void @__atomic_store(i64, ptr, ptr, i32)\n");
+        relay nio_put(out, "declare void @__atomic_exchange(i64, ptr, ptr, ptr, i32)\ndeclare zeroext i1 @__atomic_compare_exchange(i64, ptr, ptr, ptr, i32, i32)\n");
+    }
     string:asks = s.opt.protector + (is (s.opt.null_is_place) : " null_pointer_is_valid" : "") + (is (s.opt.small == 2i64) : " minsize optsize" : (is (s.opt.small == 1i64) : " optsize" : ""));
     asks = asks + (is (s.opt.no_builtin) : ` "no-builtins"` : s.opt.not_built_in + "") + (is (s.opt.probes) : ` "probe-stack"="inline-asm"` : "");
     relay nio_put(out, "\n" + `attributes #0 = { nounwind uwtable&{is (s.opt.no_red_zone) : " noredzone" : ""} "no-trapping-math"="true" "target-cpu"="x86-64"&{is (s.opt.optimize) : "" : ` "frame-pointer"="all"`}&{asks} }` + "\n");

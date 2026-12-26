@@ -68,6 +68,7 @@ pub struct:Session = {
     DebugState:dbg;
     int64:extent;               // where the values of the last initializer end
     bool:defect;                // the mistake is in npkcee
+    bool:big_atomics;           // something needs libatomic's functions for any size
     bool:careful_registers;     // LLVM has to give them out with care at -O0 too: see lower/asm.npk
     Loc:first_bad;              // the first expression that has no meaning
 
@@ -207,7 +208,7 @@ pub func:fresh_tree = NIL(Session->:s) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, broken_output: false, defect: false, careful_registers: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, broken_output: false, defect: false, careful_registers: false, big_atomics: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64),
         lines: raw list_init::<int64>(16384i64), notes: raw list_init::<LineNote>(16i64),

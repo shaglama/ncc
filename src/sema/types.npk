@@ -269,7 +269,7 @@ pub func:atomic_record = bool(Session->:s, QT:t) never fails {
 
 pub func:align_of = int64(Session->:s, QT:t) never fails {
     TypeDesc:d = s.types[t.t.i];
-    if (raw has_q(t, Q_ATOMIC) && d.size > d.align && raw atomic_record(s, t)) { pass d.size; }
+    if (raw has_q(t, Q_ATOMIC) && d.size > d.align && (raw atomic_record(s, t) || d.kind == TKind.Complex && d.size <= 16i64)) { pass d.size; }
     if (d.kind == TKind.Array) { pass raw align_of(s, d.elem); }
     int64:asked = (t.q & Q_ALIGN) / Q_ALIGN_1;
     if (asked > 0i64) { pass 1i64 << (asked - 1i64); }

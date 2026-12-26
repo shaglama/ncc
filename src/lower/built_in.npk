@@ -204,6 +204,21 @@ pub func:exchange = int64(Session->:s, Intrin:which, int64:at, int64:v, Order:o)
 };
 
 // If `was` is there, `new` goes there. The answer is a pair: what was there, and whether it did.
+// Can the processor work on so many bytes in one step?
+pub func:is_lock_size = bool(int64:n) pure never fails { pass n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64 || n == 16i64; };
+
+// For other sizes there's libatomic, which takes a lock. All of its values are behind pointers.
+pub func:big_atomic = int64(Session->:s, Intrin:which, int64:size, int64:at, int64:b, int64:c, Order:o, Order:otherwise) never fails {
+    s.big_atomics = true;
+    Ins:i = raw step(IOp.Intrinsic, is (which == Intrin.BigSwap) : M_I1 : M_NONE, at, b);
+    i.which = which;
+    i.c = c;
+    i.n = size;
+    i.order = o;
+    i.otherwise = is (otherwise == Order.AcqRel) : Order.Acquire : (is (otherwise == Order.Release) : Order.Relaxed : otherwise);
+    pass raw add(s, i);
+};
+
 pub func:compare_swap = int64(Session->:s, int64:at, int64:was, int64:new, Order:o, Order:otherwise) never fails {
     Ins:i = raw step(IOp.Cas, raw type_m(s, was), at, was);
     i.c = new;
@@ -268,6 +283,19 @@ func:at_once = int64(Session->:s, Expr:x) never fails {
     if (t == M_NONE) { t = m; }
     int64:at = raw arg(s, x, 0i64);
     Order:o = Order.SeqCst;
+    int64:size = raw size_of(s, raw plain(x.ty2));
+    if (!(raw is_lock_size(size))) {
+        int64:b = raw arg(s, x, 1i64);
+        pick (x.bi) {
+            (Builtin.AtomicLoad) { discard(raw big_atomic(s, Intrin.BigLoad, size, at, b, 0i64, raw order_of(s, s.elist[x.n + 2i64]), o)); pass 0i64; },
+            (Builtin.AtomicStore) { discard(raw big_atomic(s, Intrin.BigStore, size, at, b, 0i64, raw order_of(s, s.elist[x.n + 2i64]), o)); pass 0i64; },
+            (Builtin.AtomicExchange) { int64:to = raw arg(s, x, 2i64); discard(raw big_atomic(s, Intrin.BigExchange, size, at, b, to, raw order_of(s, s.elist[x.n + 3i64]), o)); pass 0i64; },
+            (*) {
+                int64:wanted = raw arg(s, x, 2i64);
+                pass raw as_int(s, raw big_atomic(s, Intrin.BigSwap, size, at, b, wanted, raw order_of(s, s.elist[x.n + 4i64]), raw order_of(s, s.elist[x.n + 5i64])), M_I8);
+            }
+        }
+    }
     pick (x.bi) {
         (Builtin.AtomicLoadN) { pass raw from_whole(s, raw atomic_load(s, at, m, raw order_of(s, s.elist[x.n + 1i64])), t); },
         (Builtin.AtomicStoreN) {
