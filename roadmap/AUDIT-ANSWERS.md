@@ -4,7 +4,7 @@ The report is on the branch `audit/stage5-cross-family`, as `audits/STAGE5-CROSS
 
 | Finding | Is it so? | State on 26 December |
 |---|---|---|
-| B1. After a bit-field without a name, the rest of a struct goes in other registers than GCC's | yes. npkcee does as Clang does, and Clang and GCC differ | **open: a choice for the owner**, below |
+| B1. After a bit-field without a name, the rest of a struct goes in other registers than GCC's | yes. npkcee did as Clang does, and Clang and GCC differ | the owner chose GCC's way on 26 December, below. Corrected ([CHANGES.md](CHANGES.md), 85) |
 | B2. A condition drops what starts a compound literal | yes | corrected in `b2c72f0` |
 | B3. `&&` drops what's added to a pointer | yes | corrected in `b2c72f0` |
 | B4. An atomic load doesn't work out its order | yes, and no other atomic work did either | corrected in `b2c72f0` |
@@ -28,7 +28,7 @@ Neither the folder, nor how the file is named on the command line, nor git makes
 ## B1: a choice
 
 ```c
-struct S { long : 64; long x; };      /* x is in rsi for GCC, and in rdi for Clang and npkcee */
+struct S { long : 64; long x; };      /* x is in rsi for GCC, and in rdi for Clang */
 ```
 
 It matters when a struct of 16 bytes or fewer is given or returned by value, *and* one of its two halves has bits without a name beside nothing else, or beside `float` and `double` only. With a whole number that has a name in the same half, all agree. A width of 0 is no matter: since GCC 12 all agree there.
@@ -39,17 +39,16 @@ It matters when a struct of 16 bytes or fewer is given or returned by value, *an
 
 | | For | Against |
 |---|---|---|
-| **as GCC** (one line in `src/abi/sysv.npk`) | the libraries npkcee's programs are linked with are GCC's, and the brief asks for GCC | no longer as Clang, which is what the rest of the tests compare with |
-| **as Clang** (now) | nothing changes, and C's own words are for it | a wrong result without a word, in a rare struct, with a library that GCC built |
+| **as GCC** (now) | the libraries npkcee's programs are linked with are GCC's, and the brief asks for GCC | no longer as Clang, which is what the rest of the tests compare with |
+| **as Clang** (before) | C's own words are for it | a wrong result without a word, in a rare struct, with a library that GCC built |
 
-**The author's advice: as GCC does.** npkcee is for Linux, and has to get along with what's there. It's tried already: with that one line all 1,050 are as GCC gives and returns them, both ways, and 1,500 functions with other structs too. `FOLLOWS` in `tests/unnamed.py` says which one the test holds npkcee to.
+**The choice: as GCC does.** npkcee is for Linux, and has to get along with what's there. It's one line in `src/abi/sysv.npk`. All 1,050 are as GCC gives and returns them, both ways, and `tests/unnamed.py` holds npkcee to it. The tests of calls against Clang leave such structs out.
 
 ## To pick up next
 
 In this order:
 
-1. B1, when it's chosen.
-2. The audit's AT-29 with a whole Nitpick checkout: `git clone` it, or set `NITPICK` to one that's built. The auditor's other results don't need to be done again for it.
-3. A second look by the auditor at the corrections, on the newest commit.
-4. What the auditor says wasn't looked at, and that npkcee's tests see little of: atomic vectors, inline assembly with rare constraints, and `no-trapping-math` where a program asks which errors happened (partly done since: CHANGES 82). Looked at since: `restrict` promises LLVM nothing in npkcee, an order that's only known at run time is always the strictest, and `_Atomic` members of packed structs were *quiet* in a rare case (CHANGES 84).
-5. The rest under "Open" in [STAGES.md](STAGES.md).
+1. The audit's AT-29 with a whole Nitpick checkout: `git clone` it, or set `NITPICK` to one that's built. The auditor's other results don't need to be done again for it.
+2. A second look by the auditor at the corrections, on the newest commit.
+3. What the auditor says wasn't looked at, and that npkcee's tests see little of: atomic vectors, inline assembly with rare constraints, and `no-trapping-math` where a program asks which errors happened (partly done since: CHANGES 82). Looked at since: `restrict` promises LLVM nothing in npkcee, an order that's only known at run time is always the strictest, and `_Atomic` members of packed structs were *quiet* in a rare case (CHANGES 84).
+4. The rest under "Open" in [STAGES.md](STAGES.md).

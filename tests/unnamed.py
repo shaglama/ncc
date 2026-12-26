@@ -5,15 +5,15 @@
 
 Makes every record of one to three members from eleven kinds, that has a name in it somewhere. A bit-field without a name
 isn't a member, and the ABI's text doesn't say if its bits count as a number or as padding. GCC says a number, and Clang
-says padding, so in some records they use other registers for what comes next. npkcee has to do as Clang does, for every
-one of them. How many aren't as GCC does them is only said (roadmap/AUDIT-ANSWERS.md, B1).
+says padding, so in some records they use other registers for what comes next. npkcee has to do as GCC does, for every
+one of them (roadmap/AUDIT-ANSWERS.md, B1).
 """
 import itertools, os, re, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 npkcee = sys.argv[2] if sys.argv[1:2] == ["--npkcee"] else f"{ROOT}/build/npkcee"
 KINDS = ["float", "double", "int", "long", "char", "int : 5", "int : 32", "long : 64", "char : 0", "short : 9", "int = 11"]
-FOLLOWS = "npkcee", "clang"
+FOLLOWS = "npkcee", "gcc"
 
 def record(i, kinds):
     names, text = [], ""
@@ -52,5 +52,5 @@ with tempfile.TemporaryDirectory() as tmp:
     for name in compilers: assert not differ(name, name), f"{name} doesn't understand itself"
     wrong, aside = differ(*FOLLOWS), {o: len(differ("npkcee", o)) for o in ("clang", "gcc")}
     print("\n".join(texts[i] for i in sorted(wrong)[:20]))
-    print(f"{len(all_kinds)} records with a bit-field that has no name: {len(wrong)} aren't as {FOLLOWS[1]} gives and returns them ({aside['gcc']} aren't as GCC does, {len(differ('clang', 'gcc'))} differ between GCC and Clang)")
+    print(f"{len(all_kinds)} records with a bit-field that has no name: {len(wrong)} aren't as GCC gives and returns them ({aside['clang']} aren't as Clang does, {len(differ('clang', 'gcc'))} differ between GCC and Clang)")
 sys.exit(wrong != set())

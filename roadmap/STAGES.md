@@ -25,7 +25,6 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 |---|---|
 | Adding, multiplying, dividing and rounding constants | tested with 1.2 million numbers and by `tests/softfloat.py`, and not proved: Z3 doesn't come to an end |
 | The independent audit (WP-47) | done on 26 December for commit `269c5d5`, with [this brief](AUDIT.md). It found seven things, six of them *quiet* wrong results, which are corrected: [the answers](AUDIT-ANSWERS.md). The rebuild has yet to be done again by the auditor |
-| A struct that's given by value, with a bit-field that has no name in a half of its own | *quiet*: as Clang does, and GCC does it another way. [A choice](AUDIT-ANSWERS.md#b1-a-choice) |
 | `--elide` | needs `npkg`, which can't build npkcee ([WORKSPACE.md](../WORKSPACE.md)) |
 | Changing an `_Atomic` complex number with `+=` and the like, and `_Atomic` vectors | not begun. The other complex numbers and structs of any size work, with `-latomic` |
 | `_BitInt` above 64 bits, decimal floating point, `__float128` and the `_FloatN` types | not begun |

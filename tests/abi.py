@@ -129,7 +129,9 @@ class Maker:
             if isinstance(t, str) and t in WHOLE and r.random() < 0.3:
                 bits = WHOLE[t]
                 if r.random() < 0.12:
-                    text.append("%s : %d;" % (t, r.choice([0, 0, r.randint(1, bits)])))
+                    nameless = r.choice([0, 0, r.randint(1, bits)])
+                    # GCC and Clang differ on those, and npkcee does as GCC (tests/unnamed.py).
+                    text.append("%s : %d;" % (t, nameless if self.gcc else 0))
                 width = r.randint(1, bits)
                 members.append(("bits", t, name, width))
                 text.append("%s %s : %d;" % (t, name, width))

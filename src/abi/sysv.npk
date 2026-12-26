@@ -64,7 +64,8 @@ func:classify_into = NIL(Session->:s, QT:ty, int64:offset, Halves->:h) never fai
             for (int64:i in 0i64...r.count) {
                 Member:m = s.members[r.first + i];
                 if (m.is_bits) {
-                    if (m.name.i == 0i64) { continue; }
+                    // One without a name counts too, for GCC and so here. Clang takes it for padding.
+                    if (m.width == 0i64) { continue; }
                     int64:first = (offset + m.offset) * 8i64 + m.bit;
                     drop add_class(@own, first / 8i64, Class8.Whole);
                     drop add_class(@own, (first + m.width - 1i64) / 8i64, Class8.Whole);
