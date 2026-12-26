@@ -37,6 +37,7 @@ struct:Fill = {
     List<Item>:items;
     List<Chosen>:chosen;
     int64:extent;           // where the last value ends: a flexible member makes that more than the type's size
+    List<ExprId>:shared;    // values for more than one element that do something besides: once is enough
     bool:jumped;            // there was a designator, so a value can take another's place
 };
 
@@ -328,6 +329,12 @@ func:repeat = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range:many, int64:f
     Step:p = (<-steps)[many.top];
     int64:size = raw size_of(s, raw elem_of(s, p.ty));
     int64:stop = f.items.count;
+    if (many.high > many.low && s.scope > 0i64) {
+        for (int64:i in from...stop) {
+            Item:it = f.items[i];
+            if (it.offset >= 0i64 && it.next != LEFT_OVER && !(raw is_quiet(s, it.e))) { drop list_push(@f.shared, it.e); }
+        }
+    }
     for (int64:k in 1i64..(many.high - many.low)) {
         for (int64:i in from...stop) {
             Item:it = f.items[i];
@@ -456,10 +463,24 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
 func:keep_items = int64(Session->:s, Fill->:f) never fails {
     int64:first = 0i64;
     int64:last = 0i64;
+    List<DeclId>:kept = raw list_init::<DeclId>(f.shared.count);
+    for (int64:i in 0i64...f.shared.count) { drop list_push(@kept, NO_DECL); }
     for (int64:i in 0i64...f.items.count) {
         Item:it = f.items[i];
         if (it.offset < 0i64) { continue; }
         it.next = 0i64;
+        for (int64:k in 0i64...f.shared.count) {
+            if (f.shared[k].i != it.e.i) { continue; }
+            // The first that's left works it out, and puts it where the others find it.
+            Loc:loc = s.exprs[it.e.i].loc;
+            if (kept[k].i == 0i64) {
+                DeclId:v = raw hidden_variable(s, raw unqual(raw type_of(s, it.e)), loc);
+                kept[k] = v;
+                it.e = raw assign(s, raw variable(s, v, loc), it.e, loc);
+            }
+            else { it.e = raw value_of(s, raw variable(s, kept[k], loc)); }
+            break;
+        }
         drop list_push(@s.items, it);
         int64:n = s.items.count - 1i64;
         if (first == 0i64) { first = n; } else { s.items[last].next = n; }
@@ -471,7 +492,7 @@ func:keep_items = int64(Session->:s, Fill->:f) never fails {
 // What comes after the `=`, for a variable of type `ty`, whose length it can settle. The
 // answer is the first of its items, or 0 when there are none.
 pub func:initializer = int64(Session->:s, QT->:ty) {
-    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, jumped: false, whole: <-ty, told: false };
+    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, shared: raw list_init::<ExprId>(1i64), jumped: false, whole: <-ty, told: false };
     Spot:whole = Spot{ ty: <-ty, offset: 0i64, bit: 0i64, width: 0i64 };
     TypeDesc:d = raw desc(s, whole.ty);
     int64:count = 0i64;

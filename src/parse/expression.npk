@@ -186,7 +186,8 @@ func:function_name = ExprId(Session->:s, Token:t) never fails {
 func:generic = ExprId(Session->:s, Loc:loc) {
     relay expect(s, Tok.LParen, `"("`);
     QT:asked = NO_QT;
-    if (raw starts_type(s, s.tok)) { asked = relay type_name(s); }          // C2y's
+    bool:by_type = raw starts_type(s, s.tok);
+    if (by_type) { asked = relay type_name(s); }                            // C2y's
     else {
         ExprId:e = raw value_of(s, relay assignment(s));
         asked = raw unqual(raw type_of(s, e));
@@ -204,7 +205,7 @@ func:generic = ExprId(Session->:s, Loc:loc) {
         else {
             Loc:its = s.tok.loc;
             QT:ty = relay type_name(s);
-            if (raw is_function(s, ty) || !(raw is_complete(s, ty)) && !(raw is_bad(ty))) {
+            if ((raw is_function(s, ty) || !(raw is_complete(s, ty)) && !(raw is_bad(ty))) && !by_type) {
                 drop err(s, its, TYP + 115i64, `no value has the type "&{raw type_text(s, ty)}", so a _Generic can't ask about it`);
             }
             relay expect(s, Tok.Colon, `":"`);
@@ -567,7 +568,7 @@ func:size_or_align = ExprId(Session->:s, bool:align, Loc:loc) {
         if (raw is_bad_expr(s, e)) { pass e; }
         ty = raw type_of(s, e);
         // C17 6.5.3.4: it's worked out when its size depends on a variable, and only then.
-        if (!align && s.fun.i != 0i64 && raw is_variable(s, ty) && !(raw is_quiet(s, e))) { drop worked_out(s, raw value_of(s, e), loc); }
+        if (!align && s.scope > 0i64 && raw is_variable(s, ty) && !(raw is_quiet(s, e))) { drop worked_out(s, raw value_of(s, e), loc); }
         if (raw is_bit_field(s, e)) { drop err(s, loc, TYP + 111i64, "a bit-field has no size in bytes"); pass raw bad_expr(s, loc); }
     }
     // Nothing in the brackets happens but what a size needs.

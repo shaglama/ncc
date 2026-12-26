@@ -172,6 +172,12 @@ pub func:bare = QT(Session->:s, QT:t) never fails decreases t.t.i {
     pass raw make_array(s, raw bare(s, d.elem), d.len, d.vla);
 };
 
+pub func:bare_but_atomic = QT(Session->:s, QT:t) never fails decreases t.t.i {
+    TypeDesc:d = raw desc(s, t);
+    if (d.kind != TKind.Array) { pass QT{ t: t.t, q: t.q & Q_ATOMIC }; }
+    pass raw make_array(s, raw bare_but_atomic(s, d.elem), d.len, d.vla);
+};
+
 // Its parameters are the last `count` of the session's `params`, and go again if there's one like it.
 pub func:function_of = QT(Session->:s, QT:ret, Proto:proto, int64:count) never fails {
     TypeDesc:d = raw made_of(s, TKind.Function, ret);

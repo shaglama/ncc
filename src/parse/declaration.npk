@@ -72,6 +72,11 @@ func:declare_function = DeclId(Session->:s, Spec->:p, Decl:given) never fails {
     }
     if (p.storage == Storage.Auto || p.storage == Storage.Register || p.tls) { drop err(s, v.loc, SYN + 60i64, "that's no way to declare a function"); }
     if (raw returns_twice(s, v.name)) { v.returns_twice = true; }
+    if (raw is_modified(s, v.ty)) {
+        // A pointer to a function, or a parameter, can have such a type: C17 6.7.6.2p2.
+        drop err(s, v.loc, TYP + 87i64, "a function can't return a type whose size depends on a variable");
+        v.ty = raw function_of(s, raw plain(T_INT), Proto.Open, 0i64);
+    }
     pass raw declare_shared(s, v);
 };
 

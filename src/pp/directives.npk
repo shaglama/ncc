@@ -117,7 +117,9 @@ func:look_at = FoundFile(string:path, int64:root, bool:system) never fails {
 
 // The file that `"name"` or `<name>` is, as C17 6.10.2 leaves it to us: the folder of the
 // file that asks, for the first kind only, and then the folders of the command line.
-pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:next) never fails {
+pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:after) never fails {
+    // The program's own file wasn't found in a folder that another could come after.
+    bool:next = after && s.now.file.i != s.main_file.i;
     if (name.len > 0i64 && name.ptr[0i64] == 47u8) { pass raw look_at(name, -1i64, false); }
     SymId:folder = s.files[s.now.file.i].folder;
     int64:from = is (next) : s.files[s.now.file.i].root + 1i64 : 0i64;

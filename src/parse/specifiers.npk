@@ -579,8 +579,15 @@ func:typeof_specifier = QT(Session->:s) {
         ty = raw type_of(s, e);
         if (raw is_bit_field(s, e)) { drop err(s, s.exprs[e.i].loc, TYP + 113i64, "a bit-field has no type that something else could have"); }
         // C23 6.7.2.5: like sizeof, but it's enough that the type has a length in it.
-        if (s.fun.i != 0i64 && raw is_modified(s, ty) && !(raw is_quiet(s, e))) { drop worked_out(s, raw value_of(s, e), s.exprs[e.i].loc); }
+        if (s.scope > 0i64 && raw is_modified(s, ty) && !(raw is_quiet(s, e))) { drop worked_out(s, raw value_of(s, e), s.exprs[e.i].loc); }
     }
     relay expect(s, Tok.RParen, `")"`);
-    pass is (without) : raw bare(s, ty) : ty;
+    pass is (without) : raw stripped(s, ty) : ty;
+};
+
+// An array's elements are atomic still, where that's what they were: it isn't the array that is.
+func:stripped = QT(Session->:s, QT:ty) never fails {
+    QT:elem = ty;
+    while (raw is_array(s, elem)) unbounded { elem = raw elem_of(s, elem); }            // arrays end
+    pass is (raw is_array(s, ty) && raw has_q(elem, Q_ATOMIC)) : raw bare_but_atomic(s, ty) : raw bare(s, ty);
 };

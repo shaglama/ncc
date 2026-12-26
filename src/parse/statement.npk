@@ -503,6 +503,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
             if (raw accept(s, Tok.Star)) {
                 st.op = SOp.GotoValue;
                 ExprId:e = raw value_of(s, relay expression(s));
+                if (raw is_null(s, e)) { e = raw written_cast(s, raw pointer_to(s, raw plain(T_VOID)), e, loc); }
                 if (!(raw is_pointer(s, raw type_of(s, e))) && !(raw is_bad_expr(s, e))) {
                     drop err(s, s.exprs[e.i].loc, TYP + 136i64, `this has to be a label's address, and it's a "&{raw type_text(s, raw type_of(s, e))}"`);
                     e = raw bad_expr(s, loc);

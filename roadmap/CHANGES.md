@@ -86,3 +86,8 @@ The documents in [research/](../research) are the plan as it was written, and st
     - `__builtin_strlen("abc")` and the like count as a constant for an array's length and `_Static_assert`, `__builtin_classify_type` knows complex numbers, `({ 3;; })` is worth 3, and `__atomic_load` and its companions take arrays.
 75. **`__builtin_constant_p` of a pointer** is 0 unless it's a constant as it's written, whatever the optimizer finds. HAProxy counts on that, and didn't link.
 76. **`__builtin_cpu_init` and `__builtin_cpu_supports`.**
+77. **TinyCC's tests**, 153 of them, showed one more that was *quiet*: `int a[] = { [0 ... 3] = f() };` called `f` for every element. GNU says that it's called once. `#include_next` in the program's own file is like `#include` now.
+78. **What's new in GCC 15's tests**, 1,400 of them, most of them about C23: one that was *quiet*, and what was refused:
+    - *quiet:* in a parameter's type, `char (*x)[sizeof(*(++n, (char (*)[n])p))]` took `n` before it was counted up. What's in `sizeof` wasn't worked out there.
+    - A pointer to a function, or a parameter that's a function, can return a pointer to an array whose length is a variable: `int f(int n, int (*rows(void))[n])`.
+    - `typeof_unqual` of an array leaves its elements `_Atomic`, `_Generic` with a type before the comma can ask about `void`, `goto *0;` is taken, and `-std=c2y` is C23 with what there is of C2y.

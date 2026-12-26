@@ -334,10 +334,6 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
                     drop err(s, op.loc, TYP + 87i64, `a function can't return a "&{raw type_text(s, ty)}"`);
                     ty = raw plain(T_INT);
                 }
-                if (raw is_modified(s, ty)) {
-                    drop err(s, op.loc, TYP + 87i64, "a function can't return a type whose size depends on a variable");
-                    ty = raw plain(T_INT);
-                }
                 if (op.names_only) { ty = raw function_of(s, raw unqual(ty), Proto.Open, 0i64); }
                 else {
                     for (int64:k in 0i64...op.count) { drop list_push(@s.params, raw unqual(s.decls[s.pdecls[op.first + k].i].ty)); }

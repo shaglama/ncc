@@ -42,6 +42,13 @@ static typeof(int(...)) *pointer = any;
 #if __has_embed("c23_others.c" some::thing(1, (2))) != __STDC_EMBED_NOT_FOUND__ || !defined __has_embed
 #error
 #endif
+// An array of atomic things is one still without its qualifiers, and C2y's _Generic asks about types.
+_Atomic int counts[2];
+const _Atomic int fixed[2] = { 1, 2 };
+extern typeof_unqual(counts) counts;
+extern typeof_unqual(fixed) counts;
+static_assert(_Generic(void, int: 1, void: 2) == 2 && _Generic(const int, int: 1, const int: 2) == 2 && _Generic(int(), int (*)(): 1, int(): 2) == 2);
+
 int main(void) {
     printf("%d %d %d\n", before_a_colon(), with(any), pointer());
     bits();
